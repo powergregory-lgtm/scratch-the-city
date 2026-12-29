@@ -31,6 +31,8 @@ export default function App() {
   const [tab, setTab] = useState<Tab>('Explore');
   const [exploreCategory, setExploreCategory] = useState('All');
   const [alleyIndex, setAlleyIndex] = useState(0);
+  const [alleyAutoScroll, setAlleyAutoScroll] = useState(true);
+  const alleyScrollRef = useRef<ScrollView>(null);
   const { width: windowWidth } = useWindowDimensions();
   const [authMode, setAuthMode] = useState<AuthMode>('signUp');
   const [email, setEmail] = useState('');
@@ -118,6 +120,17 @@ export default function App() {
   const rewardRevealAnim = useRef(new Animated.Value(0)).current;
   const scratchProgressRef = useRef(0);
   const scratchDistanceRef = useRef(0);
+
+  useEffect(() => {
+    if (!alleyAutoScroll || tab !== 'Explore' || screen !== 'home' || allActivities.length < 2) return;
+    const cardWidth = windowWidth - 80;
+    const timer = setInterval(() => {
+      const nextIndex = (alleyIndex + 1) % Math.min(allActivities.length, 8);
+      alleyScrollRef.current?.scrollTo({ x: nextIndex * cardWidth, animated: true });
+      setAlleyIndex(nextIndex);
+    }, 6500);
+    return () => clearInterval(timer);
+  }, [alleyAutoScroll, alleyIndex, allActivities.length, tab, screen, windowWidth]);
 
   useEffect(() => {
     if (!supabase) {
@@ -1241,14 +1254,14 @@ export default function App() {
               const alleyPicks = allActivities.slice(0, 8);
               const visibleActivities = (exploreCategory === 'All' ? allActivities : allActivities.filter((activity) => activity.category === exploreCategory)).slice(0, 8);
               const activityEmoji = (category: string | null) => category === 'Food & Drink' ? '🍜' : category === 'Culture' ? '🏛️' : category === 'Outdoors' ? '🌿' : category === 'Adventure' ? '🧗' : '🌇';
-              const alleyCardWidth = windowWidth - 44;
+              const alleyCardWidth = windowWidth - 80;
               return <>
                 <View style={s.alleyHeader}>
                   <View style={s.featuredTopline}><Text style={s.featuredEyebrow}>A LITTLE INSPIRATION</Text><Text style={s.featuredPill}>MADE TO DISCOVER</Text></View>
                   <Text style={s.alleyTitle}>Up Your Alley</Text>
                   <Text style={s.alleySubtitle}>A fresh idea for wherever your next story takes you.</Text>
                   {catalogueLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#F5D8C7" /><Text style={[s.sub,{color:'#D8DED8'}]}>Finding ideas…</Text></View> : alleyPicks.length === 0 ? <Text style={[s.alleySubtitle,{marginTop:18}]}>Fresh ideas are on their way. Check back soon.</Text> : <>
-                    <ScrollView horizontal pagingEnabled decelerationRate="fast" showsHorizontalScrollIndicator={false} contentContainerStyle={s.alleyPager} onMomentumScrollEnd={(event) => setAlleyIndex(Math.min(alleyPicks.length - 1, Math.max(0, Math.round(event.nativeEvent.contentOffset.x / alleyCardWidth))))}>
+                    <ScrollView ref={alleyScrollRef} horizontal pagingEnabled decelerationRate="fast" snapToInterval={alleyCardWidth} snapToAlignment="start" disableIntervalMomentum onTouchStart={() => setAlleyAutoScroll(false)} onScrollBeginDrag={() => setAlleyAutoScroll(false)} showsHorizontalScrollIndicator={false} contentContainerStyle={s.alleyPager} onMomentumScrollEnd={(event) => setAlleyIndex(Math.min(alleyPicks.length - 1, Math.max(0, Math.round(event.nativeEvent.contentOffset.x / alleyCardWidth))))}>
                       {alleyPicks.map((activity, index) => <View key={activity.id} style={[s.alleyPage,{width:alleyCardWidth}]}>
                         <TouchableOpacity style={s.alleyCard} activeOpacity={0.88} onPress={() => { setSelectedActivity(activity); setSaveMessage(''); setScreen('activity'); }}>
                           <View style={s.alleyCardTop}><Text style={s.alleyCardNumber}>DISCOVERY 0{index + 1}</Text><Text style={s.alleyCardEmoji}>{activityEmoji(activity.category)}</Text></View>
