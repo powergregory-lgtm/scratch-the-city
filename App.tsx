@@ -519,8 +519,10 @@ export default function App() {
     setCreatingPlan(true);
     setTravelPlansError('');
     try {
-      const matchedCity = cities.find((city) => city.name.trim().toLowerCase() === newPlanDestination.trim().toLowerCase());
-      const { data, error } = await supabase.from('travel_plans').insert({ owner_id: session.user.id, name: newPlanName.trim(), destination_name: matchedCity?.name || newPlanDestination.trim(), destination_country: matchedCity?.country || null, destination_city_id: matchedCity?.id || null })
+      const normalizedDestination = newPlanDestination.trim().toLowerCase();
+      const matchedCity = cities.find((city) => city.name.trim().toLowerCase() === normalizedDestination);
+      const knownCountries: Record<string, string> = { 'los angeles':'United States', 'san francisco':'United States', 'chicago':'United States', 'miami':'United States', 'las vegas':'United States', 'seattle':'United States', 'boston':'United States', 'washington dc':'United States', 'washington, dc':'United States', 'toronto':'Canada', 'vancouver':'Canada', 'montreal':'Canada', 'ottawa':'Canada', 'london':'United Kingdom', 'edinburgh':'United Kingdom', 'manchester':'United Kingdom', 'rome':'Italy', 'milan':'Italy', 'florence':'Italy', 'barcelona':'Spain', 'madrid':'Spain', 'amsterdam':'Netherlands', 'berlin':'Germany', 'lisbon':'Portugal', 'tokyo':'Japan', 'kyoto':'Japan', 'osaka':'Japan', 'sydney':'Australia', 'melbourne':'Australia' };
+      const { data, error } = await supabase.from('travel_plans').insert({ owner_id: session.user.id, name: newPlanName.trim(), destination_name: matchedCity?.name || newPlanDestination.trim(), destination_country: matchedCity?.country || knownCountries[normalizedDestination] || null, destination_city_id: matchedCity?.id || null })
         .select('id, name, destination_name, destination_country, description, start_date, end_date, created_at').single();
       if (error) throw error;
       setTravelPlans((current) => [data as TravelPlan, ...current]);
