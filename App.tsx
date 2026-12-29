@@ -38,6 +38,9 @@ export default function App() {
   const [savedActivities, setSavedActivities] = useState<Activity[]>([]);
   const [listsLoading, setListsLoading] = useState(false);
   const [listsError, setListsError] = useState('');
+  const [completedActivities, setCompletedActivities] = useState<Activity[]>([]);
+  const [completingActivity, setCompletingActivity] = useState(false);
+  const [completionMessage, setCompletionMessage] = useState('');
 
   useEffect(() => {
     if (!supabase) {
@@ -219,6 +222,70 @@ export default function App() {
     return () => { active = false; };
   }, [tab, session]);
 
+  async function completeSelectedActivity() {
+    if (!supabase || !session?.user || !selectedActivity) return;
+    setCompletingActivity(true);
+    setCompletionMessage('');
+    try {
+      const completed = await supabase
+        .from('completions')
+        .upsert(
+          { user_id: session.user.id, activity_id: selectedActivity.id },
+          { onConflict: 'user_id,activity_id', ignoreDuplicates: true }
+        );
+      if (completed.error) throw completed.error;
+
+      const listResult = await supabase
+        .from('user_lists')
+        .select('id')
+        .eq('user_id', session.user.id)
+        .eq('is_default', true)
+        .maybeSingle();
+      if (listResult.error) throw listResult.error;
+      if (listResult.data) {
+        const removed = await supabase
+          .from('list_activities')
+          .delete()
+          .eq('list_id', listResult.data.id)
+          .eq('activity_id', selectedActivity.id);
+        if (removed.error) throw removed.error;
+      }
+
+      setSavedActivities((current) => current.filter((item) => item.id !== selectedActivity.id));
+      setCompletedActivities((current) => current.some((item) => item.id === selectedActivity.id) ? current : [selectedActivity, ...current]);
+      setCompletionMessage('Experience completed! It is now in Memories.');
+    } catch (error) {
+      setCompletionMessage(error instanceof Error ? error.message : 'Could not mark this experience as completed.');
+    } finally {
+      setCompletingActivity(false);
+    }
+  }
+
+  useEffect(() => {
+    if (tab !== 'Memories' || !session?.user || !supabase) return;
+    let active = true;
+    async function loadCompletedActivities() {
+      const result = await supabase!
+        .from('completions')
+        .select('activity_id, activities(id, city_id, title, description, category, estimated_minutes, cities(name, country))')
+        .eq('user_id', session!.user.id)
+        .order('completed_at', { ascending: false });
+      if (result.error) throw result.error;
+      if (!active) return;
+      const rows = (result.data || []).flatMap((row: any) => {
+        const activity = Array.isArray(row.activities) ? row.activities[0] : row.activities;
+        if (!activity) return [];
+        const city = Array.isArray(activity.cities) ? activity.cities[0] : activity.cities;
+        return [{ id: activity.id, cityId: activity.city_id, title: activity.title, description: activity.description, category: activity.category, estimated_minutes: activity.estimated_minutes, cityName: city?.name || 'Unknown city', country: city?.country || '' }];
+      });
+      setCompletedActivities(rows);
+    }
+    loadCompletedActivities().catch((error) => {
+      if (active) console.warn('Could not load completed experiences:', error);
+    });
+    return () => { active = false; };
+  }, [tab, session]);
+
   async function signOut() {
     if (!supabase) return;
     const { error } = await supabase.auth.signOut();
@@ -301,8 +368,12 @@ export default function App() {
             <Text style={s.detailDescription}>{selectedActivity.description || 'Discover something memorable and make it part of your journey.'}</Text>
             {!!selectedActivity.estimated_minutes && <Text style={s.duration}>◷  Approximately {selectedActivity.estimated_minutes} minutes</Text>}
             {!!saveMessage && <Text style={saveMessage === 'Saved to My Lists!' ? s.successMessage : s.catalogueError}>{saveMessage}</Text>}
+            {!!completionMessage && <Text style={completionMessage.startsWith('Experience completed!') ? s.successMessage : s.catalogueError}>{completionMessage}</Text>}
             <TouchableOpacity style={[s.cta, s.saveButton, savingActivity && s.disabled]} onPress={saveSelectedActivity} disabled={savingActivity || saveMessage === 'Saved to My Lists!'}>
               {savingActivity ? <ActivityIndicator color="#241F1B" /> : <Text style={s.ctaText}>{saveMessage === 'Saved to My Lists!' ? '✓ Saved to My Lists' : '♡  Save to My Lists'}</Text>}
+            </TouchableOpacity>
+            <TouchableOpacity style={[s.cta, s.saveButton, completingActivity && s.disabled]} onPress={completeSelectedActivity} disabled={completingActivity || completedActivities.some((item) => item.id === selectedActivity.id)}>
+              {completingActivity ? <ActivityIndicator color="#241F1B" /> : <Text style={s.ctaText}>{completedActivities.some((item) => item.id === selectedActivity.id) ? '✓ Completed — in Memories' : '✓  Mark as completed'}</Text>}
             </TouchableOpacity>
             <TouchableOpacity onPress={() => setTab('My Lists')} style={s.viewListsLink}><Text style={s.backText}>View My Lists →</Text></TouchableOpacity>
           </> : <>
@@ -355,11 +426,18 @@ export default function App() {
               <View style={{flex:1,paddingHorizontal:12}}><Text style={s.tag}>{(activity.category || 'EXPERIENCE').toUpperCase()}</Text><Text style={s.activityTitle}>{activity.title}</Text><Text style={s.sub}>{activity.cityName} · {activity.country}</Text></View>
               <Text style={s.plus}>›</Text>
             </TouchableOpacity>)}
-          </View> : <View style={s.empty}>
-            <Text style={{fontSize:52, marginBottom:16}}>📸</Text>
+          </View> : <View style={s.listPage}>
             <Text style={s.sectionTitle}>Memories</Text>
-            <Text style={s.emptyText}>The moments you collect along the way will show up here.</Text>
-            <TouchableOpacity style={s.cta} onPress={() => setTab('Explore')}><Text style={s.ctaText}>Discover experiences  →</Text></TouchableOpacity>
+            <Text style={s.sub}>The experiences you've completed</Text>
+            {completedActivities.length === 0 ? <View style={s.empty}>
+              <Text style={{fontSize:52, marginBottom:16}}>📸</Text>
+              <Text style={s.emptyText}>Your completed experiences will appear here. When you've done something on your list, mark it as completed to keep the memory.</Text>
+              <TouchableOpacity style={s.cta} onPress={() => { setTab('Explore'); setScreen('home'); }}><Text style={s.ctaText}>Discover experiences  →</Text></TouchableOpacity>
+            </View> : completedActivities.map((activity) => <TouchableOpacity key={activity.id} style={s.activity} onPress={() => { setSelectedActivity(activity); setSaveMessage(''); setCompletionMessage('Experience completed! It is now in Memories.'); setTab('Explore'); setScreen('activity'); }}>
+              <View style={[s.activityIcon, {backgroundColor:'#E7EFE7'}]}><Text style={{fontSize:27}}>✓</Text></View>
+              <View style={{flex:1,paddingHorizontal:12}}><Text style={s.tag}>COMPLETED</Text><Text style={s.activityTitle}>{activity.title}</Text><Text style={s.sub}>{activity.cityName} · {activity.country}</Text></View>
+              <Text style={s.plus}>›</Text>
+            </TouchableOpacity>)}
           </View>}
         </ScrollView>
         <View style={s.tabs}>
