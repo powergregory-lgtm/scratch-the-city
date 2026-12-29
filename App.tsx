@@ -1278,7 +1278,21 @@ export default function App() {
               <Text style={s.flight}>✈️</Text>
             </View>
             {(() => {
-              const alleyPicks = allActivities.slice(0, 8);
+              const alleyPicks: Activity[] = [];
+              const remainingPicks = [...allActivities];
+              while (alleyPicks.length < 8 && remainingPicks.length > 0) {
+                let nextPick = remainingPicks.findIndex((activity) =>
+                  !alleyPicks.some((picked) => picked.cityId === activity.cityId) &&
+                  !alleyPicks.some((picked) => picked.category === activity.category)
+                );
+                if (nextPick < 0) {
+                  nextPick = remainingPicks.findIndex((activity) =>
+                    !alleyPicks.some((picked) => picked.cityId === activity.cityId)
+                  );
+                }
+                if (nextPick < 0) nextPick = 0;
+                alleyPicks.push(remainingPicks.splice(nextPick, 1)[0]);
+              }
               const visibleActivities = (exploreCategory === 'All' ? allActivities : allActivities.filter((activity) => activity.category === exploreCategory)).slice(0, 8);
               const activityEmoji = (category: string | null) => category === 'Food & Drink' ? '🍜' : category === 'Culture' ? '🏛️' : category === 'Outdoors' ? '🌿' : category === 'Adventure' ? '🧗' : '🌇';
               const alleyCardWidth = windowWidth - 80;
