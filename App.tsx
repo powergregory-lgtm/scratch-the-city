@@ -49,10 +49,10 @@ export default function App() {
   const [exploreCategory, setExploreCategory] = useState('All');
   const [alleyIndex, setAlleyIndex] = useState(0);
   const [areaIndex, setAreaIndex] = useState(0);
-  const areaScrollRef = useRef<ScrollView>(null);
+  const areaScrollRef = useRef<React.ElementRef<typeof ScrollView>>(null);
   const areaDragStartX = useRef(0);
   const [alleyAutoScroll, setAlleyAutoScroll] = useState(true);
-  const alleyScrollRef = useRef<ScrollView>(null);
+  const alleyScrollRef = useRef<React.ElementRef<typeof ScrollView>>(null);
   const alleyDragStartX = useRef(0);
   const { width: windowWidth } = useWindowDimensions();
   const isWideExplore = windowWidth >= 900;
@@ -268,7 +268,8 @@ export default function App() {
       return;
     }
     let active = true;
-    supabase.from('profiles').select('display_name, username, bio, avatar_path, highlight_activity_ids, wishlist_activity_ids, is_public').eq('id', session.user.id).maybeSingle()
+    const client = supabase;
+    client.from('profiles').select('display_name, username, bio, avatar_path, highlight_activity_ids, wishlist_activity_ids, is_public').eq('id', session.user.id).maybeSingle()
       .then(async ({ data, error }) => {
         if (!active) return;
         if (error) console.warn('Profile lookup:', error.message);
@@ -280,7 +281,7 @@ export default function App() {
         setHighlightActivityIds(Array.isArray(data?.highlight_activity_ids) ? data.highlight_activity_ids.slice(0, 3) : []);
         setWishlistActivityIds(Array.isArray(data?.wishlist_activity_ids) ? data.wishlist_activity_ids.slice(0, 3) : []);
         if (data?.avatar_path) {
-          const signed = await supabase.storage.from('memory-photos').createSignedUrl(data.avatar_path, 3600);
+          const signed = await client.storage.from('memory-photos').createSignedUrl(data.avatar_path, 3600);
           if (active) setProfileAvatarUrl(signed.data?.signedUrl || null);
         } else {
           setProfileAvatarUrl(null);
