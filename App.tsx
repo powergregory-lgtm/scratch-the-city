@@ -33,7 +33,34 @@ export default function App() {
   const [alleyIndex, setAlleyIndex] = useState(0);
   const [alleyAutoScroll, setAlleyAutoScroll] = useState(true);
   const alleyScrollRef = useRef<ScrollView>(null);
+  const alleyDragStartX = useRef(0);
   const { width: windowWidth } = useWindowDimensions();
+  const alleyPanResponder = useMemo(() => PanResponder.create({
+    onStartShouldSetPanResponder: () => false,
+    onMoveShouldSetPanResponderCapture: (_event, gesture) =>
+      Math.abs(gesture.dx) > 8 && Math.abs(gesture.dx) > Math.abs(gesture.dy),
+    onPanResponderGrant: () => {
+      setAlleyAutoScroll(false);
+      alleyDragStartX.current = alleyIndex * (windowWidth - 80);
+    },
+    onPanResponderMove: (_event, gesture) => {
+      alleyScrollRef.current?.scrollTo({ x: Math.max(0, alleyDragStartX.current - gesture.dx), animated: false });
+    },
+    onPanResponderRelease: (_event, gesture) => {
+      const cardWidth = windowWidth - 80;
+      const maxIndex = Math.max(0, Math.min(allActivities.length, 8) - 1);
+      const nextIndex = Math.max(0, Math.min(maxIndex, Math.round((alleyDragStartX.current - gesture.dx) / cardWidth)));
+      alleyScrollRef.current?.scrollTo({ x: nextIndex * cardWidth, animated: true });
+      setAlleyIndex(nextIndex);
+    },
+    onPanResponderTerminate: () => {
+      const cardWidth = windowWidth - 80;
+      const maxIndex = Math.max(0, Math.min(allActivities.length, 8) - 1);
+      const nextIndex = Math.max(0, Math.min(maxIndex, alleyIndex));
+      alleyScrollRef.current?.scrollTo({ x: nextIndex * cardWidth, animated: true });
+    },
+    onPanResponderTerminationRequest: () => false,
+  }), [alleyIndex, allActivities.length, windowWidth]);
   const [authMode, setAuthMode] = useState<AuthMode>('signUp');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -1261,7 +1288,8 @@ export default function App() {
                   <Text style={s.alleyTitle}>Up Your Alley</Text>
                   <Text style={s.alleySubtitle}>A fresh idea for wherever your next story takes you.</Text>
                   {catalogueLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#F5D8C7" /><Text style={[s.sub,{color:'#D8DED8'}]}>Finding ideas…</Text></View> : alleyPicks.length === 0 ? <Text style={[s.alleySubtitle,{marginTop:18}]}>Fresh ideas are on their way. Check back soon.</Text> : <>
-                    <ScrollView ref={alleyScrollRef} horizontal pagingEnabled decelerationRate="fast" snapToInterval={alleyCardWidth} snapToAlignment="start" disableIntervalMomentum onTouchStart={() => setAlleyAutoScroll(false)} onScrollBeginDrag={() => setAlleyAutoScroll(false)} showsHorizontalScrollIndicator={false} contentContainerStyle={s.alleyPager} onMomentumScrollEnd={(event) => setAlleyIndex(Math.min(alleyPicks.length - 1, Math.max(0, Math.round(event.nativeEvent.contentOffset.x / alleyCardWidth))))}>
+                    <View {...alleyPanResponder.panHandlers}>
+                    <ScrollView ref={alleyScrollRef} horizontal scrollEnabled={false} showsHorizontalScrollIndicator={false} contentContainerStyle={s.alleyPager} pointerEvents="auto">
                       {alleyPicks.map((activity, index) => <View key={activity.id} style={[s.alleyPage,{width:alleyCardWidth}]}>
                         <View style={s.alleyCard}>
                           <View style={s.alleyCardTop}><Text style={s.alleyCardNumber}>DISCOVERY 0{index + 1}</Text><Text style={s.alleyCardEmoji}>{activityEmoji(activity.category)}</Text></View>
@@ -1277,6 +1305,7 @@ export default function App() {
                         </View>
                       </View>)}
                     </ScrollView>
+                    </View>
                     <View style={s.alleyPagerFooter}>
                       <View style={s.alleyDots}>{alleyPicks.map((activity,index)=><View key={activity.id} style={[s.alleyDot,index===alleyIndex&&s.alleyDotActive]}/>)}</View>
                       <Text style={s.alleyCounter}>{Math.min(alleyIndex + 1, alleyPicks.length)} / {alleyPicks.length}</Text>
