@@ -1,12 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Animated, KeyboardAvoidingView, PanResponder, Platform, SafeAreaView, ScrollView, Share, StatusBar, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Alert, Animated, Image, KeyboardAvoidingView, PanResponder, Platform, SafeAreaView, ScrollView, Share, StatusBar, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import * as ImagePicker from 'expo-image-picker';
 import type { Session } from '@supabase/supabase-js';
 import { supabase } from './lib/supabase';
 
 type Tab = 'Explore' | 'My Lists' | 'Memories' | 'Profile';
 type AuthMode = 'signIn' | 'signUp';
 type City = { id: string; name: string; country: string; slug: string; activityCount: number };
-type Activity = { id: string; cityId: string; title: string; description: string | null; category: string | null; estimated_minutes: number | null; cityName: string; country: string; revealedAt?: string | null; rewardPoints?: number; rewardRevealedAt?: string | null };
+type Activity = { id: string; cityId: string; title: string; description: string | null; category: string | null; estimated_minutes: number | null; cityName: string; country: string; revealedAt?: string | null; rewardPoints?: number; rewardRevealedAt?: string | null; story?: string | null; photoPath?: string | null; photoUrl?: string | null; rating?: number | null; visitedOn?: string | null };
 type Badge = { badge_key: string; name: string; description: string; icon: string; earned_at: string };
 type PointTransaction = { id: string; points: number; reason: string; created_at: string };
 
@@ -43,6 +44,11 @@ export default function App() {
   const [completedActivities, setCompletedActivities] = useState<Activity[]>([]);
   const [completingActivity, setCompletingActivity] = useState(false);
   const [completionMessage, setCompletionMessage] = useState('');
+  const [showMemoryComposer, setShowMemoryComposer] = useState(false);
+  const [memoryStory, setMemoryStory] = useState('');
+  const [memoryRating, setMemoryRating] = useState<number | null>(null);
+  const [memoryVisitedOn, setMemoryVisitedOn] = useState(new Date().toISOString().slice(0, 10));
+  const [memoryPhoto, setMemoryPhoto] = useState<ImagePicker.ImagePickerAsset | null>(null);
   const [totalPoints, setTotalPoints] = useState(0);
   const [pointHistory, setPointHistory] = useState<PointTransaction[]>([]);
   const [completedCount, setCompletedCount] = useState(0);
@@ -233,26 +239,38 @@ export default function App() {
     return () => { active = false; };
   }, [tab, session]);
 
+  async function chooseMemoryPhoto() {
+    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: true, quality: 0.8 });
+    if (!result.canceled && result.assets.length > 0) setMemoryPhoto(result.assets[0]);
+  }
+
   async function completeSelectedActivity() {
     if (!supabase || !session?.user || !selectedActivity) return;
     setCompletingActivity(true);
     setCompletionMessage('');
     try {
+      let photoPath: string | null = null;
+      if (memoryPhoto) {
+        const extension = (memoryPhoto.fileName?.split('.').pop() || 'jpg').toLowerCase();
+        photoPath = `${session.user.id}/${selectedActivity.id}/${Date.now()}.${extension}`;
+        const photoBytes = await fetch(memoryPhoto.uri).then((response) => response.arrayBuffer());
+        const upload = await supabase.storage.from('memory-photos').upload(photoPath, photoBytes, { contentType: memoryPhoto.mimeType || 'image/jpeg', upsert: true });
+        if (upload.error) throw upload.error;
+      }
       const completed = await supabase.rpc('complete_experience', { p_activity_id: selectedActivity.id });
       if (completed.error) throw completed.error;
       const result = completed.data as { already_completed?: boolean; points_earned?: number; reward_points?: number };
-      if (result.already_completed) {
-        setCompletionMessage('This experience is already in your Memories.');
-        return;
-      }
+      if (result.already_completed) { setCompletionMessage('This experience is already in your Memories.'); return; }
+      const journalUpdate = await supabase.from('completions').update({ story: memoryStory.trim() || null, photo_path: photoPath, rating: memoryRating, visited_on: memoryVisitedOn }).eq('user_id', session.user.id).eq('activity_id', selectedActivity.id);
+      if (journalUpdate.error) throw journalUpdate.error;
+      let photoUrl: string | null = null;
+      if (photoPath) { const signed = await supabase.storage.from('memory-photos').createSignedUrl(photoPath, 3600); photoUrl = signed.data?.signedUrl || null; }
       setSavedActivities((current) => current.filter((item) => item.id !== selectedActivity.id));
-      setCompletedActivities((current) => current.some((item) => item.id === selectedActivity.id) ? current : [{ ...selectedActivity, rewardPoints: result.reward_points || 10 }, ...current]);
-      setCompletionMessage('Experience completed! +50 points earned. Your scratch reward is waiting in Memories.');
-    } catch (error) {
-      setCompletionMessage(error instanceof Error ? error.message : 'Could not mark this experience as completed.');
-    } finally {
-      setCompletingActivity(false);
-    }
+      setCompletedActivities((current) => current.some((item) => item.id === selectedActivity.id) ? current : [{ ...selectedActivity, rewardPoints: result.reward_points || 10, story: memoryStory.trim(), photoPath, photoUrl, rating: memoryRating, visitedOn: memoryVisitedOn }, ...current]);
+      setShowMemoryComposer(false);
+      setCompletionMessage('Memory saved! +50 points earned. Your scratch reward is waiting in Memories.');
+    } catch (error) { setCompletionMessage(error instanceof Error ? error.message : 'Could not save your memory. Please try again.'); }
+    finally { setCompletingActivity(false); }
   }
 
   useEffect(() => {
@@ -261,18 +279,20 @@ export default function App() {
     async function loadCompletedActivities() {
       const result = await supabase!
         .from('completions')
-        .select('activity_id, revealed_at, reward_points, reward_revealed_at, activities(id, city_id, title, description, category, estimated_minutes, cities(name, country))')
+        .select('activity_id, revealed_at, reward_points, reward_revealed_at, story, photo_path, rating, visited_on, activities(id, city_id, title, description, category, estimated_minutes, cities(name, country))')
         .eq('user_id', session!.user.id)
         .order('completed_at', { ascending: false });
       if (result.error) throw result.error;
       if (!active) return;
-      const rows = (result.data || []).flatMap((row: any) => {
+      const rows = await Promise.all((result.data || []).map(async (row: any) => {
         const activity = Array.isArray(row.activities) ? row.activities[0] : row.activities;
-        if (!activity) return [];
+        if (!activity) return null;
         const city = Array.isArray(activity.cities) ? activity.cities[0] : activity.cities;
-        return [{ id: activity.id, cityId: activity.city_id, title: activity.title, description: activity.description, category: activity.category, estimated_minutes: activity.estimated_minutes, cityName: city?.name || 'Unknown city', country: city?.country || '', revealedAt: row.revealed_at, rewardPoints: row.reward_points, rewardRevealedAt: row.reward_revealed_at }];
-      });
-      setCompletedActivities(rows);
+        let photoUrl: string | null = null;
+        if (row.photo_path) { const signed = await supabase!.storage.from('memory-photos').createSignedUrl(row.photo_path, 3600); photoUrl = signed.data?.signedUrl || null; }
+        return { id: activity.id, cityId: activity.city_id, title: activity.title, description: activity.description, category: activity.category, estimated_minutes: activity.estimated_minutes, cityName: city?.name || 'Unknown city', country: city?.country || '', revealedAt: row.revealed_at, rewardPoints: row.reward_points, rewardRevealedAt: row.reward_revealed_at, story: row.story, photoPath: row.photo_path, photoUrl, rating: row.rating, visitedOn: row.visited_on };
+      }));
+      setCompletedActivities(rows.filter(Boolean) as Activity[]);
     }
     loadCompletedActivities().catch((error) => {
       if (active) console.warn('Could not load completed experiences:', error);
@@ -519,15 +539,28 @@ export default function App() {
               </>}
             </View> : <Text style={s.detailDescription}>{selectedActivity.description || 'Discover something memorable and make it part of your journey.'}</Text>}
             {!!selectedActivity.estimated_minutes && <Text style={s.duration}>◷  Approximately {selectedActivity.estimated_minutes} minutes</Text>}
+            {completedActivities.some((item) => item.id === selectedActivity.id) && <View style={s.memoryJournal}>
+              <Text style={s.scratchEyebrow}>YOUR TRAVEL JOURNAL</Text>
+              {!!completedActivities.find((item) => item.id === selectedActivity.id)?.photoUrl && <Image source={{ uri: completedActivities.find((item) => item.id === selectedActivity.id)?.photoUrl || undefined }} style={s.memoryPhoto} />}
+              {!!completedActivities.find((item) => item.id === selectedActivity.id)?.story && <Text style={s.memoryStory}>{completedActivities.find((item) => item.id === selectedActivity.id)?.story}</Text>}
+              {!!completedActivities.find((item) => item.id === selectedActivity.id)?.rating && <Text style={s.memoryMeta}>Your rating: {'★'.repeat(completedActivities.find((item) => item.id === selectedActivity.id)?.rating || 0)}</Text>}
+              {!!completedActivities.find((item) => item.id === selectedActivity.id)?.visitedOn && <Text style={s.memoryMeta}>Visited: {completedActivities.find((item) => item.id === selectedActivity.id)?.visitedOn}</Text>}
+            </View>}
             {!!saveMessage && <Text style={saveMessage === 'Saved to My Lists!' ? s.successMessage : s.catalogueError}>{saveMessage}</Text>}
             {!!completionMessage && <Text style={completionMessage.startsWith('Experience completed!') || completionMessage.startsWith('Memory revealed!') || completionMessage.startsWith('This experience is already') ? s.successMessage : s.catalogueError}>{completionMessage}</Text>}
             {!completedActivities.some((item) => item.id === selectedActivity.id) ? <>
               <TouchableOpacity style={[s.cta, s.saveButton, savingActivity && s.disabled]} onPress={saveSelectedActivity} disabled={savingActivity || saveMessage === 'Saved to My Lists!'}>
                 {savingActivity ? <ActivityIndicator color="#241F1B" /> : <Text style={s.ctaText}>{saveMessage === 'Saved to My Lists!' ? '✓ Saved to My Lists' : '♡  Save to My Lists'}</Text>}
               </TouchableOpacity>
-              <TouchableOpacity style={[s.cta, s.saveButton, completingActivity && s.disabled]} onPress={completeSelectedActivity} disabled={completingActivity}>
-                {completingActivity ? <ActivityIndicator color="#241F1B" /> : <Text style={s.ctaText}>✓  Mark as completed · +50 points</Text>}
-              </TouchableOpacity>
+              {!showMemoryComposer ? <TouchableOpacity style={[s.cta, s.saveButton]} onPress={() => { setMemoryStory(''); setMemoryRating(null); setMemoryVisitedOn(new Date().toISOString().slice(0, 10)); setMemoryPhoto(null); setShowMemoryComposer(true); }}><Text style={s.ctaText}>✓  I've completed this · Create memory</Text></TouchableOpacity> : <View style={s.memoryComposer}>
+                <Text style={s.sectionTitle}>Capture the moment</Text><Text style={s.sub}>Add a photo and a few words to remember this experience.</Text>
+                <TouchableOpacity style={s.photoPicker} onPress={chooseMemoryPhoto}>{memoryPhoto ? <Image source={{ uri: memoryPhoto.uri }} style={s.photoPreview} /> : <Text style={s.photoPickerText}>＋  Add a photo</Text>}</TouchableOpacity>
+                <TextInput style={[s.input, s.storyInput]} multiline value={memoryStory} onChangeText={setMemoryStory} placeholder="What made this experience special?" placeholderTextColor="#999" />
+                <Text style={s.memoryFieldLabel}>Rate this experience</Text><View style={s.ratingRow}>{[1,2,3,4,5].map((rating) => <TouchableOpacity key={rating} onPress={() => setMemoryRating(rating)}><Text style={[s.ratingStar, memoryRating === rating && s.ratingStarSelected]}>★</Text></TouchableOpacity>)}</View>
+                <Text style={s.memoryFieldLabel}>Date visited (YYYY-MM-DD)</Text><TextInput style={s.input} value={memoryVisitedOn} onChangeText={setMemoryVisitedOn} placeholder="2026-12-28" />
+                <TouchableOpacity style={[s.cta, s.saveButton, completingActivity && s.disabled]} onPress={completeSelectedActivity} disabled={completingActivity}>{completingActivity ? <ActivityIndicator color="#241F1B" /> : <Text style={s.ctaText}>Save memory · Earn 50 points</Text>}</TouchableOpacity>
+                <TouchableOpacity style={s.cancelComposer} onPress={() => setShowMemoryComposer(false)}><Text style={s.secondaryButtonText}>Cancel</Text></TouchableOpacity>
+              </View>}
             </> : <>
               <TouchableOpacity onPress={() => setTab('Memories')} style={s.viewListsLink}><Text style={s.backText}>View all Memories →</Text></TouchableOpacity>
               {!!completedActivities.find((item) => item.id === selectedActivity.id)?.revealedAt && <TouchableOpacity style={[s.cta, s.saveButton]} onPress={shareSelectedMemory}>
@@ -676,6 +709,7 @@ const s = StyleSheet.create({
   saveButton:{alignSelf:'stretch',alignItems:'center',paddingVertical:16},
   scratchCard:{backgroundColor:'#263B35',borderRadius:20,padding:22,marginTop:22,marginBottom:10},scratchEyebrow:{color:'#D6B99D',fontSize:9,fontWeight:'800',letterSpacing:1.6},scratchTitle:{color:'#FFF9F1',fontSize:22,lineHeight:28,fontWeight:'800',marginTop:14},scratchCopy:{color:'#D8DED8',fontSize:12,lineHeight:18,marginTop:8},scratchSurface:{backgroundColor:'#D9B99C',borderRadius:16,padding:18,marginTop:18,minHeight:112,justifyContent:'center',borderWidth:2,borderColor:'#E8CFB8'},scratchSurfaceTitle:{color:'#3D342D',fontSize:11,fontWeight:'900',letterSpacing:1.5,textAlign:'center'},scratchSurfaceCopy:{color:'#5E5146',fontSize:11,lineHeight:17,textAlign:'center',marginTop:8},scratchTrack:{height:7,backgroundColor:'#B99A7F',borderRadius:5,overflow:'hidden',marginTop:14},scratchFill:{height:7,backgroundColor:'#F8E8D8',borderRadius:5},scratchHint:{color:'#6A5849',fontSize:9,fontWeight:'700',textAlign:'right',marginTop:6},
   successMessage:{color:'#397454',fontSize:13,fontWeight:'700',marginTop:18},
+  memoryComposer:{backgroundColor:'#FFF',borderRadius:18,borderWidth:1,borderColor:'#EEEAE3',padding:16,marginTop:18},photoPicker:{height:150,borderRadius:14,borderWidth:1,borderStyle:'dashed',borderColor:'#D9CFC3',backgroundColor:'#FBF9F6',alignItems:'center',justifyContent:'center',marginTop:14,overflow:'hidden'},photoPickerText:{color:'#B56549',fontSize:13,fontWeight:'800'},photoPreview:{width:'100%',height:'100%',resizeMode:'cover'},storyInput:{height:110,textAlignVertical:'top'},memoryFieldLabel:{color:'#686C66',fontSize:11,fontWeight:'800',marginTop:16},ratingRow:{flexDirection:'row',gap:12,marginTop:8},ratingStar:{fontSize:27,color:'#D9CFC3'},ratingStarSelected:{color:'#D78A4E'},cancelComposer:{alignSelf:'center',padding:12,marginTop:4},memoryJournal:{backgroundColor:'#FFF',borderRadius:18,padding:16,marginTop:16,borderWidth:1,borderColor:'#EEEAE3'},memoryPhoto:{width:'100%',height:210,borderRadius:12,marginTop:12,resizeMode:'cover'},memoryStory:{color:'#4D514B',fontSize:14,lineHeight:22,marginTop:12},memoryMeta:{color:'#898C85',fontSize:11,marginTop:8},
   viewListsLink:{alignSelf:'center',padding:16},listPage:{paddingTop:8},
   catalogueStatus:{flexDirection:'row',alignItems:'center',gap:10,paddingVertical:16,paddingHorizontal:8},catalogueError:{color:'#9B553E',fontSize:12,lineHeight:18,paddingVertical:12},
   activity:{backgroundColor:'#FFF',borderRadius:17,padding:12,marginBottom:10,flexDirection:'row',alignItems:'center',borderWidth:1,borderColor:'#F0EDE7'},
