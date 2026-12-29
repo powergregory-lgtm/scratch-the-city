@@ -329,7 +329,7 @@ export default function App() {
   }, [tab, session]);
 
   useEffect(() => {
-    if ((tab !== 'Community' && tab !== 'Profile') || !session?.user || !supabase) return;
+    if (!session?.user || !supabase) return;
     let active = true;
     async function loadSocialSummary() {
       setNotificationError('');
@@ -932,7 +932,7 @@ export default function App() {
           </View>
           <View style={{flexDirection:'row',alignItems:'center',gap:12}}>
             <TouchableOpacity style={s.notificationBell} onPress={() => setNotificationScreen(true)}>
-              <Text style={s.notificationBellText}>♧</Text>
+              <Text style={s.notificationBellText}>🔔</Text>
               {notifications.some((n) => !n.read) && <View style={s.notificationDot} />}
             </TouchableOpacity>
             <View style={s.avatar}><Text style={s.avatarText}>✦</Text></View>
