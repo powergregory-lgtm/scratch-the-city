@@ -1,0 +1,13 @@
+{
+  "expo": {
+    "name": "Scratch the City",
+    "slug": "scratch-the-city",
+    "scheme": "scratchthecity",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "newArchEnabled": true,
+    "ios": { "supportsTablet": true, "bundleIdentifier": "com.scratchthecity.app" },
+    "android": { "package": "com.scratchthecity.app", "edgeToEdgeEnabled": true }
+  }
+}
