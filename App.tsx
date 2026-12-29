@@ -400,6 +400,36 @@ export default function App() {
     return () => clearInterval(refreshId);
   }, [session?.user?.id]);
 
+  useEffect(() => {
+    if (!supabase || !session?.user || !activeConversation?.id) return;
+    const conversationId = activeConversation.id;
+    const channel = supabase
+      .channel('direct-messages-' + conversationId)
+      .on('postgres_changes', {
+        event: 'INSERT',
+        schema: 'public',
+        table: 'messages',
+        filter: 'conversation_id=eq.' + conversationId,
+      }, async (payload) => {
+        const incoming = payload.new as DirectMessage;
+        if (!incoming?.id) return;
+        const isIncoming = incoming.sender_id !== session.user.id;
+        const readAt = isIncoming ? new Date().toISOString() : incoming.read_at;
+        setDirectMessages((current) => current.some((message) => message.id === incoming.id)
+          ? current
+          : [...current, { ...incoming, read_at: readAt }]);
+        if (isIncoming) {
+          const { error } = await supabase!.from('messages').update({ read_at: readAt }).eq('id', incoming.id);
+          if (error) setMessagesError(error.message);
+        }
+        void loadConversations();
+      })
+      .subscribe();
+    return () => {
+      void supabase!.removeChannel(channel);
+    };
+  }, [session?.user?.id, activeConversation?.id]);
+
   async function openConversation(peerId:string, peerName:string) {
     if (!supabase || !session?.user) return;
     setMessagesError(''); setMessagesLoading(true);
