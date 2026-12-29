@@ -39,6 +39,9 @@ export default function App() {
   const [highlightActivityIds, setHighlightActivityIds] = useState<string[]>([]);
   const [editingHighlights, setEditingHighlights] = useState(false);
   const [savingHighlights, setSavingHighlights] = useState(false);
+  const [wishlistActivityIds, setWishlistActivityIds] = useState<string[]>([]);
+  const [editingWishlist, setEditingWishlist] = useState(false);
+  const [savingWishlist, setSavingWishlist] = useState(false);
   const [cities, setCities] = useState<City[]>([]);
   const [featuredActivities, setFeaturedActivities] = useState<Activity[]>([]);
   const [catalogueLoading, setCatalogueLoading] = useState(true);
@@ -96,7 +99,7 @@ export default function App() {
       return;
     }
     let active = true;
-    supabase.from('profiles').select('display_name, username, bio, avatar_path, highlight_activity_ids').eq('id', session.user.id).maybeSingle()
+    supabase.from('profiles').select('display_name, username, bio, avatar_path, highlight_activity_ids, wishlist_activity_ids').eq('id', session.user.id).maybeSingle()
       .then(async ({ data, error }) => {
         if (!active) return;
         if (error) console.warn('Profile lookup:', error.message);
@@ -105,6 +108,7 @@ export default function App() {
         setEditProfileName(data?.display_name || data?.username || '');
         setEditProfileBio(data?.bio || '');
         setHighlightActivityIds(Array.isArray(data?.highlight_activity_ids) ? data.highlight_activity_ids.slice(0, 3) : []);
+        setWishlistActivityIds(Array.isArray(data?.wishlist_activity_ids) ? data.wishlist_activity_ids.slice(0, 3) : []);
         if (data?.avatar_path) {
           const signed = await supabase.storage.from('memory-photos').createSignedUrl(data.avatar_path, 3600);
           if (active) setProfileAvatarUrl(signed.data?.signedUrl || null);
@@ -228,7 +232,7 @@ export default function App() {
   }
 
   useEffect(() => {
-    if (tab !== 'My Lists' || !session?.user || !supabase) return;    let active = true;
+    if ((tab !== 'My Lists' && tab !== 'Profile') || !session?.user || !supabase) return;    let active = true;
     async function loadSavedActivities() {
       setListsLoading(true);
       setListsError('');
@@ -557,6 +561,31 @@ export default function App() {
       : current.length < 3 ? [...current, activityId] : current);
   }
 
+  async function saveWishlist() {
+    if (!supabase || !session?.user) return;
+    setSavingWishlist(true);
+    setProfileMessage('');
+    try {
+      const { error } = await supabase.from('profiles').update({
+        wishlist_activity_ids: wishlistActivityIds.slice(0, 3),
+        updated_at: new Date().toISOString(),
+      }).eq('id', session.user.id);
+      if (error) throw error;
+      setEditingWishlist(false);
+      setProfileMessage('Your Top 3 Wishlist has been updated!');
+    } catch (error) {
+      setProfileMessage(error instanceof Error ? error.message : 'Could not save your wishlist. Please try again.');
+    } finally {
+      setSavingWishlist(false);
+    }
+  }
+
+  function toggleWishlist(activityId: string) {
+    setWishlistActivityIds((current) => current.includes(activityId)
+      ? current.filter((id) => id !== activityId)
+      : current.length < 3 ? [...current, activityId] : current);
+  }
+
   async function signOut() {
     if (!supabase) return;
     const { error } = await supabase.auth.signOut();
@@ -763,6 +792,12 @@ export default function App() {
                   <TouchableOpacity style={s.editProfileButton} onPress={() => { setEditProfileName(profileName); setEditProfileBio(profileBio); setEditingProfile(true); setProfileMessage(''); }}><Text style={s.editProfileText}>Edit profile  ↗</Text></TouchableOpacity>
                 </>}
               </View>
+              <View style={s.profileStatsGrid}>
+                <View style={s.profileStatTile}><Text style={s.profileStatNumber}>{completedCount}</Text><Text style={s.profileStatLabel}>EXPERIENCES</Text></View>
+                <View style={s.profileStatTile}><Text style={s.profileStatNumber}>{new Set(completedActivities.map((item) => item.cityName)).size}</Text><Text style={s.profileStatLabel}>CITIES</Text></View>
+                <View style={s.profileStatTile}><Text style={s.profileStatNumber}>{new Set(completedActivities.map((item) => item.country)).size}</Text><Text style={s.profileStatLabel}>COUNTRIES</Text></View>
+                <View style={s.profileStatTile}><Text style={s.profileStatNumber}>{earnedBadges.length}</Text><Text style={s.profileStatLabel}>BADGES</Text></View>
+              </View>
             </View>
             {!!profileMessage && <Text style={s.profileMessage}>{profileMessage}</Text>}
 
@@ -776,11 +811,36 @@ export default function App() {
               <Text style={s.progressCaption}>Level {Math.floor(totalPoints / 250) + 1}  ·  {250 - (totalPoints % 250)} points to your next level</Text>
             </View>
 
-            <View style={s.profileStatsGrid}>
-              <View style={s.profileStatTile}><Text style={s.profileStatIcon}>✓</Text><Text style={s.profileStatNumber}>{completedCount}</Text><Text style={s.profileStatLabel}>EXPERIENCES</Text></View>
-              <View style={s.profileStatTile}><Text style={s.profileStatIcon}>⌖</Text><Text style={s.profileStatNumber}>{new Set(completedActivities.map((item) => item.cityName)).size}</Text><Text style={s.profileStatLabel}>CITIES</Text></View>
-              <View style={s.profileStatTile}><Text style={s.profileStatIcon}>✈</Text><Text style={s.profileStatNumber}>{new Set(completedActivities.map((item) => item.country)).size}</Text><Text style={s.profileStatLabel}>COUNTRIES</Text></View>
-              <View style={s.profileStatTile}><Text style={s.profileStatIcon}>🏅</Text><Text style={s.profileStatNumber}>{earnedBadges.length}</Text><Text style={s.profileStatLabel}>BADGES</Text></View>
+
+
+            <View style={s.profileSection}>
+              <View style={s.profileSectionHeading}>
+                <View><Text style={s.sectionTitle}>Top 3 Wishlist</Text><Text style={s.sub}>The adventures you're dreaming about.</Text></View>
+                {!editingWishlist && <TouchableOpacity onPress={() => { setEditingWishlist(true); setProfileMessage(''); }}><Text style={s.seeAll}>{wishlistActivityIds.length ? 'Edit wishlist' : '＋ Add wishes'}</Text></TouchableOpacity>}
+              </View>
+              {editingWishlist ? <>
+                <Text style={s.profileCopy}>Choose up to three experiences from My Lists. {wishlistActivityIds.length}/3 selected.</Text>
+                {savedActivities.length === 0 ? <View style={s.profileEmptyCard}><Text style={s.profileEmptyIcon}>✈</Text><Text style={s.profileEmptyTitle}>Your wishlist starts with My Lists</Text><Text style={s.profileCopy}>Save a few experiences to My Lists first, then come back to choose your top three.</Text></View> : savedActivities.map((item) => {
+                  const selected = wishlistActivityIds.includes(item.id);
+                  const full = wishlistActivityIds.length >= 3 && !selected;
+                  return <TouchableOpacity key={item.id} style={[s.highlightChoice, selected && s.highlightChoiceSelected, full && s.disabled]} onPress={() => toggleWishlist(item.id)} disabled={full}>
+                    <View style={[s.highlightChoicePhoto, s.profileMemoryPhotoEmpty]}><Text style={s.profileMemoryEmoji}>✈</Text></View>
+                    <View style={{flex:1}}><Text style={s.profileMemoryTitle}>{item.title}</Text><Text style={s.profileMemoryLocation}>{item.cityName}, {item.country}</Text></View>
+                    <Text style={s.highlightChoiceMark}>{selected ? '✓' : '+'}</Text>
+                  </TouchableOpacity>;
+                })}
+                <View style={s.profileActions}>
+                  <TouchableOpacity style={s.profileSaveButton} onPress={saveWishlist} disabled={savingWishlist}><Text style={s.profileSaveText}>{savingWishlist ? 'Saving…' : 'Save wishlist'}</Text></TouchableOpacity>
+                  <TouchableOpacity style={s.profileCancelButton} onPress={() => { setEditingWishlist(false); setProfileMessage(''); }}><Text style={s.profileCancelText}>Cancel</Text></TouchableOpacity>
+                </View>
+              </> : wishlistActivityIds.length === 0 ? <View style={s.profileEmptyCard}><Text style={s.profileEmptyIcon}>✈</Text><Text style={s.profileEmptyTitle}>Dream a little bigger</Text><Text style={s.profileCopy}>Pin three experiences you'd most love to do next. They'll be featured right here.</Text></View> : <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.profileMemoryRow}>
+                {wishlistActivityIds.map((id) => savedActivities.find((item) => item.id === id)).filter(Boolean).map((item) => <TouchableOpacity key={item!.id} style={s.profileMemoryCard} onPress={() => { setSelectedActivity(item!); setSaveMessage(''); setTab('Explore'); setScreen('activity'); }}>
+                  <View style={[s.profileMemoryPhoto, s.profileMemoryPhotoEmpty]}><Text style={s.profileMemoryEmoji}>✈</Text></View>
+                  <Text style={s.profileMemoryTitle} numberOfLines={2}>{item!.title}</Text>
+                  <Text style={s.profileMemoryLocation} numberOfLines={1}>{item!.cityName}, {item!.country}</Text>
+                  <Text style={s.highlightPinnedLabel}>✦ ON MY WISHLIST</Text>
+                </TouchableOpacity>)}
+              </ScrollView>}
             </View>
 
             <View style={s.profileSection}>
@@ -944,7 +1004,7 @@ const s = StyleSheet.create({
   profileCopy:{color:'#777B74',fontSize:13,lineHeight:20,marginTop:10},rewardValue:{color:'#E8B58E',fontSize:14,fontWeight:'900',letterSpacing:1.2,marginTop:14},secondaryButton:{borderWidth:1,borderColor:'#D9CFC3',borderRadius:22,paddingVertical:12,paddingHorizontal:24,marginTop:24},
   secondaryButtonText:{color:'#8E5845',fontWeight:'700',fontSize:12},
   profilePage:{paddingTop:8,paddingBottom:24},
-  profileIdentityCard:{backgroundColor:'#FFF',borderRadius:22,padding:18,flexDirection:'row',alignItems:'flex-start',gap:16,borderWidth:1,borderColor:'#F0EDE7'},
+  profileIdentityCard:{backgroundColor:'#FFF',borderRadius:22,padding:16,flexDirection:'row',flexWrap:'wrap',alignItems:'flex-start',gap:12,borderWidth:1,borderColor:'#F0EDE7'},
   profileIdentityDetails:{flex:1,minWidth:0},
   profileDisplayName:{color:'#242923',fontSize:23,lineHeight:28,fontWeight:'800',letterSpacing:-0.7,marginTop:3},
   profileEmail:{color:'#969991',fontSize:10,marginTop:4},
@@ -954,11 +1014,11 @@ const s = StyleSheet.create({
   profileLevelIcon:{color:'#E6B58F',fontSize:30},
   levelTrack:{height:6,backgroundColor:'#53645D',borderRadius:6,overflow:'hidden',marginTop:17},
   levelFill:{height:6,backgroundColor:'#E18A68',borderRadius:6},
-  profileStatsGrid:{flexDirection:'row',flexWrap:'wrap',gap:10,marginTop:12},
-  profileStatTile:{width:'48%',flexGrow:1,backgroundColor:'#FFF',borderRadius:16,padding:15,borderWidth:1,borderColor:'#F0EDE7',minHeight:104},
+  profileStatsGrid:{width:'100%',flexDirection:'row',gap:5,marginTop:2,paddingTop:11,borderTopWidth:1,borderTopColor:'#F0EDE7'},
+  profileStatTile:{flex:1,alignItems:'center',backgroundColor:'transparent',paddingVertical:2,paddingHorizontal:1,minHeight:0},
   profileStatIcon:{fontSize:17,color:'#C47759'},
-  profileStatNumber:{color:'#282B27',fontSize:25,fontWeight:'800',marginTop:7},
-  profileStatLabel:{color:'#898C85',fontSize:8,fontWeight:'800',letterSpacing:1.1,marginTop:2},
+  profileStatNumber:{color:'#282B27',fontSize:17,fontWeight:'800'},
+  profileStatLabel:{color:'#898C85',fontSize:7,fontWeight:'800',letterSpacing:0.5,marginTop:2,textAlign:'center'},
   profileSection:{marginTop:26},
   profileSectionHeading:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',marginBottom:13},
   profileSectionCount:{color:'#B56549',fontSize:8,fontWeight:'800',letterSpacing:1},
