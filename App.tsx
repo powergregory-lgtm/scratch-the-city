@@ -467,7 +467,7 @@ export default function App() {
       setEditingProfile(false);
       setProfileMessage('Your profile has been updated.');
     } catch (error) {
-      setProfileMessage(error instanceof Error ? error.message : 'Could not save your profile. Please try again.');
+      setProfileMessage(typeof error === 'object' && error !== null && 'message' in error ? String((error as { message: unknown }).message) : error instanceof Error ? error.message : JSON.stringify(error));
     } finally {
       setSavingProfile(false);
     }
