@@ -8,6 +8,7 @@ type AuthMode = 'signIn' | 'signUp';
 type City = { id: string; name: string; country: string; slug: string; activityCount: number };
 type Activity = { id: string; cityId: string; title: string; description: string | null; category: string | null; estimated_minutes: number | null; cityName: string; country: string; revealedAt?: string | null; rewardPoints?: number; rewardRevealedAt?: string | null };
 type Badge = { badge_key: string; name: string; description: string; icon: string; earned_at: string };
+type PointTransaction = { id: string; points: number; reason: string; created_at: string };
 
 const cityVisuals: Record<string, { icon: string; color: string }> = {
   paris: { icon: '🗼', color: '#F7E8DF' },
@@ -43,6 +44,7 @@ export default function App() {
   const [completingActivity, setCompletingActivity] = useState(false);
   const [completionMessage, setCompletionMessage] = useState('');
   const [totalPoints, setTotalPoints] = useState(0);
+  const [pointHistory, setPointHistory] = useState<PointTransaction[]>([]);
   const [completedCount, setCompletedCount] = useState(0);
   const [earnedBadges, setEarnedBadges] = useState<Badge[]>([]);
   const [progressLoading, setProgressLoading] = useState(false);
@@ -344,16 +346,19 @@ export default function App() {
     async function loadProgress() {
       setProgressLoading(true);
       setProgressError('');
-      const [pointsResult, completionResult, badgeResult] = await Promise.all([
+      const [pointsResult, completionResult, badgeResult, historyResult] = await Promise.all([
         supabase!.from('point_transactions').select('points').eq('user_id', session!.user.id),
         supabase!.from('completions').select('id', { count: 'exact', head: true }).eq('user_id', session!.user.id),
         supabase!.from('user_badges').select('badge_key, earned_at, badge_catalog(name, description, icon)').eq('user_id', session!.user.id).order('earned_at', { ascending: true }),
+        supabase!.from('point_transactions').select('id, points, reason, created_at').eq('user_id', session!.user.id).order('created_at', { ascending: false }).limit(10),
       ]);
       if (pointsResult.error) throw pointsResult.error;
       if (completionResult.error) throw completionResult.error;
       if (badgeResult.error) throw badgeResult.error;
+      if (historyResult.error) throw historyResult.error;
       if (!active) return;
       setTotalPoints((pointsResult.data || []).reduce((sum, row) => sum + row.points, 0));
+      setPointHistory((historyResult.data || []) as PointTransaction[]);
       setCompletedCount(completionResult.count || 0);
       setEarnedBadges((badgeResult.data || []).map((row: any) => {
         const badge = Array.isArray(row.badge_catalog) ? row.badge_catalog[0] : row.badge_catalog;
@@ -525,6 +530,16 @@ export default function App() {
               </View>
             </View>
             <View style={s.profileCard}>
+              <Text style={s.tag}>RECENT POINTS</Text>
+              {progressLoading ? <Text style={s.profileCopy}>Loading your points history…</Text> : pointHistory.length === 0 ? <Text style={s.profileCopy}>Your points activity will appear here as you complete experiences and reveal rewards.</Text> : pointHistory.map((entry) => <View key={entry.id} style={s.pointRow}>
+                <View style={{flex:1}}>
+                  <Text style={s.pointReason}>{entry.reason === 'activity_completed' ? 'Experience completed' : entry.reason === 'memory_scratch_reward' ? 'Scratch reward revealed' : 'Points earned'}</Text>
+                  <Text style={s.pointDate}>{new Date(entry.created_at).toLocaleDateString()}</Text>
+                </View>
+                <Text style={s.pointAmount}>+{entry.points} pts</Text>
+              </View>)}
+            </View>
+            <View style={s.profileCard}>
               <Text style={s.tag}>YOUR ACHIEVEMENTS</Text>
               {progressLoading ? <Text style={s.profileCopy}>Loading your progress…</Text> : progressError ? <Text style={s.catalogueError}>{progressError}</Text> : earnedBadges.length === 0 ? <Text style={s.profileCopy}>Your first badge is waiting. Complete an experience to earn First Steps!</Text> : earnedBadges.map((badge) => <View key={badge.badge_key} style={s.badgeRow}>
                 <Text style={s.badgeIcon}>{badge.icon}</Text>
@@ -618,6 +633,7 @@ const s = StyleSheet.create({
   profile:{alignItems:'center',paddingTop:34,paddingHorizontal:8},profileAvatar:{width:88,height:88,borderRadius:44,backgroundColor:'#F0E7DC',alignItems:'center',justifyContent:'center',marginBottom:18},
   profileAvatarText:{fontSize:42,color:'#C56D4D'},profileCard:{backgroundColor:'#FFF',borderRadius:17,padding:18,marginTop:18,width:'100%',borderWidth:1,borderColor:'#F0EDE7'},
   progressCard:{backgroundColor:'#263B35',borderRadius:20,padding:20,marginTop:24,width:'100%'},pointsValue:{color:'#FFF9F1',fontSize:34,fontWeight:'800',marginTop:10},pointsUnit:{color:'#D6B99D',fontSize:10,letterSpacing:1.5},progressCaption:{color:'#D8DED8',fontSize:11,marginTop:4},progressStats:{flexDirection:'row',marginTop:20,borderTopWidth:1,borderTopColor:'#53645D',paddingTop:14},progressStat:{flex:1},statNumber:{color:'#FFF9F1',fontSize:22,fontWeight:'800'},statLabel:{color:'#D6B99D',fontSize:8,fontWeight:'800',letterSpacing:1.2,marginTop:3},
+  pointRow:{flexDirection:'row',alignItems:'center',paddingVertical:12,borderBottomWidth:1,borderBottomColor:'#F0EDE7'},pointReason:{color:'#282B27',fontSize:12,fontWeight:'700'},pointDate:{color:'#898C85',fontSize:10,marginTop:3},pointAmount:{color:'#397454',fontSize:13,fontWeight:'800'},
   badgeRow:{flexDirection:'row',alignItems:'center',paddingVertical:12,borderBottomWidth:1,borderBottomColor:'#F0EDE7',gap:12},badgeIcon:{fontSize:28},badgeName:{color:'#282B27',fontSize:13,fontWeight:'800'},badgeDescription:{color:'#898C85',fontSize:10,marginTop:3},badgeCheck:{color:'#397454',fontSize:18,fontWeight:'800'},
   profileCopy:{color:'#777B74',fontSize:13,lineHeight:20,marginTop:10},rewardValue:{color:'#E8B58E',fontSize:14,fontWeight:'900',letterSpacing:1.2,marginTop:14},secondaryButton:{borderWidth:1,borderColor:'#D9CFC3',borderRadius:22,paddingVertical:12,paddingHorizontal:24,marginTop:24},
   secondaryButtonText:{color:'#8E5845',fontWeight:'700',fontSize:12},
