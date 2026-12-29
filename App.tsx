@@ -181,6 +181,14 @@ export default function App() {
   const [newPlanName, setNewPlanName] = useState('');
   const [newPlanDestination, setNewPlanDestination] = useState('');
   const [creatingPlan, setCreatingPlan] = useState(false);
+  const [activeTravelPlan, setActiveTravelPlan] = useState<TravelPlan | null>(null);
+  const [travelPlanAreas, setTravelPlanAreas] = useState<{id:string;name:string;position:number}[]>([]);
+  const [travelPlanItems, setTravelPlanItems] = useState<{id:string;activity_id:string;area_id:string|null}[]>([]);
+  const [travelPlanDetailLoading, setTravelPlanDetailLoading] = useState(false);
+  const [newAreaName, setNewAreaName] = useState('');
+  const [addingArea, setAddingArea] = useState(false);
+  const [showPlanIdeas, setShowPlanIdeas] = useState(false);
+  const [addingPlanActivity, setAddingPlanActivity] = useState<string | null>(null);
   const [savedListGrouping, setSavedListGrouping] = useState<SavedListGrouping>('continent');
   const [expandedSavedGroups, setExpandedSavedGroups] = useState<Record<string, boolean>>({});
   const savedListGroups = useMemo<SavedListGroup[]>(() => {
@@ -436,6 +444,57 @@ export default function App() {
       });
     return () => { active = false; };
   }, [tab, myListSection, session]);
+
+  useEffect(() => {
+    if (!activeTravelPlan || !supabase) return;
+    let active = true;
+    setTravelPlanDetailLoading(true);
+    Promise.all([
+      supabase.from('travel_plan_areas').select('id, name, position').eq('plan_id', activeTravelPlan.id).order('position'),
+      supabase.from('travel_plan_activities').select('id, activity_id, area_id').eq('plan_id', activeTravelPlan.id).order('position'),
+    ]).then(([areasResult, itemsResult]) => {
+      if (!active) return;
+      if (areasResult.error) throw areasResult.error;
+      if (itemsResult.error) throw itemsResult.error;
+      setTravelPlanAreas((areasResult.data || []) as {id:string;name:string;position:number}[]);
+      setTravelPlanItems((itemsResult.data || []) as {id:string;activity_id:string;area_id:string|null}[]);
+      setTravelPlanDetailLoading(false);
+    }).catch((error) => {
+      if (!active) return;
+      setTravelPlansError(error instanceof Error ? error.message : 'Could not load this plan.');
+      setTravelPlanDetailLoading(false);
+    });
+    return () => { active = false; };
+  }, [activeTravelPlan]);
+
+  async function addTravelPlanArea() {
+    if (!supabase || !session?.user || !activeTravelPlan || !newAreaName.trim()) return;
+    setAddingArea(true);
+    try {
+      const { data, error } = await supabase.from('travel_plan_areas').insert({
+        plan_id: activeTravelPlan.id, name: newAreaName.trim(), created_by: session.user.id, position: travelPlanAreas.length
+      }).select('id, name, position').single();
+      if (error) throw error;
+      setTravelPlanAreas((current) => [...current, data as {id:string;name:string;position:number}]);
+      setNewAreaName('');
+    } catch (error) {
+      setTravelPlansError(error instanceof Error ? error.message : 'Could not add this neighbourhood.');
+    } finally { setAddingArea(false); }
+  }
+
+  async function addActivityToPlan(activity: Activity, areaId: string) {
+    if (!supabase || !session?.user || !activeTravelPlan) return;
+    setAddingPlanActivity(activity.id);
+    try {
+      const { data, error } = await supabase.from('travel_plan_activities').insert({
+        plan_id: activeTravelPlan.id, area_id: areaId, activity_id: activity.id, added_by: session.user.id, position: travelPlanItems.length
+      }).select('id, activity_id, area_id').single();
+      if (error) throw error;
+      setTravelPlanItems((current) => [...current, data as {id:string;activity_id:string;area_id:string|null}]);
+    } catch (error) {
+      setTravelPlansError(error instanceof Error ? error.message : 'Could not add this experience.');
+    } finally { setAddingPlanActivity(null); }
+  }
 
   async function createTravelPlan() {
     if (!supabase || !session?.user || !newPlanName.trim() || !newPlanDestination.trim()) return;
@@ -1700,14 +1759,42 @@ export default function App() {
                 <TextInput style={s.input} placeholder="Destination (e.g. London)" value={newPlanDestination} onChangeText={setNewPlanDestination} />
                 <TouchableOpacity style={[s.profileSaveButton, (!newPlanName.trim() || !newPlanDestination.trim() || creatingPlan) && s.disabled]} disabled={!newPlanName.trim() || !newPlanDestination.trim() || creatingPlan} onPress={createTravelPlan}><Text style={s.profileSaveText}>{creatingPlan ? 'Creating…' : 'Create plan'}</Text></TouchableOpacity>
               </View>}
-              {travelPlansLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading your travel plans…</Text></View> : travelPlansError ? <Text style={s.catalogueError}>{travelPlansError}</Text> : travelPlans.length === 0 ? <View style={s.empty}>
+              {activeTravelPlan ? <View>
+                <TouchableOpacity style={s.travelPlanBack} onPress={() => { setActiveTravelPlan(null); setShowPlanIdeas(false); setTravelPlansError(''); }}><Text style={s.travelPlanBackText}>‹  All travel plans</Text></TouchableOpacity>
+                <View style={s.travelPlanDetailHero}>
+                  <Text style={s.travelPlanCardEyebrow}>YOUR TRIP, YOUR WAY</Text>
+                  <Text style={s.travelPlanDetailTitle}>{activeTravelPlan.name}</Text>
+                  <Text style={s.travelPlanCardDestination}>⌖  {activeTravelPlan.destination_name}{activeTravelPlan.destination_country ? ', ' + activeTravelPlan.destination_country : ''}</Text>
+                  <Text style={s.travelPlanDetailSub}>{travelPlanAreas.length} neighbourhoods · {travelPlanItems.length} experiences</Text>
+                </View>
+                {travelPlanDetailLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Opening your plan…</Text></View> : <>
+                  <Text style={s.travelPlanSectionTitle}>Your neighbourhoods</Text>
+                  <Text style={s.sub}>Group experiences by the areas you want to explore. You can add ideas from My Ideas to each one.</Text>
+                  {travelPlanAreas.map((area) => <View key={area.id} style={s.travelPlanAreaCard}>
+                    <View style={s.travelPlanAreaHeader}><View style={{flex:1}}><Text style={s.travelPlanAreaName}>{area.name}</Text><Text style={s.travelPlanAreaCount}>{travelPlanItems.filter((item) => item.area_id === area.id).length} experiences</Text></View><Text style={s.travelPlanAreaPin}>⌖</Text></View>
+                    {travelPlanItems.filter((item) => item.area_id === area.id).map((item) => {
+                      const activity = savedActivities.find((saved) => saved.id === item.activity_id);
+                      return activity ? <View key={item.id} style={s.travelPlanLinkedItem}><View style={{flex:1}}><Text style={s.travelPlanLinkedTitle}>{activity.title}</Text><Text style={s.sub}>{activity.cityName} · {activity.country}</Text></View><Text style={s.travelPlanLinkedCheck}>✓</Text></View> : null;
+                    })}
+                    <TouchableOpacity style={s.travelPlanAddIdeaLink} onPress={() => setShowPlanIdeas(true)}><Text style={s.travelPlanAddIdeaText}>＋ Add an idea to {area.name}</Text></TouchableOpacity>
+                    {showPlanIdeas && savedActivities.filter((activity) => !travelPlanItems.some((item) => item.activity_id === activity.id)).length > 0 && savedActivities.filter((activity) => !travelPlanItems.some((item) => item.activity_id === activity.id)).map((activity) => <TouchableOpacity key={activity.id} style={s.travelPlanPickerItem} disabled={addingPlanActivity === activity.id} onPress={() => addActivityToPlan(activity, area.id)}><View style={{flex:1}}><Text style={s.travelPlanLinkedTitle}>{activity.title}</Text><Text style={s.sub}>{activity.cityName} · {activity.country}</Text></View><Text style={s.travelPlanPickerAction}>{addingPlanActivity === activity.id ? 'Adding…' : 'Add ＋'}</Text></TouchableOpacity>)}
+                  </View>)}
+                  <View style={s.travelPlanForm}>
+                    <Text style={s.travelPlanSectionTitle}>Add a neighbourhood</Text>
+                    <TextInput style={s.input} placeholder="e.g. Soho, Covent Garden, Notting Hill" value={newAreaName} onChangeText={setNewAreaName} />
+                    <TouchableOpacity style={[s.profileSaveButton, (!newAreaName.trim() || addingArea) && s.disabled]} disabled={!newAreaName.trim() || addingArea} onPress={addTravelPlanArea}><Text style={s.profileSaveText}>{addingArea ? 'Adding…' : 'Add neighbourhood'}</Text></TouchableOpacity>
+                  </View>
+                  {savedActivities.length === 0 && <Text style={s.sub}>Save some experiences to My Ideas first, then you can add them to this plan.</Text>}
+                </>}
+              </View> : <>{              {travelPlansLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading your travel plans…</Text></View> : travelPlansError ? <Text style={s.catalogueError}>{travelPlansError}</Text> : travelPlans.length === 0 ? <View style={s.empty}>
                 <Text style={{fontSize:52, marginBottom:16}}>🧭</Text><Text style={s.emptyText}>Your next great trip starts here. Create a plan and start gathering the experiences you want to share.</Text>
                 {!showCreatePlan && <TouchableOpacity style={s.cta} onPress={() => setShowCreatePlan(true)}><Text style={s.ctaText}>Create your first plan →</Text></TouchableOpacity>}
-              </View> : travelPlans.map((plan) => <View key={plan.id} style={s.travelPlanCard}>
+              </View> : travelPlans.map((plan) => <TouchableOpacity key={plan.id} style={s.travelPlanCard} onPress={() => { setActiveTravelPlan(plan); setTravelPlansError(''); }}>
                 <View style={s.travelPlanCardTop}><Text style={s.travelPlanCardEyebrow}>YOUR TRAVEL PLAN</Text><Text style={s.travelPlanCardIcon}>✈</Text></View>
                 <Text style={s.travelPlanCardTitle}>{plan.name}</Text><Text style={s.travelPlanCardDestination}>⌖  {plan.destination_name}{plan.destination_country ? ', ' + plan.destination_country : ''}</Text>
                 <Text style={s.travelPlanCardHint}>A place for your ideas, neighbourhoods and next adventures.</Text><View style={s.travelPlanCardFooter}><Text style={s.travelPlanCardStatus}>PERSONAL PLAN · READY TO ORGANISE</Text></View>
-              </View>)}
+              </TouchableOpacity>)}
+              </>}
             </View> : <>
             <View style={s.myListHero}>
               <Text style={s.myListEyebrow}>YOUR NEXT ADVENTURE STARTS HERE</Text>
@@ -1886,6 +1973,18 @@ const s = StyleSheet.create({
   memoryPointsValue:{color:'#397454',fontSize:19,fontWeight:'900',marginTop:4},
   memoryBonusHint:{color:'#A16B50',fontSize:10,fontWeight:'700',maxWidth:120,textAlign:'right'},
   viewListsLink:{alignSelf:'center',padding:16},listPage:{paddingTop:8},
+  travelPlanBack:{paddingVertical:8,marginBottom:10},travelPlanBackText:{color:'#39758A',fontWeight:'800',fontSize:13},
+  travelPlanDetailHero:{backgroundColor:'#174B65',borderRadius:20,padding:19,marginBottom:18},
+  travelPlanDetailTitle:{color:'#FFF',fontSize:26,fontWeight:'900',marginTop:10},travelPlanDetailSub:{color:'#D9E5E6',fontSize:11,marginTop:14,fontWeight:'700'},
+  travelPlanSectionTitle:{color:'#263238',fontSize:17,fontWeight:'900',marginBottom:6},
+  travelPlanAreaCard:{backgroundColor:'#FFF',borderRadius:17,padding:15,marginTop:13,borderWidth:1,borderColor:'#E8E1D6'},
+  travelPlanAreaHeader:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',paddingBottom:10,borderBottomWidth:1,borderBottomColor:'#EEEAE2'},
+  travelPlanAreaName:{color:'#263238',fontSize:17,fontWeight:'900'},travelPlanAreaCount:{color:'#8A7568',fontSize:10,marginTop:3},travelPlanAreaPin:{fontSize:22,color:'#4D91A5'},
+  travelPlanLinkedItem:{flexDirection:'row',alignItems:'center',paddingVertical:11,borderBottomWidth:1,borderBottomColor:'#F0EDE7'},
+  travelPlanLinkedTitle:{color:'#263238',fontSize:12,fontWeight:'800'},travelPlanLinkedCheck:{color:'#4D91A5',fontSize:17,fontWeight:'900'},
+  travelPlanAddIdeaLink:{paddingVertical:12},travelPlanAddIdeaText:{color:'#A45F48',fontSize:11,fontWeight:'900'},
+  travelPlanPickerItem:{flexDirection:'row',alignItems:'center',paddingVertical:10,paddingHorizontal:9,backgroundColor:'#F7F5ED',borderRadius:10,marginBottom:6},
+  travelPlanPickerAction:{color:'#39758A',fontSize:10,fontWeight:'900'},
   myListSectionSwitch:{flexDirection:'row',backgroundColor:'#EDE9DF',borderRadius:15,padding:4,marginBottom:16},
   myListSectionTab:{flex:1,paddingVertical:11,paddingHorizontal:8,borderRadius:12,alignItems:'center'},
   myListSectionTabActive:{backgroundColor:'#174B65'},myListSectionTabText:{color:'#53636A',fontSize:13,fontWeight:'800'},
