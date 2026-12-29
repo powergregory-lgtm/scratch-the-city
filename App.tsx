@@ -14,6 +14,8 @@ type PublicProfile = { id: string; display_name: string | null; username: string
 type ProfileConnection = { id: string; display_name: string | null; username: string | null; bio: string | null };
 type Badge = { badge_key: string; name: string; description: string; icon: string; earned_at: string };
 type PointTransaction = { id: string; points: number; reason: string; created_at: string };
+type DirectConversation = { id: string; peerId: string; peerName: string; peerUsername: string | null; lastMessage: string; updatedAt: string; unread: number };
+type DirectMessage = { id: string; sender_id: string; body: string; created_at: string; read_at: string | null };
 
 const cityVisuals: Record<string, { icon: string; color: string }> = {
   paris: { icon: '🗼', color: '#F7E8DF' },
@@ -44,6 +46,14 @@ export default function App() {
   const [notifications, setNotifications] = useState<{ id: string; actorId: string; actorName: string; createdAt: string; read: boolean }[]>([]);
   const [notificationScreen, setNotificationScreen] = useState(false);
   const [notificationError, setNotificationError] = useState('');
+  const [messagesScreen, setMessagesScreen] = useState(false);
+  const [conversations, setConversations] = useState<DirectConversation[]>([]);
+  const [messagesLoading, setMessagesLoading] = useState(false);
+  const [messagesError, setMessagesError] = useState('');
+  const [activeConversation, setActiveConversation] = useState<{id:string; peerId:string; peerName:string} | null>(null);
+  const [directMessages, setDirectMessages] = useState<DirectMessage[]>([]);
+  const [messageDraft, setMessageDraft] = useState('');
+  const [sendingMessage, setSendingMessage] = useState(false);
   const [communityFeed, setCommunityFeed] = useState<CommunityPost[]>([]);
   const [feedLoading, setFeedLoading] = useState(false);
   const [feedError, setFeedError] = useState('');
@@ -353,6 +363,70 @@ export default function App() {
     loadSocialSummary().catch((error) => { if (active) setNotificationError(error instanceof Error ? error.message : 'Could not load social updates.'); });
     return () => { active = false; };
   }, [tab, session]);
+
+  async function loadConversations() {
+    if (!supabase || !session?.user) return;
+    setMessagesLoading(true); setMessagesError('');
+    try {
+      const result = await supabase.from('conversations').select('id, participant_one, participant_two, updated_at').order('updated_at', { ascending: false });
+      if (result.error) throw result.error;
+      const rows = result.data || [];
+      const peerIds = rows.map((row:any) => row.participant_one === session.user.id ? row.participant_two : row.participant_one);
+      const [profilesResult, messagesResult] = await Promise.all([
+        peerIds.length ? supabase.from('profiles').select('id, display_name, username').in('id', peerIds) : Promise.resolve({data:[],error:null} as any),
+        rows.length ? supabase.from('messages').select('id, conversation_id, sender_id, body, created_at, read_at').in('conversation_id', rows.map((row:any)=>row.id)).order('created_at',{ascending:false}) : Promise.resolve({data:[],error:null} as any)
+      ]);
+      if (profilesResult.error) throw profilesResult.error;
+      if (messagesResult.error) throw messagesResult.error;
+      const profiles = new Map((profilesResult.data || []).map((p:any)=>[p.id,p]));
+      const latest = new Map<string,any>(); const unread = new Map<string,number>();
+      for (const m of messagesResult.data || []) {
+        if (!latest.has(m.conversation_id)) latest.set(m.conversation_id,m);
+        if (m.sender_id !== session.user.id && !m.read_at) unread.set(m.conversation_id,(unread.get(m.conversation_id)||0)+1);
+      }
+      setConversations(rows.map((row:any) => {
+        const peerId = row.participant_one === session.user.id ? row.participant_two : row.participant_one;
+        const p:any = profiles.get(peerId); const last:any = latest.get(row.id);
+        return {id:row.id,peerId,peerName:p?.display_name || p?.username || 'Explorer',peerUsername:p?.username || null,lastMessage:last?.body || 'Start your conversation',updatedAt:row.updated_at,unread:unread.get(row.id)||0};
+      }));
+    } catch(error) { setMessagesError(error instanceof Error ? error.message : 'Could not load messages.'); }
+    finally { setMessagesLoading(false); }
+  }
+
+  async function openConversation(peerId:string, peerName:string) {
+    if (!supabase || !session?.user) return;
+    setMessagesError(''); setMessagesLoading(true);
+    try {
+      const started = await supabase.rpc('start_direct_conversation',{p_other_user_id:peerId});
+      if (started.error) throw started.error;
+      const conversationId = started.data as string;
+      setActiveConversation({id:conversationId,peerId,peerName});
+      setMessagesScreen(true);
+      const result = await supabase.from('messages').select('id, sender_id, body, created_at, read_at').eq('conversation_id',conversationId).order('created_at',{ascending:true});
+      if (result.error) throw result.error;
+      const unreadIds = (result.data || []).filter((m:any)=>m.sender_id!==session.user.id && !m.read_at).map((m:any)=>m.id);
+      if (unreadIds.length) {
+        const read = await supabase.from('messages').update({read_at:new Date().toISOString()}).in('id',unreadIds);
+        if (read.error) throw read.error;
+      }
+      setDirectMessages((result.data || []).map((m:any)=>({...m,read_at:m.sender_id!==session.user.id && !m.read_at ? new Date().toISOString() : m.read_at})));
+      await loadConversations();
+    } catch(error) { setMessagesError(error instanceof Error ? error.message : 'Could not open this conversation.'); }
+    finally { setMessagesLoading(false); }
+  }
+
+  async function sendDirectMessage() {
+    const body=messageDraft.trim();
+    if (!supabase || !session?.user || !activeConversation || !body || sendingMessage) return;
+    setSendingMessage(true); setMessagesError('');
+    try {
+      const result=await supabase.from('messages').insert({conversation_id:activeConversation.id,sender_id:session.user.id,body}).select('id,sender_id,body,created_at,read_at').single();
+      if(result.error) throw result.error;
+      setDirectMessages(current=>[...current,result.data as DirectMessage]); setMessageDraft('');
+      await loadConversations();
+    } catch(error) { setMessagesError(error instanceof Error ? error.message : 'Could not send this message.'); }
+    finally { setSendingMessage(false); }
+  }
 
   async function markNotificationsRead() {
     if (!supabase || !session?.user) return;
@@ -931,6 +1005,10 @@ export default function App() {
             <Text style={s.kicker}>YOUR NEXT STORY STARTS HERE</Text>
           </View>
           <View style={{flexDirection:'row',alignItems:'center',gap:12}}>
+            <TouchableOpacity style={s.notificationBell} onPress={() => { setMessagesScreen(true); setActiveConversation(null); loadConversations(); }}>
+              <Text style={s.notificationBellText}>✉</Text>
+              {conversations.some((item)=>item.unread>0) && <View style={s.notificationDot} />}
+            </TouchableOpacity>
             <TouchableOpacity style={s.notificationBell} onPress={() => setNotificationScreen(true)}>
               <Text style={s.notificationBellText}>🔔</Text>
               {notifications.some((n) => !n.read) && <View style={s.notificationDot} />}
@@ -939,7 +1017,23 @@ export default function App() {
           </View>
         </View>
         <ScrollView contentContainerStyle={s.content} showsVerticalScrollIndicator={false}>
-          {notificationScreen ? <View style={s.listPage}>
+          {messagesScreen ? <View style={s.listPage}>
+            <TouchableOpacity onPress={() => { if(activeConversation){setActiveConversation(null);setDirectMessages([]);loadConversations();} else setMessagesScreen(false); }} style={s.backLink}><Text style={s.backText}>← {activeConversation ? 'All messages' : 'Back'}</Text></TouchableOpacity>
+            {activeConversation ? <>
+              <Text style={s.sectionTitle}>{activeConversation.peerName}</Text>
+              <Text style={s.sub}>Private conversation</Text>
+              {!!messagesError && <Text style={s.catalogueError}>{messagesError}</Text>}
+              {messagesLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading conversation…</Text></View> : <View style={{gap:10,marginTop:14}}>
+                {directMessages.length===0 && <View style={s.profileEmptyCard}><Text style={s.profileCopy}>Say hello and start the conversation.</Text></View>}
+                {directMessages.map((m)=><View key={m.id} style={[s.messageBubble,m.sender_id===session?.user.id?s.messageMine:s.messageTheirs]}><Text style={[s.messageBody,m.sender_id===session?.user.id?s.messageMineText:s.messageTheirsText]}>{m.body}</Text><Text style={[s.messageTime,m.sender_id===session?.user.id?s.messageMineText:s.messageTheirsText]}>{new Date(m.created_at).toLocaleString()}</Text></View>)}
+              </View>}
+              <View style={s.messageComposer}><TextInput style={s.messageInput} value={messageDraft} onChangeText={setMessageDraft} placeholder="Write a message…" multiline maxLength={4000}/><TouchableOpacity style={s.messageSend} onPress={sendDirectMessage} disabled={!messageDraft.trim()||sendingMessage}><Text style={s.messageSendText}>{sendingMessage?'…':'Send'}</Text></TouchableOpacity></View>
+            </> : <>
+              <Text style={s.sectionTitle}>Messages</Text><Text style={s.sub}>Your private conversations with other explorers.</Text>
+              {!!messagesError && <Text style={s.catalogueError}>{messagesError}</Text>}
+              {messagesLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading conversations…</Text></View> : conversations.length===0 ? <View style={s.profileEmptyCard}><Text style={s.profileEmptyIcon}>✉</Text><Text style={s.profileEmptyTitle}>No conversations yet</Text><Text style={s.profileCopy}>Visit an explorer's public profile and tap Message to start chatting.</Text></View> : conversations.map((item)=><TouchableOpacity key={item.id} style={s.activity} onPress={()=>openConversation(item.peerId,item.peerName)}><View style={s.activityIcon}><Text style={{fontSize:24}}>✉</Text></View><View style={{flex:1,paddingHorizontal:12}}><Text style={s.activityTitle}>{item.peerName}</Text><Text style={s.sub} numberOfLines={1}>{item.lastMessage}</Text></View>{item.unread>0&&<View style={s.messageUnread}><Text style={s.messageUnreadText}>{item.unread}</Text></View>}<Text style={s.plus}>›</Text></TouchableOpacity>)}
+            </>}
+          </View> : notificationScreen ? <View style={s.listPage}>
             <TouchableOpacity onPress={() => setNotificationScreen(false)} style={s.backLink}><Text style={s.backText}>← Back</Text></TouchableOpacity>
             <View style={{flexDirection:'row',alignItems:'center',justifyContent:'space-between'}}>
               <View><Text style={s.sectionTitle}>Notifications</Text><Text style={s.sub}>Updates from your Scratch the City community.</Text></View>
@@ -970,6 +1064,7 @@ export default function App() {
                 <View style={{width:'100%',flexDirection:'row',alignItems:'center',justifyContent:'space-between',marginTop:8}}>
                   <TouchableOpacity style={s.profileStatTile} onPress={() => loadViewedConnections('followers')}><Text style={s.profileStatNumber}>{viewedProfile.followers}</Text><Text style={s.profileStatLabel}>FOLLOWERS</Text></TouchableOpacity>
                   <TouchableOpacity style={s.profileStatTile} onPress={() => loadViewedConnections('following')}><Text style={s.profileStatNumber}>{viewedProfile.followingCount}</Text><Text style={s.profileStatLabel}>FOLLOWING</Text></TouchableOpacity>
+                  <TouchableOpacity style={s.profileSaveButton} onPress={()=>openConversation(viewedProfile.id,viewedProfile.display_name || viewedProfile.username || 'Explorer')}><Text style={s.profileSaveText}>Message</Text></TouchableOpacity>
                   <TouchableOpacity style={viewedProfile.following ? s.profileCancelButton : s.profileSaveButton} onPress={toggleViewedProfileFollow} disabled={communityBusyId === viewedProfile.id}><Text style={viewedProfile.following ? s.profileCancelText : s.profileSaveText}>{communityBusyId === viewedProfile.id ? '…' : viewedProfile.following ? 'Following' : '＋ Follow'}</Text></TouchableOpacity>
                 </View>
               </View>
@@ -1383,6 +1478,7 @@ const s = StyleSheet.create({
   memoryMetaPillText:{color:'#7B6759',fontSize:11,fontWeight:'700'},
   memoryDetailStory:{color:'#4D514B',fontSize:14,lineHeight:23,marginTop:18},
   memoryPointsRow:{flexDirection:'row',justifyContent:'space-between',alignItems:'center',borderTopWidth:1,borderTopColor:'#EEEAE3',marginTop:20,paddingTop:16},
+  messageBubble:{maxWidth:'84%',borderRadius:16,padding:12,marginBottom:4},messageMine:{alignSelf:'flex-end',backgroundColor:'#263B35'},messageTheirs:{alignSelf:'flex-start',backgroundColor:'#FFF',borderWidth:1,borderColor:'#EEEAE3'},messageBody:{fontSize:13,lineHeight:19},messageMineText:{color:'#FFF9F1'},messageTheirsText:{color:'#282B27'},messageTime:{fontSize:8,marginTop:6,opacity:0.7},messageComposer:{flexDirection:'row',alignItems:'flex-end',gap:8,marginTop:16,paddingTop:10,borderTopWidth:1,borderTopColor:'#EEEAE3'},messageInput:{flex:1,minHeight:44,maxHeight:110,backgroundColor:'#FFF',borderWidth:1,borderColor:'#E8E1D8',borderRadius:14,padding:12,color:'#282B27'},messageSend:{backgroundColor:'#263B35',borderRadius:14,paddingVertical:13,paddingHorizontal:16},messageSendText:{color:'#FFF9F1',fontSize:12,fontWeight:'800'},messageUnread:{backgroundColor:'#C96E4F',borderRadius:12,minWidth:22,height:22,alignItems:'center',justifyContent:'center'},messageUnreadText:{color:'#FFF',fontSize:10,fontWeight:'800'},
   memoryPointsLabel:{color:'#898C85',fontSize:8,fontWeight:'800',letterSpacing:1},
   memoryPointsValue:{color:'#397454',fontSize:19,fontWeight:'900',marginTop:4},
   memoryBonusHint:{color:'#A16B50',fontSize:10,fontWeight:'700',maxWidth:120,textAlign:'right'},
