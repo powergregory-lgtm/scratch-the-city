@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, KeyboardAvoidingView, PanResponder, Platform, SafeAreaView, ScrollView, StatusBar, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Alert, Animated, KeyboardAvoidingView, PanResponder, Platform, SafeAreaView, ScrollView, StatusBar, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import type { Session } from '@supabase/supabase-js';
 import { supabase } from './lib/supabase';
 
@@ -48,6 +48,7 @@ export default function App() {
   const [progressLoading, setProgressLoading] = useState(false);
   const [progressError, setProgressError] = useState('');
   const [scratchProgress, setScratchProgress] = useState(0);
+  const rewardRevealAnim = useRef(new Animated.Value(0)).current;
   const scratchProgressRef = useRef(0);
   const scratchDistanceRef = useRef(0);
 
@@ -288,6 +289,10 @@ export default function App() {
       const revealedAt = new Date().toISOString();
       const rewardPoints = Number((data as { reward_points?: number })?.reward_points || 0);
       setCompletedActivities((current) => current.map((item) => item.id === selectedActivity.id ? { ...item, revealedAt, rewardPoints: item.rewardPoints || rewardPoints, rewardRevealedAt: revealedAt } : item));
+      Animated.sequence([
+        Animated.timing(rewardRevealAnim, { toValue: 0, duration: 0, useNativeDriver: true }),
+        Animated.spring(rewardRevealAnim, { toValue: 1, useNativeDriver: true, tension: 65, friction: 7 }),
+      ]).start();
       setCompletionMessage(rewardPoints > 0 ? 'Memory revealed! You won +' + rewardPoints + ' bonus points!' : 'Memory revealed! Your reward was already collected.');
     } catch (error) {
       setCompletionMessage(error instanceof Error ? error.message : 'Could not reveal this memory.');
@@ -329,6 +334,8 @@ export default function App() {
   useEffect(() => {
     scratchProgressRef.current = 0;
     setScratchProgress(0);
+    const alreadyRevealed = completedActivities.some((item) => item.id === selectedActivity?.id && !!item.revealedAt);
+    rewardRevealAnim.setValue(alreadyRevealed ? 1 : 0);
   }, [selectedActivity?.id]);
 
   useEffect(() => {
@@ -444,11 +451,11 @@ export default function App() {
             </View>
             {completedActivities.some((item) => item.id === selectedActivity.id) ? <View style={s.scratchCard}>
               <Text style={s.scratchEyebrow}>A MOMENT FROM YOUR JOURNEY</Text>
-              {completedActivities.find((item) => item.id === selectedActivity.id)?.revealedAt ? <>
-                <Text style={s.scratchTitle}>{selectedActivity.title}</Text>
+              {completedActivities.find((item) => item.id === selectedActivity.id)?.revealedAt ? <Animated.View style={{ opacity: rewardRevealAnim, transform: [{ scale: rewardRevealAnim.interpolate({ inputRange: [0, 1], outputRange: [0.82, 1] }) }] }}>
+                <Text style={s.scratchTitle}>✦ {selectedActivity.title} ✦</Text>
                 <Text style={s.rewardValue}>+{completedActivities.find((item) => item.id === selectedActivity.id)?.rewardPoints || 0} BONUS POINTS</Text>
                 <Text style={s.scratchCopy}>Your surprise reward is yours. Keep exploring to collect more.</Text>
-              </> : <>
+              </Animated.View> : <>
                 <Text style={s.scratchTitle}>Your memory is hidden</Text>
                 <Text style={s.scratchCopy}>Scratch the surface to uncover the experience you completed.</Text>
                 <View style={s.scratchSurface} {...scratchResponder.panHandlers}>
