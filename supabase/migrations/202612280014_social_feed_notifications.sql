@@ -13,7 +13,8 @@ create index if not exists notifications_recipient_created_idx
   on public.notifications (recipient_id, created_at desc);
 
 alter table public.notifications enable row level security;
-grant select, update on public.notifications to authenticated;
+grant select on public.notifications to authenticated;
+grant update (read_at) on public.notifications to authenticated;
 
 drop policy if exists "Users can view their own notifications" on public.notifications;
 create policy "Users can view their own notifications"
