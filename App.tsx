@@ -10,7 +10,8 @@ type AuthMode = 'signIn' | 'signUp';
 type City = { id: string; name: string; country: string; slug: string; activityCount: number };
 type Activity = { id: string; cityId: string; title: string; description: string | null; category: string | null; estimated_minutes: number | null; cityName: string; country: string; revealedAt?: string | null; rewardPoints?: number; rewardRevealedAt?: string | null; story?: string | null; photoPath?: string | null; photoUrl?: string | null; rating?: number | null; visitedOn?: string | null; sharedWithFollowers?: boolean };
 type CommunityPost = Activity & { ownerId: string; ownerName: string; ownerAvatarUrl?: string | null; completedAt: string };
-type PublicProfile = { id: string; display_name: string | null; username: string | null; bio: string | null; avatar_path: string | null; avatarUrl?: string | null; followers: number; following: boolean };
+type PublicProfile = { id: string; display_name: string | null; username: string | null; bio: string | null; avatar_path: string | null; avatarUrl?: string | null; followers: number; followingCount: number; following: boolean };
+type ProfileConnection = { id: string; display_name: string | null; username: string | null; bio: string | null };
 type Badge = { badge_key: string; name: string; description: string; icon: string; earned_at: string };
 type PointTransaction = { id: string; points: number; reason: string; created_at: string };
 
@@ -51,6 +52,11 @@ export default function App() {
   const [viewedProfileMemories, setViewedProfileMemories] = useState<Activity[]>([]);
   const [viewedProfileLoading, setViewedProfileLoading] = useState(false);
   const [viewedProfileError, setViewedProfileError] = useState('');
+  const [viewedProfileFollowingCount, setViewedProfileFollowingCount] = useState(0);
+  const [connectionListType, setConnectionListType] = useState<'followers' | 'following' | null>(null);
+  const [connectionProfiles, setConnectionProfiles] = useState<ProfileConnection[]>([]);
+  const [connectionLoading, setConnectionLoading] = useState(false);
+  const [connectionError, setConnectionError] = useState('');
   const [profileBio, setProfileBio] = useState('');
   const [profileAvatarUrl, setProfileAvatarUrl] = useState<string | null>(null);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
@@ -446,15 +452,17 @@ export default function App() {
     let active = true;
     async function loadViewedProfile() {
       setViewedProfileLoading(true); setViewedProfileError(''); setViewedProfile(null); setViewedProfileMemories([]);
-      const [profileResult, followerResult, followingResult, memoriesResult] = await Promise.all([
+      const [profileResult, followerResult, followingCountResult, followingResult, memoriesResult] = await Promise.all([
         supabase!.from('profiles').select('id, display_name, username, bio, avatar_path, is_public').eq('id', viewedProfileId).eq('is_public', true).maybeSingle(),
         supabase!.from('profile_follows').select('follower_id', { count: 'exact', head: true }).eq('followed_id', viewedProfileId),
+        supabase!.from('profile_follows').select('followed_id', { count: 'exact', head: true }).eq('follower_id', viewedProfileId),
         supabase!.from('profile_follows').select('followed_id').eq('follower_id', session!.user.id).eq('followed_id', viewedProfileId).maybeSingle(),
         supabase!.from('completions').select('activity_id, completed_at, story, photo_path, rating, visited_on, activities(id, city_id, title, description, category, estimated_minutes, cities(name, country))').eq('user_id', viewedProfileId).eq('shared_with_followers', true).order('completed_at', { ascending: false }).limit(30),
       ]);
       if (profileResult.error) throw profileResult.error;
       if (!profileResult.data) throw new Error('This profile is private or no longer available.');
       if (followerResult.error) throw followerResult.error;
+      if (followingCountResult.error) throw followingCountResult.error;
       if (followingResult.error) throw followingResult.error;
       if (memoriesResult.error) throw memoriesResult.error;
       const profile = profileResult.data;
@@ -467,12 +475,32 @@ export default function App() {
         return { id: activity.id, cityId: activity.city_id, title: activity.title, description: activity.description, category: activity.category, estimated_minutes: activity.estimated_minutes, cityName: city?.name || 'Unknown city', country: city?.country || '', story: row.story, photoPath: row.photo_path, photoUrl: photo?.data?.signedUrl || null, rating: row.rating, visitedOn: row.visited_on } as Activity;
       }));
       if (!active) return;
-      setViewedProfile({ ...profile, avatarUrl: avatar?.data?.signedUrl || null, followers: followerResult.count || 0, following: !!followingResult.data });
+      setViewedProfile({ ...profile, avatarUrl: avatar?.data?.signedUrl || null, followers: followerResult.count || 0, followingCount: followingCountResult.count || 0, following: !!followingResult.data });
+      setViewedProfileFollowingCount(followingCountResult.count || 0);
+      setConnectionListType(null); setConnectionProfiles([]); setConnectionError('');
       setViewedProfileMemories(memories.filter(Boolean) as Activity[]); setViewedProfileLoading(false);
     }
     loadViewedProfile().catch((error) => { if (active) { setViewedProfileError(error instanceof Error ? error.message : 'Could not load this profile.'); setViewedProfileLoading(false); } });
     return () => { active = false; };
   }, [viewedProfileId, session]);
+
+  async function loadViewedConnections(type: 'followers' | 'following') {
+    if (!supabase || !viewedProfile) return;
+    setConnectionListType(type); setConnectionLoading(true); setConnectionError(''); setConnectionProfiles([]);
+    try {
+      const relationship = type === 'followers'
+        ? await supabase.from('profile_follows').select('follower_id').eq('followed_id', viewedProfile.id).order('created_at', { ascending: false })
+        : await supabase.from('profile_follows').select('followed_id').eq('follower_id', viewedProfile.id).order('created_at', { ascending: false });
+      if (relationship.error) throw relationship.error;
+      const ids = (relationship.data || []).map((row: any) => type === 'followers' ? row.follower_id : row.followed_id);
+      if (!ids.length) { setConnectionProfiles([]); return; }
+      const profiles = await supabase.from('profiles').select('id, display_name, username, bio').in('id', ids).eq('is_public', true);
+      if (profiles.error) throw profiles.error;
+      const byId = new Map((profiles.data || []).map((profile) => [profile.id, profile]));
+      setConnectionProfiles(ids.map((id: string) => byId.get(id)).filter(Boolean) as ProfileConnection[]);
+    } catch (error) { setConnectionError(error instanceof Error ? error.message : 'Could not load this list.'); }
+    finally { setConnectionLoading(false); }
+  }
 
   async function toggleViewedProfileFollow() {
     if (!supabase || !session?.user || !viewedProfile) return;
@@ -914,10 +942,22 @@ export default function App() {
                   <Text style={s.profileBio}>{viewedProfile.bio || 'A fellow explorer collecting stories around the world.'}</Text>
                 </View>
                 <View style={{width:'100%',flexDirection:'row',alignItems:'center',justifyContent:'space-between',marginTop:8}}>
-                  <View style={s.profileStatTile}><Text style={s.profileStatNumber}>{viewedProfile.followers}</Text><Text style={s.profileStatLabel}>FOLLOWERS</Text></View>
+                  <TouchableOpacity style={s.profileStatTile} onPress={() => loadViewedConnections('followers')}><Text style={s.profileStatNumber}>{viewedProfile.followers}</Text><Text style={s.profileStatLabel}>FOLLOWERS</Text></TouchableOpacity>
+                  <TouchableOpacity style={s.profileStatTile} onPress={() => loadViewedConnections('following')}><Text style={s.profileStatNumber}>{viewedProfile.followingCount}</Text><Text style={s.profileStatLabel}>FOLLOWING</Text></TouchableOpacity>
                   <TouchableOpacity style={viewedProfile.following ? s.profileCancelButton : s.profileSaveButton} onPress={toggleViewedProfileFollow} disabled={communityBusyId === viewedProfile.id}><Text style={viewedProfile.following ? s.profileCancelText : s.profileSaveText}>{communityBusyId === viewedProfile.id ? '…' : viewedProfile.following ? 'Following' : '＋ Follow'}</Text></TouchableOpacity>
                 </View>
               </View>
+              {connectionListType && <View style={s.profileSection}>
+                <View style={{flexDirection:'row',alignItems:'center',justifyContent:'space-between',marginBottom:10}}>
+                  <Text style={s.sectionTitle}>{connectionListType === 'followers' ? 'Followers' : 'Following'}</Text>
+                  <TouchableOpacity onPress={() => setConnectionListType(null)}><Text style={s.seeAll}>Close</Text></TouchableOpacity>
+                </View>
+                {connectionLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading explorers…</Text></View> : connectionError ? <Text style={s.catalogueError}>{connectionError}</Text> : connectionProfiles.length === 0 ? <View style={s.profileEmptyCard}><Text style={s.profileCopy}>No public explorers to show here yet.</Text></View> : connectionProfiles.map((person) => <TouchableOpacity key={person.id} style={s.activity} onPress={() => { setViewedProfileId(person.id); setConnectionListType(null); }}>
+                  <View style={s.activityIcon}><Text style={{fontSize:24}}>✦</Text></View>
+                  <View style={{flex:1,paddingHorizontal:12}}><Text style={s.activityTitle}>{person.display_name || person.username || 'Explorer'}</Text>{!!person.username && <Text style={s.sub}>@{person.username}</Text>}{!!person.bio && <Text style={s.memoryListStory} numberOfLines={1}>{person.bio}</Text>}</View>
+                  <Text style={s.plus}>›</Text>
+                </TouchableOpacity>)}
+              </View>}
               <View style={s.profileSection}><Text style={s.sectionTitle}>Shared memories</Text><Text style={s.sub}>Experiences this explorer has chosen to share.</Text>
                 {viewedProfileMemories.length === 0 ? <View style={s.profileEmptyCard}><Text style={s.profileEmptyIcon}>✈</Text><Text style={s.profileEmptyTitle}>No shared memories yet</Text><Text style={s.profileCopy}>When this explorer shares an experience with followers, it will appear here.</Text></View> : viewedProfileMemories.map((memory) => <View key={memory.id} style={s.profileCard}>
                   {!!memory.photoUrl && <Image source={{uri:memory.photoUrl}} style={s.memoryPhoto} />}
