@@ -18,15 +18,18 @@ type DirectConversation = { id: string; peerId: string; peerName: string; peerUs
 type DirectMessage = { id: string; sender_id: string; body: string; created_at: string; read_at: string | null };
 
 const cityVisuals: Record<string, { icon: string; color: string }> = {
-  paris: { icon: '🗼', color: '#F7E8DF' },
-  tokyo: { icon: '🏮', color: '#F5E5E9' },
-  'new-york': { icon: '🗽', color: '#E5ECF5' },
+  paris: { icon: '🗼', color: '#F7E8DF' }, tokyo: { icon: '🏮', color: '#F5E5E9' }, 'new-york': { icon: '🗽', color: '#E5ECF5' },
+  rome: { icon: '🏛️', color: '#F3E8D8' }, london: { icon: '🎡', color: '#E5EBF1' }, barcelona: { icon: '⛱️', color: '#F6E8D8' },
+  vancouver: { icon: '🏔️', color: '#E4EEE9' }, 'cape-town': { icon: '🌅', color: '#F3E5DC' }, sydney: { icon: '🌊', color: '#E2EEF1' },
+  marrakech: { icon: '🕌', color: '#F4E4D7' }, 'rio-de-janeiro': { icon: '🌴', color: '#E6EFE1' },
 };
+const exploreCategories = ['All', 'Food & Drink', 'Culture', 'Outdoors', 'Adventure', 'Views', 'Neighbourhoods'];
 
 export default function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [tab, setTab] = useState<Tab>('Explore');
+  const [exploreCategory, setExploreCategory] = useState('All');
   const [authMode, setAuthMode] = useState<AuthMode>('signUp');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -1232,27 +1235,43 @@ export default function App() {
               </TouchableOpacity>
               <Text style={s.flight}>✈️</Text>
             </View>
-            <View style={s.heading}>
-              <View><Text style={s.sectionTitle}>Where to next?</Text><Text style={s.sub}>A few cities to spark your imagination</Text></View>
-              <Text style={s.seeAll}>See all</Text>
-            </View>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.cityRow}>
-              {catalogueLoading && cities.length === 0 ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading cities…</Text></View> : cities.length === 0 ? <Text style={s.catalogueError}>{catalogueError || 'No cities have been added yet.'}</Text> : cities.map(c => {
-                const visual = cityVisuals[c.slug] || { icon: '📍', color: '#EEEAE3' };
-                return <TouchableOpacity key={c.id} style={[s.city, { backgroundColor: visual.color }]} onPress={() => { setSelectedCity(c); setScreen('city'); }}>
-                  <Text style={s.cityIcon}>{visual.icon}</Text><Text style={s.cityName}>{c.name}</Text>
-                  <Text style={s.cityCountry}>{c.country}</Text><Text style={s.cityCount}>{c.activityCount} {c.activityCount === 1 ? 'experience' : 'experiences'}</Text>
-                </TouchableOpacity>;
-              })}
-            </ScrollView>
-            <View style={s.heading}><View><Text style={s.sectionTitle}>Worth the detour</Text><Text style={s.sub}>Experiences to add to your list</Text></View></View>
-            {catalogueLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading experiences…</Text></View> : catalogueError ? <Text style={s.catalogueError}>We couldn’t load the catalogue: {catalogueError}</Text> : featuredActivities.map(activity =>
-              <TouchableOpacity key={activity.id} style={s.activity} onPress={() => { setSelectedActivity(activity); setSaveMessage(''); setScreen('activity'); }}>
-                <View style={s.activityIcon}><Text style={{fontSize:27}}>{activity.category === 'Food & Drink' ? '🍜' : activity.category === 'Culture' ? '🏛️' : activity.category === 'Outdoors' ? '🌳' : '🌇'}</Text></View>
-                <View style={{flex:1, paddingHorizontal:12}}><Text style={s.tag}>{(activity.category || 'EXPERIENCE').toUpperCase()}</Text><Text style={s.activityTitle}>{activity.title}</Text><Text style={s.sub}>{activity.cityName} · {activity.country}</Text></View>
-                <Text style={s.plus}>＋</Text>
-              </TouchableOpacity>
-            )}
+            {(() => {
+              const featuredCity = cities.find((city) => city.slug === 'rome') || cities[0];
+              const featuredVisual = featuredCity ? (cityVisuals[featuredCity.slug] || { icon: '📍', color: '#EEEAE3' }) : null;
+              const visibleActivities = (exploreCategory === 'All' ? allActivities : allActivities.filter((activity) => activity.category === exploreCategory)).slice(0, 8);
+              return <>
+                <View style={s.featuredDestination}>
+                  <View style={s.featuredTopline}><Text style={s.featuredEyebrow}>YOUR NEXT CHAPTER</Text><Text style={s.featuredPill}>FEATURED CITY</Text></View>
+                  {featuredCity && featuredVisual ? <>
+                    <Text style={s.featuredEmoji}>{featuredVisual.icon}</Text><Text style={s.featuredTitle}>{featuredCity.name}</Text>
+                    <Text style={s.featuredCountry}>{featuredCity.country} · {featuredCity.activityCount} experiences to discover</Text>
+                    <TouchableOpacity style={s.featuredButton} onPress={() => { setSelectedCity(featuredCity); setScreen('city'); }}><Text style={s.featuredButtonText}>Explore destination →</Text></TouchableOpacity>
+                  </> : <Text style={s.featuredCountry}>Discover a new destination soon.</Text>}
+                </View>
+                <View style={s.heading}><View><Text style={s.sectionTitle}>Explore by interest</Text><Text style={s.sub}>Find the kind of adventure you love</Text></View></View>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.categoryRow}>
+                  {exploreCategories.map((category) => <TouchableOpacity key={category} onPress={() => setExploreCategory(category)} style={[s.categoryChip, exploreCategory === category && s.categoryChipActive]}>
+                    <Text style={[s.categoryChipText, exploreCategory === category && s.categoryChipTextActive]}>{category === 'All' ? '✦ All' : category === 'Food & Drink' ? '🍜 Food' : category === 'Culture' ? '🏛️ Culture' : category === 'Outdoors' ? '🌿 Outdoors' : category === 'Adventure' ? '🧗 Adventure' : category === 'Views' ? '🌇 Views' : '📍 Neighbourhoods'}</Text>
+                  </TouchableOpacity>)}
+                </ScrollView>
+                <View style={s.heading}><View><Text style={s.sectionTitle}>Where to next?</Text><Text style={s.sub}>Cities worth adding to your story</Text></View><Text style={s.seeAll}>{cities.length} destinations</Text></View>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.cityRow}>
+                  {catalogueLoading && cities.length === 0 ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading cities…</Text></View> : cities.length === 0 ? <Text style={s.catalogueError}>{catalogueError || 'No cities have been added yet.'}</Text> : cities.map((city) => {
+                    const visual = cityVisuals[city.slug] || { icon: '📍', color: '#EEEAE3' };
+                    return <TouchableOpacity key={city.id} style={[s.city, { backgroundColor: visual.color }]} onPress={() => { setSelectedCity(city); setScreen('city'); }}>
+                      <Text style={s.cityIcon}>{visual.icon}</Text><Text style={s.cityName}>{city.name}</Text><Text style={s.cityCountry}>{city.country}</Text><Text style={s.cityCount}>{city.activityCount} experiences →</Text>
+                    </TouchableOpacity>;
+                  })}
+                </ScrollView>
+                <View style={s.heading}><View><Text style={s.sectionTitle}>{exploreCategory === 'All' ? 'Worth the detour' : exploreCategory}</Text><Text style={s.sub}>{exploreCategory === 'All' ? 'Handpicked ideas for your next adventure' : 'Experiences in this category'}</Text></View></View>
+                {catalogueLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading experiences…</Text></View> : catalogueError ? <Text style={s.catalogueError}>We couldn’t load the catalogue: {catalogueError}</Text> : visibleActivities.length === 0 ? <View style={s.profileEmptyCard}><Text style={s.profileCopy}>No experiences in this category just yet. Try another interest.</Text></View> : visibleActivities.map((activity) =>
+                  <TouchableOpacity key={activity.id} style={s.activity} onPress={() => { setSelectedActivity(activity); setSaveMessage(''); setScreen('activity'); }}>
+                    <View style={s.activityIcon}><Text style={{fontSize:27}}>{activity.category === 'Food & Drink' ? '🍜' : activity.category === 'Culture' ? '🏛️' : activity.category === 'Outdoors' ? '🌳' : activity.category === 'Adventure' ? '🧗' : '🌇'}</Text></View>
+                    <View style={{flex:1, paddingHorizontal:12}}><Text style={s.tag}>{(activity.category || 'EXPERIENCE').toUpperCase()}</Text><Text style={s.activityTitle}>{activity.title}</Text><Text style={s.sub}>{activity.cityName} · {activity.country}</Text></View><Text style={s.plus}>＋</Text>
+                  </TouchableOpacity>
+                )}
+              </>;
+            })()}
             <Text style={s.footer}>Your journey. Your list. Your stories.</Text>
           </> : tab === 'Community' ? <View style={s.listPage}>
             <Text style={s.sectionTitle}>Community</Text>
@@ -1494,6 +1513,15 @@ const s = StyleSheet.create({
   heading:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',marginTop:28,marginBottom:14},
   sectionTitle:{color:'#242923',fontSize:21,fontWeight:'800',letterSpacing:-0.6},sub:{color:'#898C85',fontSize:11,marginTop:4},
   seeAll:{color:'#C96E4F',fontWeight:'700',fontSize:11},cityRow:{gap:12,paddingRight:22},
+  featuredDestination:{backgroundColor:'#263B35',borderRadius:22,padding:21,minHeight:220,overflow:'hidden'},
+  featuredTopline:{flexDirection:'row',alignItems:'center',justifyContent:'space-between'},
+  featuredEyebrow:{color:'#D6B99D',fontSize:9,fontWeight:'900',letterSpacing:1.7},
+  featuredPill:{color:'#F5D8C7',fontSize:8,fontWeight:'900',letterSpacing:1,backgroundColor:'rgba(255,255,255,0.12)',paddingVertical:6,paddingHorizontal:9,borderRadius:12},
+  featuredEmoji:{fontSize:38,marginTop:18},featuredTitle:{color:'#FFF9F1',fontSize:29,fontWeight:'900',letterSpacing:-0.8,marginTop:5},
+  featuredCountry:{color:'#D8DED8',fontSize:11,marginTop:5},featuredButton:{alignSelf:'flex-start',backgroundColor:'#E18A68',borderRadius:20,paddingVertical:10,paddingHorizontal:15,marginTop:16},
+  featuredButtonText:{color:'#241F1B',fontSize:11,fontWeight:'900'},categoryRow:{gap:8,paddingRight:22},
+  categoryChip:{borderWidth:1,borderColor:'#E7E0D7',backgroundColor:'#FFF',borderRadius:20,paddingVertical:10,paddingHorizontal:13},
+  categoryChipActive:{backgroundColor:'#263B35',borderColor:'#263B35'},categoryChipText:{color:'#686C66',fontSize:10,fontWeight:'700'},categoryChipTextActive:{color:'#FFF9F1'},
   city:{width:148,minHeight:158,borderRadius:18,padding:15,justifyContent:'flex-end'},
   cityIcon:{fontSize:34,marginBottom:'auto'},cityName:{fontSize:17,color:'#282B27',fontWeight:'800'},
   cityCountry:{fontSize:10,color:'#686C66',marginTop:2},cityCount:{fontSize:9,color:'#777B74',marginTop:9,fontWeight:'700'},
