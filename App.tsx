@@ -31,6 +31,7 @@ export default function App() {
   const [tab, setTab] = useState<Tab>('Explore');
   const [exploreCategory, setExploreCategory] = useState('All');
   const [alleyIndex, setAlleyIndex] = useState(0);
+  const [areaIndex, setAreaIndex] = useState(0);
   const [alleyAutoScroll, setAlleyAutoScroll] = useState(true);
   const alleyScrollRef = useRef<ScrollView>(null);
   const alleyDragStartX = useRef(0);
@@ -1326,20 +1327,43 @@ export default function App() {
                     </View>
                   </>}
                 </View>
-                <View style={s.areaSection}>
-                  <View style={s.areaHeadingRow}>
-                    <View style={s.areaHeadingCopy}>
-                      <Text style={s.areaEyebrow}>HAPPENING CLOSE BY</Text>
-                      <Text style={s.areaTitle}>In Your Area</Text>
-                      <Text style={s.areaSubtitle}>Find something exciting happening around you.</Text>
-                    </View>
-                    <Text style={s.areaPin}>📍</Text>
-                  </View>
+                <View style={s.alleyHeader}>
+                  <View style={s.featuredTopline}><Text style={s.featuredEyebrow}>HAPPENING CLOSE BY</Text><Text style={s.featuredPill}>LOCAL DISCOVERY</Text></View>
+                  <Text style={s.alleyTitle}>In Your Area</Text>
+                  <Text style={s.alleySubtitle}>Find something exciting happening around you.</Text>
                   <View style={s.areaPreviewNotice}><Text style={s.areaPreviewNoticeText}>PREVIEW · EXAMPLE EVENTS</Text><Text style={s.areaPreviewBody}>These sample listings show how local events could appear. They are not live events.</Text></View>
-                  <View style={s.areaEventList}>
-                    <View style={s.areaEventCard}><View style={[s.areaEventIcon,{backgroundColor:'#F4E4D7'}]}><Text style={s.areaEventEmoji}>🎵</Text></View><View style={s.areaEventInfo}><Text style={s.areaEventCategory}>MUSIC & CONCERTS</Text><Text style={s.areaEventTitle}>Summer Sounds Live</Text><Text style={s.areaEventMeta}>Example date · Sample venue</Text></View><Text style={s.areaEventArrow}>›</Text></View>
-                    <View style={s.areaEventCard}><View style={[s.areaEventIcon,{backgroundColor:'#E6EEE5'}]}><Text style={s.areaEventEmoji}>🎪</Text></View><View style={s.areaEventInfo}><Text style={s.areaEventCategory}>COMMUNITY</Text><Text style={s.areaEventTitle}>Riverside Community Market</Text><Text style={s.areaEventMeta}>Example date · Sample venue</Text></View><Text style={s.areaEventArrow}>›</Text></View>
-                    <View style={s.areaEventCard}><View style={[s.areaEventIcon,{backgroundColor:'#E5EAF2'}]}><Text style={s.areaEventEmoji}>🏟️</Text></View><View style={s.areaEventInfo}><Text style={s.areaEventCategory}>SPORTS & GAMES</Text><Text style={s.areaEventTitle}>City FC Matchday</Text><Text style={s.areaEventMeta}>Example date · Sample stadium</Text></View><Text style={s.areaEventArrow}>›</Text></View>
+                  <ScrollView horizontal pagingEnabled decelerationRate="fast" showsHorizontalScrollIndicator={false} onMomentumScrollEnd={(event)=>setAreaIndex(Math.round(event.nativeEvent.contentOffset.x / (windowWidth - 80)))} contentContainerStyle={s.alleyPager}>
+                    <View style={[s.alleyPage,{width:windowWidth-80}]}>
+                      <View style={s.alleyCard}>
+                        <View style={s.alleyCardTop}><Text style={s.alleyCardNumber}>LOCAL EVENT 01</Text><Text style={s.alleyCardEmoji}>🎵</Text></View>
+                        <Text style={s.alleyCardCategory}>MUSIC & CONCERTS</Text>
+                        <Text style={s.alleyCardTitle}>Summer Sounds Live</Text>
+                        <Text style={s.alleyCardLocation}>Example date · Sample venue</Text>
+                        <View style={s.alleyCardBottom}><Text style={s.alleyCardHint}>Discover live music nearby</Text><Text style={s.alleyCardLink}>Coming soon</Text></View>
+                      </View>
+                    </View>
+                    <View style={[s.alleyPage,{width:windowWidth-80}]}>
+                      <View style={s.alleyCard}>
+                        <View style={s.alleyCardTop}><Text style={s.alleyCardNumber}>LOCAL EVENT 02</Text><Text style={s.alleyCardEmoji}>🎪</Text></View>
+                        <Text style={s.alleyCardCategory}>COMMUNITY</Text>
+                        <Text style={s.alleyCardTitle}>Riverside Community Market</Text>
+                        <Text style={s.alleyCardLocation}>Example date · Sample venue</Text>
+                        <View style={s.alleyCardBottom}><Text style={s.alleyCardHint}>Find local gatherings and markets</Text><Text style={s.alleyCardLink}>Coming soon</Text></View>
+                      </View>
+                    </View>
+                    <View style={[s.alleyPage,{width:windowWidth-80}]}>
+                      <View style={s.alleyCard}>
+                        <View style={s.alleyCardTop}><Text style={s.alleyCardNumber}>LOCAL EVENT 03</Text><Text style={s.alleyCardEmoji}>🏟️</Text></View>
+                        <Text style={s.alleyCardCategory}>SPORTS & GAMES</Text>
+                        <Text style={s.alleyCardTitle}>City FC Matchday</Text>
+                        <Text style={s.alleyCardLocation}>Example date · Sample stadium</Text>
+                        <View style={s.alleyCardBottom}><Text style={s.alleyCardHint}>Catch the excitement live</Text><Text style={s.alleyCardLink}>Coming soon</Text></View>
+                      </View>
+                    </View>
+                  </ScrollView>
+                  <View style={s.alleyPagerFooter}>
+                    <View style={s.alleyDots}>{[0,1,2].map((index)=><View key={index} style={[s.alleyDot,index===areaIndex&&s.alleyDotActive]}/>)}</View>
+                    <Text style={s.alleyCounter}>{areaIndex+1} / 3</Text>
                   </View>
                 </View>
                 <View style={s.heading}><View><Text style={s.sectionTitle}>Explore by interest</Text><Text style={s.sub}>Find the kind of adventure you love</Text></View></View>
