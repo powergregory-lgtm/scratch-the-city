@@ -32,6 +32,8 @@ export default function App() {
   const [exploreCategory, setExploreCategory] = useState('All');
   const [alleyIndex, setAlleyIndex] = useState(0);
   const [areaIndex, setAreaIndex] = useState(0);
+  const areaScrollRef = useRef<ScrollView>(null);
+  const areaDragStartX = useRef(0);
   const [alleyAutoScroll, setAlleyAutoScroll] = useState(true);
   const alleyScrollRef = useRef<ScrollView>(null);
   const alleyDragStartX = useRef(0);
@@ -62,6 +64,29 @@ export default function App() {
     },
     onPanResponderTerminationRequest: () => false,
   }), [alleyIndex, windowWidth]);
+  const areaPanResponder = useMemo(() => PanResponder.create({
+    onStartShouldSetPanResponder: () => false,
+    onMoveShouldSetPanResponderCapture: (_event, gesture) =>
+      Math.abs(gesture.dx) > 8 && Math.abs(gesture.dx) > Math.abs(gesture.dy),
+    onPanResponderGrant: () => {
+      areaDragStartX.current = areaIndex * (windowWidth - 80);
+    },
+    onPanResponderMove: (_event, gesture) => {
+      areaScrollRef.current?.scrollTo({ x: Math.max(0, areaDragStartX.current - gesture.dx), animated: false });
+    },
+    onPanResponderRelease: (_event, gesture) => {
+      const cardWidth = windowWidth - 80;
+      const nextIndex = Math.max(0, Math.min(2, Math.round((areaDragStartX.current - gesture.dx) / cardWidth)));
+      areaScrollRef.current?.scrollTo({ x: nextIndex * cardWidth, animated: true });
+      setAreaIndex(nextIndex);
+    },
+    onPanResponderTerminate: () => {
+      const cardWidth = windowWidth - 80;
+      const nextIndex = Math.max(0, Math.min(2, areaIndex));
+      areaScrollRef.current?.scrollTo({ x: nextIndex * cardWidth, animated: true });
+    },
+    onPanResponderTerminationRequest: () => false,
+  }), [areaIndex, windowWidth]);
   const [authMode, setAuthMode] = useState<AuthMode>('signUp');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -1332,7 +1357,8 @@ export default function App() {
                   <Text style={s.alleyTitle}>In Your Area</Text>
                   <Text style={s.alleySubtitle}>Find something exciting happening around you.</Text>
                   <View style={s.areaPreviewNotice}><Text style={s.areaPreviewNoticeText}>PREVIEW · EXAMPLE EVENTS</Text><Text style={s.areaPreviewBody}>These sample listings show how local events could appear. They are not live events.</Text></View>
-                  <ScrollView horizontal pagingEnabled decelerationRate="fast" showsHorizontalScrollIndicator={false} onMomentumScrollEnd={(event)=>setAreaIndex(Math.round(event.nativeEvent.contentOffset.x / (windowWidth - 80)))} contentContainerStyle={s.alleyPager}>
+                  <View {...areaPanResponder.panHandlers}>
+                  <ScrollView ref={areaScrollRef} horizontal scrollEnabled={false} showsHorizontalScrollIndicator={false} contentContainerStyle={s.alleyPager} pointerEvents="auto">
                     <View style={[s.alleyPage,{width:windowWidth-80}]}>
                       <View style={s.alleyCard}>
                         <View style={s.alleyCardTop}><Text style={s.alleyCardNumber}>LOCAL EVENT 01</Text><Text style={s.alleyCardEmoji}>🎵</Text></View>
@@ -1361,6 +1387,7 @@ export default function App() {
                       </View>
                     </View>
                   </ScrollView>
+                  </View>
                   <View style={s.alleyPagerFooter}>
                     <View style={s.alleyDots}>{[0,1,2].map((index)=><View key={index} style={[s.alleyDot,index===areaIndex&&s.alleyDotActive]}/>)}</View>
                     <Text style={s.alleyCounter}>{areaIndex+1} / 3</Text>
