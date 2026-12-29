@@ -512,13 +512,37 @@ export default function App() {
               </TouchableOpacity>
             )}
           </> : screen === 'activity' && selectedActivity ? <>
-            <TouchableOpacity onPress={() => setScreen('city')} style={s.backLink}><Text style={s.backText}>← Back to {selectedActivity.cityName}</Text></TouchableOpacity>
-            <View style={s.detailHero}>
-              <Text style={s.detailEmoji}>{selectedActivity.category === 'Food & Drink' ? '🍜' : selectedActivity.category === 'Culture' ? '🏛️' : selectedActivity.category === 'Outdoors' ? '🌳' : '🌇'}</Text>
-              <Text style={s.tag}>{(selectedActivity.category || 'EXPERIENCE').toUpperCase()}</Text>
-              {!completedActivities.some((item) => item.id === selectedActivity.id) || completedActivities.find((item) => item.id === selectedActivity.id)?.revealedAt ? <Text style={s.detailTitle}>{selectedActivity.title}</Text> : <Text style={s.detailTitle}>A memory waiting to be revealed</Text>}
-              <Text style={s.sub}>{selectedActivity.cityName} · {selectedActivity.country}</Text>
-            </View>
+            {completedActivities.some((item) => item.id === selectedActivity.id) ? <>
+              <TouchableOpacity onPress={() => setTab('Memories')} style={s.backLink}><Text style={s.backText}>← Back to Memories</Text></TouchableOpacity>
+              {(() => {
+                const memory = completedActivities.find((item) => item.id === selectedActivity.id)!;
+                return <View style={s.memoryDetail}>
+                  {memory.photoUrl ? <Image source={{ uri: memory.photoUrl }} style={s.memoryCover} /> : <View style={[s.memoryCover, s.memoryCoverEmpty]}><Text style={{fontSize:58}}>{selectedActivity.category === 'Food & Drink' ? '🍜' : selectedActivity.category === 'Culture' ? '🏛️' : selectedActivity.category === 'Outdoors' ? '🌳' : '🌇'}</Text></View>}
+                  <View style={s.memoryDetailBody}>
+                    <Text style={s.tag}>YOUR TRAVEL JOURNAL</Text>
+                    <Text style={s.memoryDetailTitle}>{selectedActivity.title}</Text>
+                    <Text style={s.memoryDetailLocation}>⌖  {selectedActivity.cityName} · {selectedActivity.country}</Text>
+                    <View style={s.memoryDetailMeta}>
+                      {!!memory.visitedOn && <View style={s.memoryMetaPill}><Text style={s.memoryMetaPillText}>◷  {new Date(memory.visitedOn + 'T00:00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}</Text></View>}
+                      {!!memory.rating && <View style={s.memoryMetaPill}><Text style={s.memoryMetaPillText}>{'★'.repeat(memory.rating)}{'☆'.repeat(5 - memory.rating)}</Text></View>}
+                    </View>
+                    <Text style={s.memoryDetailStory}>{memory.story?.trim() || 'A new chapter in your travel story. Add a few words next time you revisit this memory.'}</Text>
+                    <View style={s.memoryPointsRow}>
+                      <View><Text style={s.memoryPointsLabel}>EXPERIENCE POINTS</Text><Text style={s.memoryPointsValue}>+50 pts</Text></View>
+                      {memory.revealedAt ? <View style={{alignItems:'flex-end'}}><Text style={s.memoryPointsLabel}>SCRATCH BONUS</Text><Text style={s.memoryPointsValue}>+{memory.rewardPoints || 0} pts</Text></View> : <Text style={s.memoryBonusHint}>Scratch below to reveal your bonus</Text>}
+                    </View>
+                  </View>
+                </View>;
+              })()}
+            </> : <>
+              <TouchableOpacity onPress={() => setScreen('city')} style={s.backLink}><Text style={s.backText}>← Back to {selectedActivity.cityName}</Text></TouchableOpacity>
+              <View style={s.detailHero}>
+                <Text style={s.detailEmoji}>{selectedActivity.category === 'Food & Drink' ? '🍜' : selectedActivity.category === 'Culture' ? '🏛️' : selectedActivity.category === 'Outdoors' ? '🌳' : '🌇'}</Text>
+                <Text style={s.tag}>{(selectedActivity.category || 'EXPERIENCE').toUpperCase()}</Text>
+                <Text style={s.detailTitle}>{selectedActivity.title}</Text>
+                <Text style={s.sub}>{selectedActivity.cityName} · {selectedActivity.country}</Text>
+              </View>
+            </>}
             {completedActivities.some((item) => item.id === selectedActivity.id) ? <View style={s.scratchCard}>
               <Text style={s.scratchEyebrow}>A MOMENT FROM YOUR JOURNEY</Text>
               {completedActivities.find((item) => item.id === selectedActivity.id)?.revealedAt ? <Animated.View style={{ opacity: rewardRevealAnim, transform: [{ scale: rewardRevealAnim.interpolate({ inputRange: [0, 1], outputRange: [0.82, 1] }) }] }}>
@@ -539,13 +563,7 @@ export default function App() {
               </>}
             </View> : <Text style={s.detailDescription}>{selectedActivity.description || 'Discover something memorable and make it part of your journey.'}</Text>}
             {!!selectedActivity.estimated_minutes && <Text style={s.duration}>◷  Approximately {selectedActivity.estimated_minutes} minutes</Text>}
-            {completedActivities.some((item) => item.id === selectedActivity.id) && <View style={s.memoryJournal}>
-              <Text style={s.scratchEyebrow}>YOUR TRAVEL JOURNAL</Text>
-              {!!completedActivities.find((item) => item.id === selectedActivity.id)?.photoUrl && <Image source={{ uri: completedActivities.find((item) => item.id === selectedActivity.id)?.photoUrl || undefined }} style={s.memoryPhoto} />}
-              {!!completedActivities.find((item) => item.id === selectedActivity.id)?.story && <Text style={s.memoryStory}>{completedActivities.find((item) => item.id === selectedActivity.id)?.story}</Text>}
-              {!!completedActivities.find((item) => item.id === selectedActivity.id)?.rating && <Text style={s.memoryMeta}>Your rating: {'★'.repeat(completedActivities.find((item) => item.id === selectedActivity.id)?.rating || 0)}</Text>}
-              {!!completedActivities.find((item) => item.id === selectedActivity.id)?.visitedOn && <Text style={s.memoryMeta}>Visited: {completedActivities.find((item) => item.id === selectedActivity.id)?.visitedOn}</Text>}
-            </View>}
+
             {!!saveMessage && <Text style={saveMessage === 'Saved to My Lists!' ? s.successMessage : s.catalogueError}>{saveMessage}</Text>}
             {!!completionMessage && <Text style={completionMessage.startsWith('Experience completed!') || completionMessage.startsWith('Memory revealed!') || completionMessage.startsWith('This experience is already') ? s.successMessage : s.catalogueError}>{completionMessage}</Text>}
             {!completedActivities.some((item) => item.id === selectedActivity.id) ? <>
@@ -710,6 +728,18 @@ const s = StyleSheet.create({
   scratchCard:{backgroundColor:'#263B35',borderRadius:20,padding:22,marginTop:22,marginBottom:10},scratchEyebrow:{color:'#D6B99D',fontSize:9,fontWeight:'800',letterSpacing:1.6},scratchTitle:{color:'#FFF9F1',fontSize:22,lineHeight:28,fontWeight:'800',marginTop:14},scratchCopy:{color:'#D8DED8',fontSize:12,lineHeight:18,marginTop:8},scratchSurface:{backgroundColor:'#D9B99C',borderRadius:16,padding:18,marginTop:18,minHeight:112,justifyContent:'center',borderWidth:2,borderColor:'#E8CFB8'},scratchSurfaceTitle:{color:'#3D342D',fontSize:11,fontWeight:'900',letterSpacing:1.5,textAlign:'center'},scratchSurfaceCopy:{color:'#5E5146',fontSize:11,lineHeight:17,textAlign:'center',marginTop:8},scratchTrack:{height:7,backgroundColor:'#B99A7F',borderRadius:5,overflow:'hidden',marginTop:14},scratchFill:{height:7,backgroundColor:'#F8E8D8',borderRadius:5},scratchHint:{color:'#6A5849',fontSize:9,fontWeight:'700',textAlign:'right',marginTop:6},
   successMessage:{color:'#397454',fontSize:13,fontWeight:'700',marginTop:18},
   memoryComposer:{backgroundColor:'#FFF',borderRadius:18,borderWidth:1,borderColor:'#EEEAE3',padding:16,marginTop:18},photoPicker:{height:150,borderRadius:14,borderWidth:1,borderStyle:'dashed',borderColor:'#D9CFC3',backgroundColor:'#FBF9F6',alignItems:'center',justifyContent:'center',marginTop:14,overflow:'hidden'},photoPickerText:{color:'#B56549',fontSize:13,fontWeight:'800'},photoPreview:{width:'100%',height:'100%',resizeMode:'cover'},storyInput:{height:110,textAlignVertical:'top'},memoryFieldLabel:{color:'#686C66',fontSize:11,fontWeight:'800',marginTop:16},ratingRow:{flexDirection:'row',gap:12,marginTop:8},ratingStar:{fontSize:27,color:'#D9CFC3'},ratingStarSelected:{color:'#D78A4E'},cancelComposer:{alignSelf:'center',padding:12,marginTop:4},memoryJournal:{backgroundColor:'#FFF',borderRadius:18,padding:16,marginTop:16,borderWidth:1,borderColor:'#EEEAE3'},memoryPhoto:{width:'100%',height:210,borderRadius:12,marginTop:12,resizeMode:'cover'},memoryStory:{color:'#4D514B',fontSize:14,lineHeight:22,marginTop:12},memoryMeta:{color:'#898C85',fontSize:11,marginTop:8},
+  memoryDetail:{backgroundColor:'#FFF',borderRadius:22,overflow:'hidden',borderWidth:1,borderColor:'#EEEAE3',marginBottom:18},
+  memoryCover:{width:'100%',height:270,resizeMode:'cover'},memoryCoverEmpty:{backgroundColor:'#F1E8DE',alignItems:'center',justifyContent:'center'},
+  memoryDetailBody:{padding:20},memoryDetailTitle:{color:'#242923',fontSize:28,lineHeight:34,fontWeight:'800',letterSpacing:-0.8,marginTop:8},
+  memoryDetailLocation:{color:'#686C66',fontSize:12,fontWeight:'600',marginTop:8},
+  memoryDetailMeta:{flexDirection:'row',flexWrap:'wrap',gap:8,marginTop:14},
+  memoryMetaPill:{backgroundColor:'#F7F2EC',borderRadius:16,paddingVertical:7,paddingHorizontal:11},
+  memoryMetaPillText:{color:'#7B6759',fontSize:11,fontWeight:'700'},
+  memoryDetailStory:{color:'#4D514B',fontSize:14,lineHeight:23,marginTop:18},
+  memoryPointsRow:{flexDirection:'row',justifyContent:'space-between',alignItems:'center',borderTopWidth:1,borderTopColor:'#EEEAE3',marginTop:20,paddingTop:16},
+  memoryPointsLabel:{color:'#898C85',fontSize:8,fontWeight:'800',letterSpacing:1},
+  memoryPointsValue:{color:'#397454',fontSize:19,fontWeight:'900',marginTop:4},
+  memoryBonusHint:{color:'#A16B50',fontSize:10,fontWeight:'700',maxWidth:120,textAlign:'right'},
   viewListsLink:{alignSelf:'center',padding:16},listPage:{paddingTop:8},
   catalogueStatus:{flexDirection:'row',alignItems:'center',gap:10,paddingVertical:16,paddingHorizontal:8},catalogueError:{color:'#9B553E',fontSize:12,lineHeight:18,paddingVertical:12},
   activity:{backgroundColor:'#FFF',borderRadius:17,padding:12,marginBottom:10,flexDirection:'row',alignItems:'center',borderWidth:1,borderColor:'#F0EDE7'},
