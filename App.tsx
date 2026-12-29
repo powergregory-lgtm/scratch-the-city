@@ -1408,16 +1408,26 @@ export default function App() {
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.cityRow}>
                   {catalogueLoading && cities.length === 0 ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading cities…</Text></View> : cities.length === 0 ? <Text style={s.catalogueError}>{catalogueError || 'No cities have been added yet.'}</Text> : cities.map((city) => {
                     const visual = cityVisuals[city.slug] || { icon: '📍', color: '#EEEAE3' };
-                    return <TouchableOpacity key={city.id} style={[s.city, { backgroundColor: visual.color }]} onPress={() => { setSelectedCity(city); setScreen('city'); }}>
-                      <Text style={s.cityIcon}>{visual.icon}</Text><Text style={s.cityName}>{city.name}</Text><Text style={s.cityCountry}>{city.country}</Text><Text style={s.cityCount}>{city.activityCount} experiences →</Text>
+                    return <TouchableOpacity key={city.id} activeOpacity={0.88} style={[s.city, { backgroundColor: visual.color }]} onPress={() => { setSelectedCity(city); setScreen('city'); }}>
+                      <View style={s.cityArtwork}>
+                        <View style={s.cityArtworkOrb} />
+                        <Text style={s.cityIcon}>{visual.icon}</Text>
+                        <View style={s.cityExplorePill}><Text style={s.cityExplorePillText}>EXPLORE</Text></View>
+                      </View>
+                      <View style={s.cityInfo}>
+                        <Text style={s.cityName} numberOfLines={1}>{city.name}</Text>
+                        <Text style={s.cityCountry} numberOfLines={1}>{city.country}</Text>
+                        <View style={s.cityMeta}><Text style={s.cityCount}>{city.activityCount} experiences</Text><Text style={s.cityArrow}>↗</Text></View>
+                      </View>
                     </TouchableOpacity>;
                   })}
                 </ScrollView>
                 <View style={s.heading}><View><Text style={s.sectionTitle}>{exploreCategory === 'All' ? 'Worth the detour' : exploreCategory}</Text><Text style={s.sub}>{exploreCategory === 'All' ? 'Handpicked ideas for your next adventure' : 'Experiences in this category'}</Text></View></View>
                 {catalogueLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading experiences…</Text></View> : catalogueError ? <Text style={s.catalogueError}>We couldn’t load the catalogue: {catalogueError}</Text> : visibleActivities.length === 0 ? <View style={s.profileEmptyCard}><Text style={s.profileCopy}>No experiences in this category just yet. Try another interest.</Text></View> : visibleActivities.map((activity) =>
-                  <TouchableOpacity key={activity.id} style={s.activity} onPress={() => { setSelectedActivity(activity); setSaveMessage(''); setScreen('activity'); }}>
-                    <View style={s.activityIcon}><Text style={{fontSize:27}}>{activity.category === 'Food & Drink' ? '🍜' : activity.category === 'Culture' ? '🏛️' : activity.category === 'Outdoors' ? '🌳' : activity.category === 'Adventure' ? '🧗' : '🌇'}</Text></View>
-                    <View style={{flex:1, paddingHorizontal:12}}><Text style={s.tag}>{(activity.category || 'EXPERIENCE').toUpperCase()}</Text><Text style={s.activityTitle}>{activity.title}</Text><Text style={s.sub}>{activity.cityName} · {activity.country}</Text></View><Text style={s.plus}>＋</Text>
+                  <TouchableOpacity key={activity.id} activeOpacity={0.86} style={s.activity} onPress={() => { setSelectedActivity(activity); setSaveMessage(''); setScreen('activity'); }}>
+                    <View style={s.activityIcon}><Text style={{fontSize:26}}>{activity.category === 'Food & Drink' ? '🍜' : activity.category === 'Culture' ? '🏛️' : activity.category === 'Outdoors' ? '🌳' : activity.category === 'Adventure' ? '🧗' : '🌇'}</Text></View>
+                    <View style={s.activityInfo}><Text style={s.tag}>{(activity.category || 'EXPERIENCE').toUpperCase()}</Text><Text style={s.activityTitle}>{activity.title}</Text><Text style={s.activityLocation}>{activity.cityName} · {activity.country}</Text></View>
+                    <View style={s.activityArrow}><Text style={s.activityArrowText}>↗</Text></View>
                   </TouchableOpacity>
                 )}
               </>;
@@ -1712,9 +1722,21 @@ const s = StyleSheet.create({
   featuredButtonText:{color:'#241F1B',fontSize:11,fontWeight:'900'},categoryRow:{gap:8,paddingRight:22},
   categoryChip:{borderWidth:1,borderColor:'#E7E0D7',backgroundColor:'#FFF',borderRadius:20,paddingVertical:10,paddingHorizontal:13},
   categoryChipActive:{backgroundColor:'#263B35',borderColor:'#263B35'},categoryChipText:{color:'#686C66',fontSize:10,fontWeight:'700'},categoryChipTextActive:{color:'#FFF9F1'},
-  city:{width:148,minHeight:158,borderRadius:18,padding:15,justifyContent:'flex-end'},
-  cityIcon:{fontSize:34,marginBottom:'auto'},cityName:{fontSize:17,color:'#282B27',fontWeight:'800'},
-  cityCountry:{fontSize:10,color:'#686C66',marginTop:2},cityCount:{fontSize:9,color:'#777B74',marginTop:9,fontWeight:'700'},
+  city:{width:174,borderRadius:20,overflow:'hidden',backgroundColor:'#FFFDF8',borderWidth:1,borderColor:'#E4E8E3',shadowColor:'#174B65',shadowOffset:{width:0,height:5},shadowOpacity:0.08,shadowRadius:12,elevation:3},
+  cityArtwork:{height:116,justifyContent:'center',alignItems:'center',overflow:'hidden'},
+  cityArtworkOrb:{position:'absolute',width:116,height:116,borderRadius:58,backgroundColor:'rgba(255,255,255,0.42)',right:-12,top:-26},
+  cityIcon:{fontSize:48, zIndex:1},
+  cityExplorePill:{position:'absolute',left:11,top:11,backgroundColor:'rgba(255,255,255,0.78)',paddingHorizontal:9,paddingVertical:5,borderRadius:12},
+  cityExplorePillText:{fontSize:8,fontWeight:'900',letterSpacing:1,color:'#174B65'},
+  cityInfo:{paddingHorizontal:13,paddingTop:11,paddingBottom:12,backgroundColor:'#FFFEFC'},
+  cityName:{fontSize:16,color:'#263238',fontWeight:'800',letterSpacing:-0.3},
+  cityCountry:{fontSize:10,color:'#718087',marginTop:3},
+  cityMeta:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',marginTop:10,paddingTop:8,borderTopWidth:1,borderTopColor:'#EEF0EC'},
+  cityCount:{fontSize:9,color:'#4D91A5',fontWeight:'800'},cityArrow:{fontSize:16,color:'#D88968',fontWeight:'800'},
+  activityInfo:{flex:1,paddingHorizontal:13},
+  activityLocation:{color:'#718087',fontSize:11,marginTop:4},
+  activityArrow:{width:32,height:32,borderRadius:16,backgroundColor:'#F7F1E6',alignItems:'center',justifyContent:'center'},
+  activityArrowText:{color:'#174B65',fontSize:17,fontWeight:'800'},
   backLink:{marginBottom:16,paddingVertical:6},backText:{color:'#B56549',fontSize:12,fontWeight:'800'},
   cityHero:{backgroundColor:'#F1E8DE',borderRadius:22,padding:22,marginBottom:8},cityHeroIcon:{fontSize:42},cityHeroTitle:{fontSize:32,fontWeight:'800',color:'#282B27',marginTop:8},
   cityDescription:{color:'#686C66',fontSize:13,lineHeight:19,marginTop:12},detailHero:{backgroundColor:'#F1E8DE',borderRadius:22,padding:22,marginBottom:18},
