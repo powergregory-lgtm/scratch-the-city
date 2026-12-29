@@ -393,6 +393,13 @@ export default function App() {
     finally { setMessagesLoading(false); }
   }
 
+  useEffect(() => {
+    if (!session?.user) { setConversations([]); return; }
+    void loadConversations();
+    const refreshId = setInterval(() => { void loadConversations(); }, 15000);
+    return () => clearInterval(refreshId);
+  }, [session?.user?.id]);
+
   async function openConversation(peerId:string, peerName:string) {
     if (!supabase || !session?.user) return;
     setMessagesError(''); setMessagesLoading(true);
