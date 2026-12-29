@@ -8,7 +8,8 @@
     "android": "expo start --android",
     "ios": "expo start --ios",
     "web": "expo start --web",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "setup:supabase": "npx expo install @supabase/supabase-js expo-sqlite"
   },
   "dependencies": {
     "expo": "~58.0.0",
