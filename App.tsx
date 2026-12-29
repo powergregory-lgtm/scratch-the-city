@@ -293,7 +293,11 @@ export default function App() {
       setTab('My Lists');
       setScreen('home');
     } catch (error) {
-      setCompletionMessage(error instanceof Error ? error.message : 'Could not return this experience to My Lists.');
+      const details = error && typeof error === 'object' ? error as { message?: string; details?: string; hint?: string; code?: string } : null;
+      const message = details?.message || (error instanceof Error ? error.message : 'Unknown error');
+      const extra = [details?.details, details?.hint, details?.code].filter(Boolean).join(' · ');
+      setCompletionMessage(`Could not return this experience: ${message}${extra ? ` (${extra})` : ''}`);
+      console.warn('Could not return experience to My Lists:', error);
     } finally {
       setCompletingActivity(false);
     }
