@@ -197,7 +197,8 @@ export default function App() {
     }
   }
 
-  useEffect(() => {    if (tab !== 'My Lists' || !session?.user || !supabase) return;    let active = true;
+  useEffect(() => {
+    if (tab !== 'My Lists' || !session?.user || !supabase) return;    let active = true;
     async function loadSavedActivities() {
       setListsLoading(true);
       setListsError('');
@@ -418,7 +419,8 @@ export default function App() {
             <View style={s.authHero}>
               <Text style={s.eyebrow}>A WORLD OF EXPERIENCES</Text>
               <Text style={s.authTitle}>Life’s better off the list.</Text>
-              <Text style={s.heroBody}>Save the places you dream of, collect the moments you make, and share your stories.</Text>            </View>
+              <Text style={s.heroBody}>Save the places you dream of, collect the moments you make, and share your stories.</Text>
+            </View>
             <Text style={s.sectionTitle}>{authMode === 'signUp' ? 'Create your account' : 'Welcome back'}</Text>
             <Text style={s.sub}>{authMode === 'signUp' ? 'Start collecting experiences worth remembering.' : 'Sign in to pick up where you left off.'}</Text>
             {authMode === 'signUp' && <TextInput style={s.input} placeholder="Your name" placeholderTextColor="#969991" value={displayName} onChangeText={setDisplayName} autoCapitalize="words" />}
