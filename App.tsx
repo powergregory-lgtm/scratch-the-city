@@ -36,6 +36,9 @@ export default function App() {
   const [editProfileBio, setEditProfileBio] = useState('');
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileMessage, setProfileMessage] = useState('');
+  const [highlightActivityIds, setHighlightActivityIds] = useState<string[]>([]);
+  const [editingHighlights, setEditingHighlights] = useState(false);
+  const [savingHighlights, setSavingHighlights] = useState(false);
   const [cities, setCities] = useState<City[]>([]);
   const [featuredActivities, setFeaturedActivities] = useState<Activity[]>([]);
   const [catalogueLoading, setCatalogueLoading] = useState(true);
@@ -89,10 +92,11 @@ export default function App() {
       setProfileName('');
       setProfileBio('');
       setProfileAvatarUrl(null);
+      setHighlightActivityIds([]);
       return;
     }
     let active = true;
-    supabase.from('profiles').select('display_name, username, bio, avatar_path').eq('id', session.user.id).maybeSingle()
+    supabase.from('profiles').select('display_name, username, bio, avatar_path, highlight_activity_ids').eq('id', session.user.id).maybeSingle()
       .then(async ({ data, error }) => {
         if (!active) return;
         if (error) console.warn('Profile lookup:', error.message);
@@ -100,6 +104,7 @@ export default function App() {
         setProfileBio(data?.bio || '');
         setEditProfileName(data?.display_name || data?.username || '');
         setEditProfileBio(data?.bio || '');
+        setHighlightActivityIds(Array.isArray(data?.highlight_activity_ids) ? data.highlight_activity_ids.slice(0, 3) : []);
         if (data?.avatar_path) {
           const signed = await supabase.storage.from('memory-photos').createSignedUrl(data.avatar_path, 3600);
           if (active) setProfileAvatarUrl(signed.data?.signedUrl || null);
@@ -527,6 +532,31 @@ export default function App() {
     }
   }
 
+  async function saveHighlights() {
+    if (!supabase || !session?.user) return;
+    setSavingHighlights(true);
+    setProfileMessage('');
+    try {
+      const { error } = await supabase.from('profiles').update({
+        highlight_activity_ids: highlightActivityIds.slice(0, 3),
+        updated_at: new Date().toISOString(),
+      }).eq('id', session.user.id);
+      if (error) throw error;
+      setEditingHighlights(false);
+      setProfileMessage('Your highlights have been updated!');
+    } catch (error) {
+      setProfileMessage(error instanceof Error ? error.message : 'Could not save your highlights. Please try again.');
+    } finally {
+      setSavingHighlights(false);
+    }
+  }
+
+  function toggleHighlight(activityId: string) {
+    setHighlightActivityIds((current) => current.includes(activityId)
+      ? current.filter((id) => id !== activityId)
+      : current.length < 3 ? [...current, activityId] : current);
+  }
+
   async function signOut() {
     if (!supabase) return;
     const { error } = await supabase.auth.signOut();
@@ -754,6 +784,36 @@ export default function App() {
             </View>
 
             <View style={s.profileSection}>
+              <View style={s.profileSectionHeading}>
+                <View><Text style={s.sectionTitle}>My Highlights</Text><Text style={s.sub}>Three adventures worth showing off.</Text></View>
+                {!editingHighlights && <TouchableOpacity onPress={() => { setEditingHighlights(true); setProfileMessage(''); }}><Text style={s.seeAll}>{highlightActivityIds.length ? 'Edit highlights' : '＋ Add highlights'}</Text></TouchableOpacity>}
+              </View>
+              {editingHighlights ? <>
+                <Text style={s.profileCopy}>Choose up to three completed experiences to feature on your profile. {highlightActivityIds.length}/3 selected.</Text>
+                {completedActivities.length === 0 ? <View style={s.profileEmptyCard}><Text style={s.profileEmptyIcon}>✦</Text><Text style={s.profileEmptyTitle}>Your highlights are waiting</Text><Text style={s.profileCopy}>Complete an experience first, and you can pin it here.</Text></View> : completedActivities.map((memory) => {
+                  const selected = highlightActivityIds.includes(memory.id);
+                  const full = highlightActivityIds.length >= 3 && !selected;
+                  return <TouchableOpacity key={memory.id} style={[s.highlightChoice, selected && s.highlightChoiceSelected, full && s.disabled]} onPress={() => toggleHighlight(memory.id)} disabled={full}>
+                    {memory.photoUrl ? <Image source={{ uri: memory.photoUrl }} style={s.highlightChoicePhoto} /> : <View style={[s.highlightChoicePhoto, s.profileMemoryPhotoEmpty]}><Text style={s.profileMemoryEmoji}>✦</Text></View>}
+                    <View style={{flex:1}}><Text style={s.profileMemoryTitle}>{memory.title}</Text><Text style={s.profileMemoryLocation}>{memory.cityName}, {memory.country}</Text></View>
+                    <Text style={s.highlightChoiceMark}>{selected ? '✓' : '+'}</Text>
+                  </TouchableOpacity>;
+                })}
+                <View style={s.profileActions}>
+                  <TouchableOpacity style={s.profileSaveButton} onPress={saveHighlights} disabled={savingHighlights}><Text style={s.profileSaveText}>{savingHighlights ? 'Saving…' : 'Save highlights'}</Text></TouchableOpacity>
+                  <TouchableOpacity style={s.profileCancelButton} onPress={() => { setEditingHighlights(false); setProfileMessage(''); }}><Text style={s.profileCancelText}>Cancel</Text></TouchableOpacity>
+                </View>
+              </> : highlightActivityIds.length === 0 ? <View style={s.profileEmptyCard}><Text style={s.profileEmptyIcon}>✦</Text><Text style={s.profileEmptyTitle}>Make it yours</Text><Text style={s.profileCopy}>Pin up to three favourite experiences here so people can see the adventures that mean the most to you.</Text></View> : <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.profileMemoryRow}>
+                {highlightActivityIds.map((id) => completedActivities.find((memory) => memory.id === id)).filter(Boolean).map((memory) => <TouchableOpacity key={memory!.id} style={s.profileMemoryCard} onPress={() => { setSelectedActivity(memory!); setSaveMessage(''); setCompletionMessage('Experience completed! It is now in Memories.'); setTab('Explore'); setScreen('activity'); }}>
+                  {memory!.photoUrl ? <Image source={{ uri: memory!.photoUrl }} style={s.profileMemoryPhoto} /> : <View style={[s.profileMemoryPhoto, s.profileMemoryPhotoEmpty]}><Text style={s.profileMemoryEmoji}>✦</Text></View>}
+                  <Text style={s.profileMemoryTitle} numberOfLines={2}>{memory!.title}</Text>
+                  <Text style={s.profileMemoryLocation} numberOfLines={1}>{memory!.cityName}, {memory!.country}</Text>
+                  <Text style={s.highlightPinnedLabel}>✦ PINNED HIGHLIGHT</Text>
+                </TouchableOpacity>)}
+              </ScrollView>}
+            </View>
+
+            <View style={s.profileSection}>
               <View style={s.profileSectionHeading}><View><Text style={s.sectionTitle}>Your achievements</Text><Text style={s.sub}>Little milestones. Big adventures.</Text></View><Text style={s.profileSectionCount}>{earnedBadges.length} EARNED</Text></View>
               {progressLoading ? <Text style={s.profileCopy}>Loading your achievements…</Text> : progressError ? <Text style={s.catalogueError}>{progressError}</Text> : earnedBadges.length === 0 ? <View style={s.profileEmptyCard}><Text style={s.profileEmptyIcon}>🏅</Text><Text style={s.profileEmptyTitle}>Your first badge awaits</Text><Text style={s.profileCopy}>Complete an experience to earn First Steps and start your collection.</Text></View> : <View style={s.badgeGrid}>
                 {earnedBadges.map((badge) => <View key={badge.badge_key} style={s.badgeTile}><Text style={s.badgeGridIcon}>{badge.icon}</Text><Text style={s.badgeGridName}>{badge.name}</Text><Text style={s.badgeGridDescription}>{badge.description}</Text></View>)}
@@ -917,6 +977,11 @@ const s = StyleSheet.create({
   profileMemoryEmoji:{fontSize:32,color:'#B56549'},
   profileMemoryTitle:{color:'#282B27',fontSize:11,fontWeight:'800',lineHeight:15,marginTop:9},
   profileMemoryLocation:{color:'#898C85',fontSize:9,marginTop:4},
+  highlightChoice:{backgroundColor:'#FFF',borderRadius:15,padding:10,marginBottom:9,flexDirection:'row',alignItems:'center',gap:12,borderWidth:1,borderColor:'#F0EDE7'},
+  highlightChoiceSelected:{borderColor:'#C96E4F',backgroundColor:'#FCF6F1'},
+  highlightChoicePhoto:{width:58,height:58,borderRadius:11,resizeMode:'cover'},
+  highlightChoiceMark:{width:28,height:28,borderRadius:14,textAlign:'center',textAlignVertical:'center',backgroundColor:'#F1E8DE',color:'#B56549',fontSize:18,fontWeight:'800'},
+  highlightPinnedLabel:{color:'#B56549',fontSize:7,fontWeight:'900',letterSpacing:1,marginTop:7},
   tabs:{flexDirection:'row',borderTopWidth:1,borderTopColor:'#EEEAE3',backgroundColor:'#FFFEFC',paddingTop:10,paddingBottom:8},
   tab:{flex:1,alignItems:'center',gap:3},tabIcon:{color:'#A2A49D',fontSize:21,height:24},
   tabLabel:{color:'#969991',fontSize:9,fontWeight:'600'},active:{color:'#C96E4F',fontWeight:'800'}
