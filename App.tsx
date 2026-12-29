@@ -280,6 +280,25 @@ export default function App() {
     return () => { active = false; };
   }, [tab, session]);
 
+  async function returnSelectedMemoryToList() {
+    if (!supabase || !selectedActivity) return;
+    setCompletingActivity(true);
+    setCompletionMessage('');
+    try {
+      const { error } = await supabase.rpc('return_experience_to_list', { p_activity_id: selectedActivity.id });
+      if (error) throw error;
+      setCompletedActivities((current) => current.filter((item) => item.id !== selectedActivity.id));
+      setSavedActivities((current) => current.some((item) => item.id === selectedActivity.id) ? current : [selectedActivity, ...current]);
+      setCompletionMessage('Returned to My Lists. You can complete this experience again whenever you are ready.');
+      setTab('My Lists');
+      setScreen('home');
+    } catch (error) {
+      setCompletionMessage(error instanceof Error ? error.message : 'Could not return this experience to My Lists.');
+    } finally {
+      setCompletingActivity(false);
+    }
+  }
+
   async function revealSelectedMemory() {
     if (!supabase || !session?.user || !selectedActivity) return;
     setCompletingActivity(true);
@@ -510,6 +529,9 @@ export default function App() {
               {!!completedActivities.find((item) => item.id === selectedActivity.id)?.revealedAt && <TouchableOpacity style={[s.cta, s.saveButton]} onPress={shareSelectedMemory}>
                 <Text style={s.ctaText}>↗  Share this memory</Text>
               </TouchableOpacity>}
+              <TouchableOpacity style={[s.secondaryButton, completingActivity && s.disabled]} onPress={returnSelectedMemoryToList} disabled={completingActivity}>
+                <Text style={s.secondaryButtonText}>{completingActivity ? 'Moving experience…' : '↶  Return to My Lists'}</Text>
+              </TouchableOpacity>
             </>}
           </> : <>
             <View style={s.hero}>
