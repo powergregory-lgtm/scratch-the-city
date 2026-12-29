@@ -18,6 +18,7 @@ type DirectConversation = { id: string; peerId: string; peerName: string; peerUs
 type DirectMessage = { id: string; sender_id: string; body: string; created_at: string; read_at: string | null };
 type SavedListGrouping = 'continent' | 'country' | 'interest' | 'all';
 type SavedListGroup = { key: string; label: string; items: Activity[] };
+type TravelPlan = { id: string; name: string; destination_name: string; destination_country: string | null; description: string | null; start_date: string | null; end_date: string | null; created_at: string };
 function continentForCountry(country: string) {
   const normalized = country.trim().toLowerCase();
   const continents: Record<string, string> = {
@@ -172,6 +173,14 @@ export default function App() {
   const [savingActivity, setSavingActivity] = useState(false);
   const [saveMessage, setSaveMessage] = useState('');
   const [savedActivities, setSavedActivities] = useState<Activity[]>([]);
+  const [myListSection, setMyListSection] = useState<'ideas' | 'plans'>('ideas');
+  const [travelPlans, setTravelPlans] = useState<TravelPlan[]>([]);
+  const [travelPlansLoading, setTravelPlansLoading] = useState(false);
+  const [travelPlansError, setTravelPlansError] = useState('');
+  const [showCreatePlan, setShowCreatePlan] = useState(false);
+  const [newPlanName, setNewPlanName] = useState('');
+  const [newPlanDestination, setNewPlanDestination] = useState('');
+  const [creatingPlan, setCreatingPlan] = useState(false);
   const [savedListGrouping, setSavedListGrouping] = useState<SavedListGrouping>('continent');
   const [expandedSavedGroups, setExpandedSavedGroups] = useState<Record<string, boolean>>({});
   const savedListGroups = useMemo<SavedListGroup[]>(() => {
@@ -407,6 +416,40 @@ export default function App() {
     } finally {
       setSavingActivity(false);
     }
+  }
+
+  useEffect(() => {
+    if (tab !== 'My Lists' || myListSection !== 'plans' || !session?.user || !supabase) return;
+    let active = true;
+    setTravelPlansLoading(true);
+    setTravelPlansError('');
+    supabase.from('travel_plans').select('id, name, destination_name, destination_country, description, start_date, end_date, created_at').order('created_at', { ascending: false })
+      .then(({ data, error }) => {
+        if (!active) return;
+        if (error) throw error;
+        setTravelPlans((data || []) as TravelPlan[]);
+        setTravelPlansLoading(false);
+      }).catch((error) => {
+        if (!active) return;
+        setTravelPlansError(error instanceof Error ? error.message : 'Could not load your travel plans.');
+        setTravelPlansLoading(false);
+      });
+    return () => { active = false; };
+  }, [tab, myListSection, session]);
+
+  async function createTravelPlan() {
+    if (!supabase || !session?.user || !newPlanName.trim() || !newPlanDestination.trim()) return;
+    setCreatingPlan(true);
+    setTravelPlansError('');
+    try {
+      const { data, error } = await supabase.from('travel_plans').insert({ owner_id: session.user.id, name: newPlanName.trim(), destination_name: newPlanDestination.trim() })
+        .select('id, name, destination_name, destination_country, description, start_date, end_date, created_at').single();
+      if (error) throw error;
+      setTravelPlans((current) => [data as TravelPlan, ...current]);
+      setNewPlanName(''); setNewPlanDestination(''); setShowCreatePlan(false);
+    } catch (error) {
+      setTravelPlansError(error instanceof Error ? error.message : 'Could not create this travel plan.');
+    } finally { setCreatingPlan(false); }
   }
 
   useEffect(() => {
@@ -1641,6 +1684,31 @@ export default function App() {
               </View>)}
             </View>
             <TouchableOpacity style={s.secondaryButton} onPress={signOut}><Text style={s.secondaryButtonText}>Sign out</Text></TouchableOpacity>          </View> : tab === 'My Lists' ? <View style={s.listPage}>
+            <View style={s.myListSectionSwitch}>
+              <TouchableOpacity style={[s.myListSectionTab, myListSection === 'ideas' && s.myListSectionTabActive]} onPress={() => setMyListSection('ideas')}><Text style={[s.myListSectionTabText, myListSection === 'ideas' && s.myListSectionTabTextActive]}>My Ideas</Text><Text style={[s.myListSectionTabHint, myListSection === 'ideas' && s.myListSectionTabHintActive]}>Saved inspiration</Text></TouchableOpacity>
+              <TouchableOpacity style={[s.myListSectionTab, myListSection === 'plans' && s.myListSectionTabActive]} onPress={() => setMyListSection('plans')}><Text style={[s.myListSectionTabText, myListSection === 'plans' && s.myListSectionTabTextActive]}>Travel Plans</Text><Text style={[s.myListSectionTabHint, myListSection === 'plans' && s.myListSectionTabHintActive]}>Turn ideas into trips</Text></TouchableOpacity>
+            </View>
+            {myListSection === 'plans' ? <View>
+              <View style={s.travelPlansHero}>
+                <Text style={s.myListEyebrow}>MAKE THE MOST OF EVERY JOURNEY</Text><Text style={s.myListTitle}>Travel Plans</Text>
+                <Text style={s.myListIntro}>Bring your saved ideas together into a trip, one neighbourhood at a time.</Text>
+                <TouchableOpacity style={s.travelPlanCreateButton} onPress={() => setShowCreatePlan((value) => !value)}><Text style={s.travelPlanCreateButtonText}>{showCreatePlan ? 'Close' : '＋ Create a travel plan'}</Text></TouchableOpacity>
+              </View>
+              {showCreatePlan && <View style={s.travelPlanForm}>
+                <Text style={s.sectionTitle}>Start planning somewhere</Text><Text style={s.sub}>Give your trip a name and choose its destination. You can add dates and neighbourhoods later.</Text>
+                <TextInput style={s.input} placeholder="Plan name (e.g. London with friends)" value={newPlanName} onChangeText={setNewPlanName} />
+                <TextInput style={s.input} placeholder="Destination (e.g. London)" value={newPlanDestination} onChangeText={setNewPlanDestination} />
+                <TouchableOpacity style={[s.profileSaveButton, (!newPlanName.trim() || !newPlanDestination.trim() || creatingPlan) && s.disabled]} disabled={!newPlanName.trim() || !newPlanDestination.trim() || creatingPlan} onPress={createTravelPlan}><Text style={s.profileSaveText}>{creatingPlan ? 'Creating…' : 'Create plan'}</Text></TouchableOpacity>
+              </View>}
+              {travelPlansLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading your travel plans…</Text></View> : travelPlansError ? <Text style={s.catalogueError}>{travelPlansError}</Text> : travelPlans.length === 0 ? <View style={s.empty}>
+                <Text style={{fontSize:52, marginBottom:16}}>🧭</Text><Text style={s.emptyText}>Your next great trip starts here. Create a plan and start gathering the experiences you want to share.</Text>
+                {!showCreatePlan && <TouchableOpacity style={s.cta} onPress={() => setShowCreatePlan(true)}><Text style={s.ctaText}>Create your first plan →</Text></TouchableOpacity>}
+              </View> : travelPlans.map((plan) => <View key={plan.id} style={s.travelPlanCard}>
+                <View style={s.travelPlanCardTop}><Text style={s.travelPlanCardEyebrow}>YOUR TRAVEL PLAN</Text><Text style={s.travelPlanCardIcon}>✈</Text></View>
+                <Text style={s.travelPlanCardTitle}>{plan.name}</Text><Text style={s.travelPlanCardDestination}>⌖  {plan.destination_name}{plan.destination_country ? ', ' + plan.destination_country : ''}</Text>
+                <Text style={s.travelPlanCardHint}>A place for your ideas, neighbourhoods and next adventures.</Text><View style={s.travelPlanCardFooter}><Text style={s.travelPlanCardStatus}>PERSONAL PLAN · READY TO ORGANISE</Text></View>
+              </View>)}
+            </View> : <>
             <View style={s.myListHero}>
               <Text style={s.myListEyebrow}>YOUR NEXT ADVENTURE STARTS HERE</Text>
               <Text style={s.myListTitle}>My List</Text>
@@ -1676,6 +1744,7 @@ export default function App() {
                 <Text style={s.plus}>›</Text>
               </TouchableOpacity>)}
             </View>)}
+            </>}
           </View> : <View style={s.listPage}>
             <Text style={s.sectionTitle}>Memories</Text>
             <Text style={s.sub}>The experiences you've completed</Text>
@@ -1817,6 +1886,20 @@ const s = StyleSheet.create({
   memoryPointsValue:{color:'#397454',fontSize:19,fontWeight:'900',marginTop:4},
   memoryBonusHint:{color:'#A16B50',fontSize:10,fontWeight:'700',maxWidth:120,textAlign:'right'},
   viewListsLink:{alignSelf:'center',padding:16},listPage:{paddingTop:8},
+  myListSectionSwitch:{flexDirection:'row',backgroundColor:'#EDE9DF',borderRadius:15,padding:4,marginBottom:16},
+  myListSectionTab:{flex:1,paddingVertical:11,paddingHorizontal:8,borderRadius:12,alignItems:'center'},
+  myListSectionTabActive:{backgroundColor:'#174B65'},myListSectionTabText:{color:'#53636A',fontSize:13,fontWeight:'800'},
+  myListSectionTabTextActive:{color:'#FFF'},myListSectionTabHint:{color:'#78817E',fontSize:9,marginTop:3},
+  myListSectionTabHintActive:{color:'#D9E5E6'},travelPlansHero:{backgroundColor:'#174B65',borderRadius:22,padding:20,marginBottom:18,overflow:'hidden'},
+  travelPlanCreateButton:{alignSelf:'flex-start',backgroundColor:'#F2C477',paddingVertical:11,paddingHorizontal:15,borderRadius:12,marginTop:18},
+  travelPlanCreateButtonText:{color:'#263238',fontSize:12,fontWeight:'900'},
+  travelPlanForm:{backgroundColor:'#FFF',borderRadius:17,padding:16,marginBottom:17,borderWidth:1,borderColor:'#E8E1D6',gap:10},
+  travelPlanCard:{backgroundColor:'#FFF',borderRadius:18,padding:17,marginBottom:13,borderWidth:1,borderColor:'#E8E1D6'},
+  travelPlanCardTop:{flexDirection:'row',justifyContent:'space-between',alignItems:'center'},
+  travelPlanCardEyebrow:{color:'#A16B50',fontSize:9,fontWeight:'900',letterSpacing:1.3},travelPlanCardIcon:{fontSize:23},
+  travelPlanCardTitle:{color:'#263238',fontSize:21,fontWeight:'900',marginTop:10},travelPlanCardDestination:{color:'#39758A',fontSize:13,fontWeight:'800',marginTop:5},
+  travelPlanCardHint:{color:'#68736F',fontSize:11,lineHeight:17,marginTop:10},travelPlanCardFooter:{borderTopWidth:1,borderTopColor:'#EEEAE2',marginTop:14,paddingTop:11},
+  travelPlanCardStatus:{color:'#8E5845',fontSize:8,fontWeight:'900',letterSpacing:1},
   myListHero:{backgroundColor:'#174B65',borderRadius:22,padding:20,marginBottom:18,overflow:'hidden'},
   myListEyebrow:{color:'#F2C477',fontSize:9,fontWeight:'900',letterSpacing:1.6},
   myListTitle:{color:'#F7F5ED',fontSize:32,fontWeight:'900',letterSpacing:-1,marginTop:7},
