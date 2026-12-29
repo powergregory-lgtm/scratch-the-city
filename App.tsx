@@ -16,6 +16,22 @@ type Badge = { badge_key: string; name: string; description: string; icon: strin
 type PointTransaction = { id: string; points: number; reason: string; created_at: string };
 type DirectConversation = { id: string; peerId: string; peerName: string; peerUsername: string | null; lastMessage: string; updatedAt: string; unread: number };
 type DirectMessage = { id: string; sender_id: string; body: string; created_at: string; read_at: string | null };
+type SavedListGrouping = 'continent' | 'country' | 'interest' | 'all';
+type SavedListGroup = { key: string; label: string; items: Activity[] };
+function continentForCountry(country: string) {
+  const normalized = country.trim().toLowerCase();
+  const continents: Record<string, string> = {
+    france:'Europe', japan:'Asia', 'united states':'North America', canada:'North America', mexico:'North America',
+    brazil:'South America', argentina:'South America', chile:'South America', peru:'South America',
+    'united kingdom':'Europe', england:'Europe', italy:'Europe', spain:'Europe', germany:'Europe', portugal:'Europe',
+    netherlands:'Europe', greece:'Europe', switzerland:'Europe', ireland:'Europe', iceland:'Europe', norway:'Europe',
+    sweden:'Europe', denmark:'Europe', austria:'Europe', belgium:'Europe', croatia:'Europe', turkey:'Europe/Asia',
+    china:'Asia', india:'Asia', thailand:'Asia', singapore:'Asia', indonesia:'Asia', vietnam:'Asia', 'south korea':'Asia',
+    australia:'Oceania', 'new zealand':'Oceania', 'south africa':'Africa', morocco:'Africa', egypt:'Africa',
+    kenya:'Africa', tanzania:'Africa', nigeria:'Africa'
+  };
+  return continents[normalized] || 'Other destinations';
+}
 
 const cityVisuals: Record<string, { icon: string; color: string }> = {
   paris: { icon: '🗼', color: '#F7E8DF' }, tokyo: { icon: '🏮', color: '#F5E5E9' }, 'new-york': { icon: '🗽', color: '#E5ECF5' },
@@ -156,6 +172,23 @@ export default function App() {
   const [savingActivity, setSavingActivity] = useState(false);
   const [saveMessage, setSaveMessage] = useState('');
   const [savedActivities, setSavedActivities] = useState<Activity[]>([]);
+  const [savedListGrouping, setSavedListGrouping] = useState<SavedListGrouping>('continent');
+  const [expandedSavedGroups, setExpandedSavedGroups] = useState<Record<string, boolean>>({});
+  const savedListGroups = useMemo<SavedListGroup[]>(() => {
+    const grouped = new Map<string, Activity[]>();
+    savedActivities.forEach((activity) => {
+      const label = savedListGrouping === 'continent' ? continentForCountry(activity.country)
+        : savedListGrouping === 'country' ? (activity.country || 'Other destinations')
+        : savedListGrouping === 'interest' ? (activity.category || 'Other experiences')
+        : 'All saved experiences';
+      const items = grouped.get(label) || [];
+      items.push(activity);
+      grouped.set(label, items);
+    });
+    return [...grouped.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([label, items]) => ({
+      key: label, label, items: savedListGrouping === 'all' ? items : [...items].sort((a,b) => a.cityName.localeCompare(b.cityName) || a.title.localeCompare(b.title))
+    }));
+  }, [savedActivities, savedListGrouping]);
   const [listsLoading, setListsLoading] = useState(false);
   const [listsError, setListsError] = useState('');
   const [completedActivities, setCompletedActivities] = useState<Activity[]>([]);
@@ -1608,17 +1641,41 @@ export default function App() {
               </View>)}
             </View>
             <TouchableOpacity style={s.secondaryButton} onPress={signOut}><Text style={s.secondaryButtonText}>Sign out</Text></TouchableOpacity>          </View> : tab === 'My Lists' ? <View style={s.listPage}>
-            <Text style={s.sectionTitle}>My Bucket List</Text>
-            <Text style={s.sub}>The experiences you want to remember</Text>
+            <View style={s.myListHero}>
+              <Text style={s.myListEyebrow}>YOUR NEXT ADVENTURE STARTS HERE</Text>
+              <Text style={s.myListTitle}>My List</Text>
+              <Text style={s.myListIntro}>Everywhere you want to go, all in one place.</Text>
+              <View style={s.myListStats}>
+                <View style={s.myListStat}><Text style={s.myListStatValue}>{savedActivities.length}</Text><Text style={s.myListStatLabel}>SAVED</Text></View>
+                <View style={s.myListStatDivider} />
+                <View style={s.myListStat}><Text style={s.myListStatValue}>{new Set(savedActivities.map((item) => item.cityId)).size}</Text><Text style={s.myListStatLabel}>DESTINATIONS</Text></View>
+                <View style={s.myListStatDivider} />
+                <View style={s.myListStat}><Text style={s.myListStatValue}>{new Set(savedActivities.map((item) => continentForCountry(item.country))).size}</Text><Text style={s.myListStatLabel}>CONTINENTS</Text></View>
+              </View>
+            </View>
+            <View style={s.myListControls}>
+              <Text style={s.myListControlTitle}>ORGANISE YOUR ADVENTURES</Text>
+              <View style={s.myListChipRow}>
+                {([['continent','Continent'],['country','Country'],['interest','Interest'],['all','All items']] as [SavedListGrouping,string][]).map(([value,label]) => <TouchableOpacity key={value} style={[s.myListChip, savedListGrouping === value && s.myListChipActive]} onPress={() => { setSavedListGrouping(value); setExpandedSavedGroups({}); }}><Text style={[s.myListChipText, savedListGrouping === value && s.myListChipTextActive]}>{label}</Text></TouchableOpacity>)}
+                <View style={[s.myListChip, s.myListChipDisabled]}><Text style={s.myListChipDisabledText}>Distance · soon</Text></View>
+              </View>
+              {savedListGrouping !== 'all' && <Text style={s.myListPrivacyNote}>Distance sorting will be available when you choose an optional, private home city. No location tracking required.</Text>}
+            </View>
             {listsLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading your list…</Text></View> : listsError ? <Text style={s.catalogueError}>{listsError}</Text> : savedActivities.length === 0 ? <View style={s.empty}>
               <Text style={{fontSize:52, marginBottom:16}}>🧳</Text>
               <Text style={s.emptyText}>Your list is waiting for its first adventure. Explore a city and save an experience.</Text>
               <TouchableOpacity style={s.cta} onPress={() => { setTab('Explore'); setScreen('home'); }}><Text style={s.ctaText}>Discover experiences  →</Text></TouchableOpacity>
-            </View> : savedActivities.map((activity) => <TouchableOpacity key={activity.id} style={s.activity} onPress={() => { setSelectedActivity(activity); setSaveMessage('Saved to My Lists!'); setTab('Explore'); setScreen('activity'); }}>
-              <View style={s.activityIcon}><Text style={{fontSize:27}}>♡</Text></View>
-              <View style={{flex:1,paddingHorizontal:12}}><Text style={s.tag}>{(activity.category || 'EXPERIENCE').toUpperCase()}</Text><Text style={s.activityTitle}>{activity.title}</Text><Text style={s.sub}>{activity.cityName} · {activity.country}</Text></View>
-              <Text style={s.plus}>›</Text>
-            </TouchableOpacity>)}
+            </View> : savedListGroups.map((group) => <View key={group.key} style={s.myListGroup}>
+              <TouchableOpacity style={s.myListGroupHeader} onPress={() => setExpandedSavedGroups((current) => ({ ...current, [group.key]: current[group.key] === false ? true : false }))}>
+                <View style={{flex:1}}><Text style={s.myListGroupTitle}>{group.label}</Text><Text style={s.myListGroupCount}>{group.items.length} {group.items.length === 1 ? 'experience' : 'experiences'}</Text></View>
+                <Text style={s.myListGroupChevron}>{expandedSavedGroups[group.key] === false ? '+' : '−'}</Text>
+              </TouchableOpacity>
+              {expandedSavedGroups[group.key] !== false && group.items.map((activity) => <TouchableOpacity key={activity.id} style={s.myListActivity} onPress={() => { setSelectedActivity(activity); setSaveMessage('Saved to My Lists!'); setTab('Explore'); setScreen('activity'); }}>
+                <View style={s.myListActivityIcon}><Text style={{fontSize:22}}>♡</Text></View>
+                <View style={{flex:1,paddingHorizontal:12}}><Text style={s.tag}>{(activity.category || 'EXPERIENCE').toUpperCase()}</Text><Text style={s.activityTitle}>{activity.title}</Text><Text style={s.sub}>{activity.cityName} · {activity.country}</Text></View>
+                <Text style={s.plus}>›</Text>
+              </TouchableOpacity>)}
+            </View>)}
           </View> : <View style={s.listPage}>
             <Text style={s.sectionTitle}>Memories</Text>
             <Text style={s.sub}>The experiences you've completed</Text>
@@ -1760,6 +1817,32 @@ const s = StyleSheet.create({
   memoryPointsValue:{color:'#397454',fontSize:19,fontWeight:'900',marginTop:4},
   memoryBonusHint:{color:'#A16B50',fontSize:10,fontWeight:'700',maxWidth:120,textAlign:'right'},
   viewListsLink:{alignSelf:'center',padding:16},listPage:{paddingTop:8},
+  myListHero:{backgroundColor:'#174B65',borderRadius:22,padding:20,marginBottom:18,overflow:'hidden'},
+  myListEyebrow:{color:'#F2C477',fontSize:9,fontWeight:'900',letterSpacing:1.6},
+  myListTitle:{color:'#F7F5ED',fontSize:32,fontWeight:'900',letterSpacing:-1,marginTop:7},
+  myListIntro:{color:'#E1EBED',fontSize:12,lineHeight:18,marginTop:4},
+  myListStats:{flexDirection:'row',alignItems:'center',marginTop:22},
+  myListStat:{flex:1},
+  myListStatValue:{color:'#FFF',fontSize:24,fontWeight:'900'},
+  myListStatLabel:{color:'#D9E5E6',fontSize:8,fontWeight:'800',letterSpacing:1,marginTop:3},
+  myListStatDivider:{width:1,height:31,backgroundColor:'rgba(255,255,255,0.22)',marginHorizontal:12},
+  myListControls:{backgroundColor:'#F3EFE7',borderRadius:17,padding:14,marginBottom:17,borderWidth:1,borderColor:'#E8E1D6'},
+  myListControlTitle:{color:'#8E5845',fontSize:9,fontWeight:'900',letterSpacing:1.3,marginBottom:11},
+  myListChipRow:{flexDirection:'row',flexWrap:'wrap',gap:7},
+  myListChip:{paddingVertical:8,paddingHorizontal:11,borderRadius:18,backgroundColor:'#FFF',borderWidth:1,borderColor:'#E8E1D6'},
+  myListChipActive:{backgroundColor:'#174B65',borderColor:'#174B65'},
+  myListChipText:{color:'#59615D',fontSize:10,fontWeight:'700'},
+  myListChipTextActive:{color:'#FFF'},
+  myListChipDisabled:{backgroundColor:'#EAE5DC',borderColor:'#EAE5DC'},
+  myListChipDisabledText:{color:'#92938C',fontSize:10,fontWeight:'700'},
+  myListPrivacyNote:{color:'#85877F',fontSize:9,lineHeight:14,marginTop:10},
+  myListGroup:{backgroundColor:'#FFF',borderRadius:16,padding:13,marginBottom:11,borderWidth:1,borderColor:'#EEEAE3'},
+  myListGroupHeader:{flexDirection:'row',alignItems:'center',paddingVertical:3},
+  myListGroupTitle:{color:'#263B35',fontSize:16,fontWeight:'800'},
+  myListGroupCount:{color:'#8A8D85',fontSize:10,marginTop:3},
+  myListGroupChevron:{color:'#B56549',fontSize:22,fontWeight:'700',paddingHorizontal:7},
+  myListActivity:{flexDirection:'row',alignItems:'center',paddingVertical:12,borderTopWidth:1,borderTopColor:'#F0EDE7'},
+  myListActivityIcon:{width:42,height:42,borderRadius:13,backgroundColor:'#F5E9E1',alignItems:'center',justifyContent:'center'},
   catalogueStatus:{flexDirection:'row',alignItems:'center',gap:10,paddingVertical:16,paddingHorizontal:8},catalogueError:{color:'#9B553E',fontSize:12,lineHeight:18,paddingVertical:12},
   activity:{backgroundColor:'#FFF',borderRadius:17,padding:12,marginBottom:10,flexDirection:'row',alignItems:'center',borderWidth:1,borderColor:'#F0EDE7'},
   activityIcon:{width:58,height:58,borderRadius:13,backgroundColor:'#F3EAE0',alignItems:'center',justifyContent:'center',resizeMode:'cover'},memoryListStory:{color:'#686C66',fontSize:11,lineHeight:15,marginTop:5},
