@@ -292,11 +292,8 @@ export default function App() {
       if (followsResult.error) throw followsResult.error;
       const followedIds = new Set((followsResult.data || []).map((row) => row.followed_id));
       const rows = await Promise.all((profilesResult.data || []).map(async (profile: any) => {
-        const [countResult, avatarResult] = await Promise.all([
-          supabase!.from('profile_follows').select('follower_id', { count: 'exact', head: true }).eq('followed_id', profile.id),
-          profile.avatar_path ? supabase!.storage.from('memory-photos').createSignedUrl(profile.avatar_path, 3600) : Promise.resolve({ data: null, error: null }),
-        ]);
-        return { ...profile, followers: countResult.count || 0, following: followedIds.has(profile.id), avatarUrl: avatarResult.data?.signedUrl || null } as Explorer;
+        const avatarResult = profile.avatar_path ? await supabase!.storage.from('memory-photos').createSignedUrl(profile.avatar_path, 3600) : null;
+        return { ...profile, followers: 0, following: followedIds.has(profile.id), avatarUrl: avatarResult?.data?.signedUrl || null } as Explorer;
       }));
       if (active) { setExplorers(rows); setCommunityLoading(false); }
     }
@@ -833,7 +830,7 @@ export default function App() {
             {!!communityError && <Text style={s.catalogueError}>{communityError}</Text>}
             {communityLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Finding explorers…</Text></View> : explorers.length === 0 ? <View style={s.empty}><Text style={{fontSize:48, marginBottom:16}}>🌍</Text><Text style={s.emptyText}>{communitySearch.trim() ? 'No public explorers matched that search.' : 'No public explorers to show just yet. Invite a friend to make their profile public and find them here.'}</Text></View> : explorers.map((explorer) => <View key={explorer.id} style={s.activity}>
               {explorer.avatarUrl ? <Image source={{uri:explorer.avatarUrl}} style={s.activityIcon} /> : <View style={s.activityIcon}><Text style={{fontSize:25}}>✦</Text></View>}
-              <View style={{flex:1,paddingHorizontal:12}}><Text style={s.activityTitle}>{explorer.display_name || explorer.username || 'Explorer'}</Text><Text style={s.sub}>{explorer.username ? '@' + explorer.username + ' · ' : ''}{explorer.followers} followers</Text>{!!explorer.bio && <Text style={s.memoryListStory} numberOfLines={2}>{explorer.bio}</Text>}</View>
+              <View style={{flex:1,paddingHorizontal:12}}><Text style={s.activityTitle}>{explorer.display_name || explorer.username || 'Explorer'}</Text><Text style={s.sub}>{explorer.username ? '@' + explorer.username + ' · ' : ''}Public explorer</Text>{!!explorer.bio && <Text style={s.memoryListStory} numberOfLines={2}>{explorer.bio}</Text>}</View>
               <TouchableOpacity style={explorer.following ? s.profileCancelButton : s.profileSaveButton} onPress={() => toggleFollow(explorer)} disabled={communityBusyId === explorer.id}><Text style={explorer.following ? s.profileCancelText : s.profileSaveText}>{communityBusyId === explorer.id ? '…' : explorer.following ? 'Following' : '＋ Follow'}</Text></TouchableOpacity>
             </View>)}
           </View> : tab === 'Profile' ? <View style={s.profilePage}>
