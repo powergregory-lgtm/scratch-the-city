@@ -6,7 +6,7 @@ import { supabase } from './lib/supabase';
 type Tab = 'Explore' | 'My Lists' | 'Memories' | 'Profile';
 type AuthMode = 'signIn' | 'signUp';
 type City = { id: string; name: string; country: string; slug: string; activityCount: number };
-type Activity = { id: string; title: string; description: string | null; category: string | null; estimated_minutes: number | null; cityName: string; country: string };
+type Activity = { id: string; cityId: string; title: string; description: string | null; category: string | null; estimated_minutes: number | null; cityName: string; country: string };
 
 const cityVisuals: Record<string, { icon: string; color: string }> = {
   paris: { icon: '🗼', color: '#F7E8DF' },
@@ -29,6 +29,15 @@ export default function App() {
   const [featuredActivities, setFeaturedActivities] = useState<Activity[]>([]);
   const [catalogueLoading, setCatalogueLoading] = useState(true);
   const [catalogueError, setCatalogueError] = useState('');
+  const [screen, setScreen] = useState<'home' | 'city' | 'activity'>('home');
+  const [selectedCity, setSelectedCity] = useState<City | null>(null);
+  const [selectedActivity, setSelectedActivity] = useState<Activity | null>(null);
+  const [allActivities, setAllActivities] = useState<Activity[]>([]);
+  const [savingActivity, setSavingActivity] = useState(false);
+  const [saveMessage, setSaveMessage] = useState('');
+  const [savedActivities, setSavedActivities] = useState<Activity[]>([]);
+  const [listsLoading, setListsLoading] = useState(false);
+  const [listsError, setListsError] = useState('');
 
   useEffect(() => {
     if (!supabase) {
@@ -69,7 +78,7 @@ export default function App() {
       setCatalogueError('');
       const [cityResult, activityResult] = await Promise.all([
         supabase!.from('cities').select('id, name, country, slug').order('name'),
-        supabase!.from('activities').select('id, title, description, category, estimated_minutes, city_id, created_at').order('created_at').limit(6),
+        supabase!.from('activities').select('id, title, description, category, estimated_minutes, city_id, created_at').order('created_at'),
       ]);
       if (!active) return;
       if (cityResult.error || activityResult.error) {
@@ -82,10 +91,12 @@ export default function App() {
       (activityResult.data || []).forEach((activity) => counts.set(activity.city_id, (counts.get(activity.city_id) || 0) + 1));
       setCities(cityRows.map((city) => ({ ...city, activityCount: counts.get(city.id) || 0 })));
       const cityById = new Map(cityRows.map((city) => [city.id, city]));
-      setFeaturedActivities((activityResult.data || []).map((activity) => {
+      const mappedActivities = (activityResult.data || []).map((activity) => {
         const city = cityById.get(activity.city_id);
-        return { id: activity.id, title: activity.title, description: activity.description, category: activity.category, estimated_minutes: activity.estimated_minutes, cityName: city?.name || 'Unknown city', country: city?.country || '' };
-      }));
+        return { id: activity.id, cityId: activity.city_id, title: activity.title, description: activity.description, category: activity.category, estimated_minutes: activity.estimated_minutes, cityName: city?.name || 'Unknown city', country: city?.country || '' };
+      });
+      setAllActivities(mappedActivities);
+      setFeaturedActivities(mappedActivities.slice(0, 6));
       setCatalogueLoading(false);
     }
     loadCatalogue().catch((error) => {
@@ -136,6 +147,77 @@ export default function App() {
       setBusy(false);
     }
   }
+
+  async function saveSelectedActivity() {
+    if (!supabase || !session?.user || !selectedActivity) return;
+    setSavingActivity(true);
+    setSaveMessage('');
+    try {
+      let { data: list, error: listError } = await supabase
+        .from('user_lists')
+        .select('id')
+        .eq('user_id', session.user.id)
+        .eq('is_default', true)
+        .maybeSingle();
+      if (listError) throw listError;
+      if (!list) {
+        const created = await supabase
+          .from('user_lists')
+          .insert({ user_id: session.user.id, name: 'My Bucket List', is_default: true })
+          .select('id')
+          .single();
+        if (created.error) throw created.error;
+        list = created.data;
+      }
+      const saved = await supabase
+        .from('list_activities')
+        .upsert({ list_id: list.id, activity_id: selectedActivity.id }, { onConflict: 'list_id,activity_id', ignoreDuplicates: true });
+      if (saved.error) throw saved.error;
+      setSaveMessage('Saved to My Lists!');
+      setSavedActivities((current) => current.some((item) => item.id === selectedActivity.id) ? current : [selectedActivity, ...current]);
+    } catch (error) {
+      setSaveMessage(error instanceof Error ? error.message : 'Could not save this experience. Please try again.');
+    } finally {
+      setSavingActivity(false);
+    }
+  }
+
+  useEffect(() => {
+    if (tab !== 'My Lists' || !session?.user || !supabase) return;
+    let active = true;
+    async function loadSavedActivities() {
+      setListsLoading(true);
+      setListsError('');
+      const listsResult = await supabase!.from('user_lists').select('id').eq('user_id', session!.user.id).eq('is_default', true).maybeSingle();
+      if (listsResult.error) throw listsResult.error;
+      if (!listsResult.data) {
+        if (active) { setSavedActivities([]); setListsLoading(false); }
+        return;
+      }
+      const savedResult = await supabase!
+        .from('list_activities')
+        .select('activity_id, activities(id, city_id, title, description, category, estimated_minutes, cities(name, country))')
+        .eq('list_id', listsResult.data.id)
+        .order('saved_at', { ascending: false });
+      if (savedResult.error) throw savedResult.error;
+      if (!active) return;
+      const rows = (savedResult.data || []).flatMap((row: any) => {
+        const activity = Array.isArray(row.activities) ? row.activities[0] : row.activities;
+        if (!activity) return [];
+        const city = Array.isArray(activity.cities) ? activity.cities[0] : activity.cities;
+        return [{ id: activity.id, cityId: activity.city_id, title: activity.title, description: activity.description, category: activity.category, estimated_minutes: activity.estimated_minutes, cityName: city?.name || 'Unknown city', country: city?.country || '' }];
+      });
+      setSavedActivities(rows);
+      setListsLoading(false);
+    }
+    loadSavedActivities().catch((error) => {
+      if (active) {
+        setListsError(error instanceof Error ? error.message : 'Could not load your saved experiences.');
+        setListsLoading(false);
+      }
+    });
+    return () => { active = false; };
+  }, [tab, session]);
 
   async function signOut() {
     if (!supabase) return;
@@ -192,7 +274,38 @@ export default function App() {
           <View style={s.avatar}><Text style={s.avatarText}>✦</Text></View>
         </View>
         <ScrollView contentContainerStyle={s.content} showsVerticalScrollIndicator={false}>
-          {tab === 'Explore' ? <>
+          {tab === 'Explore' ? screen === 'city' && selectedCity ? <>
+            <TouchableOpacity onPress={() => setScreen('home')} style={s.backLink}><Text style={s.backText}>← Back to Explore</Text></TouchableOpacity>
+            <View style={s.cityHero}>
+              <Text style={s.cityHeroIcon}>{cityVisuals[selectedCity.slug]?.icon || '📍'}</Text>
+              <Text style={s.cityHeroTitle}>{selectedCity.name}</Text>
+              <Text style={s.sub}>{selectedCity.country} · {selectedCity.activityCount} experiences</Text>
+              <Text style={s.cityDescription}>Find experiences worth adding to your story.</Text>
+            </View>
+            <View style={s.heading}><View><Text style={s.sectionTitle}>Explore {selectedCity.name}</Text><Text style={s.sub}>Choose your next experience</Text></View></View>
+            {allActivities.filter((activity) => activity.cityId === selectedCity.id).map((activity) =>
+              <TouchableOpacity key={activity.id} style={s.activity} onPress={() => { setSelectedActivity(activity); setSaveMessage(''); setScreen('activity'); }}>
+                <View style={s.activityIcon}><Text style={{fontSize:27}}>{activity.category === 'Food & Drink' ? '🍜' : activity.category === 'Culture' ? '🏛️' : activity.category === 'Outdoors' ? '🌳' : '🌇'}</Text></View>
+                <View style={{flex:1, paddingHorizontal:12}}><Text style={s.tag}>{(activity.category || 'EXPERIENCE').toUpperCase()}</Text><Text style={s.activityTitle}>{activity.title}</Text><Text style={s.sub}>{activity.estimated_minutes ? `${activity.estimated_minutes} min` : 'Flexible timing'}</Text></View>
+                <Text style={s.plus}>›</Text>
+              </TouchableOpacity>
+            )}
+          </> : screen === 'activity' && selectedActivity ? <>
+            <TouchableOpacity onPress={() => setScreen('city')} style={s.backLink}><Text style={s.backText}>← Back to {selectedActivity.cityName}</Text></TouchableOpacity>
+            <View style={s.detailHero}>
+              <Text style={s.detailEmoji}>{selectedActivity.category === 'Food & Drink' ? '🍜' : selectedActivity.category === 'Culture' ? '🏛️' : selectedActivity.category === 'Outdoors' ? '🌳' : '🌇'}</Text>
+              <Text style={s.tag}>{(selectedActivity.category || 'EXPERIENCE').toUpperCase()}</Text>
+              <Text style={s.detailTitle}>{selectedActivity.title}</Text>
+              <Text style={s.sub}>{selectedActivity.cityName} · {selectedActivity.country}</Text>
+            </View>
+            <Text style={s.detailDescription}>{selectedActivity.description || 'Discover something memorable and make it part of your journey.'}</Text>
+            {!!selectedActivity.estimated_minutes && <Text style={s.duration}>◷  Approximately {selectedActivity.estimated_minutes} minutes</Text>}
+            {!!saveMessage && <Text style={saveMessage === 'Saved to My Lists!' ? s.successMessage : s.catalogueError}>{saveMessage}</Text>}
+            <TouchableOpacity style={[s.cta, s.saveButton, savingActivity && s.disabled]} onPress={saveSelectedActivity} disabled={savingActivity || saveMessage === 'Saved to My Lists!'}>
+              {savingActivity ? <ActivityIndicator color="#241F1B" /> : <Text style={s.ctaText}>{saveMessage === 'Saved to My Lists!' ? '✓ Saved to My Lists' : '♡  Save to My Lists'}</Text>}
+            </TouchableOpacity>
+            <TouchableOpacity onPress={() => setTab('My Lists')} style={s.viewListsLink}><Text style={s.backText}>View My Lists →</Text></TouchableOpacity>
+          </> : <>
             <View style={s.hero}>
               <Text style={s.eyebrow}>A WORLD OF EXPERIENCES</Text>
               <Text style={s.heroTitle}>Life’s better{ '\n' }off the list.</Text>
@@ -209,7 +322,7 @@ export default function App() {
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.cityRow}>
               {catalogueLoading && cities.length === 0 ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading cities…</Text></View> : cities.length === 0 ? <Text style={s.catalogueError}>{catalogueError || 'No cities have been added yet.'}</Text> : cities.map(c => {
                 const visual = cityVisuals[c.slug] || { icon: '📍', color: '#EEEAE3' };
-                return <TouchableOpacity key={c.id} style={[s.city, { backgroundColor: visual.color }]}>
+                return <TouchableOpacity key={c.id} style={[s.city, { backgroundColor: visual.color }]} onPress={() => { setSelectedCity(c); setScreen('city'); }}>
                   <Text style={s.cityIcon}>{visual.icon}</Text><Text style={s.cityName}>{c.name}</Text>
                   <Text style={s.cityCountry}>{c.country}</Text><Text style={s.cityCount}>{c.activityCount} {c.activityCount === 1 ? 'experience' : 'experiences'}</Text>
                 </TouchableOpacity>;
@@ -217,7 +330,7 @@ export default function App() {
             </ScrollView>
             <View style={s.heading}><View><Text style={s.sectionTitle}>Worth the detour</Text><Text style={s.sub}>Experiences to add to your list</Text></View></View>
             {catalogueLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading experiences…</Text></View> : catalogueError ? <Text style={s.catalogueError}>We couldn’t load the catalogue: {catalogueError}</Text> : featuredActivities.map(activity =>
-              <TouchableOpacity key={activity.id} style={s.activity}>
+              <TouchableOpacity key={activity.id} style={s.activity} onPress={() => { setSelectedActivity(activity); setSaveMessage(''); setScreen('activity'); }}>
                 <View style={s.activityIcon}><Text style={{fontSize:27}}>{activity.category === 'Food & Drink' ? '🍜' : activity.category === 'Culture' ? '🏛️' : activity.category === 'Outdoors' ? '🌳' : '🌇'}</Text></View>
                 <View style={{flex:1, paddingHorizontal:12}}><Text style={s.tag}>{(activity.category || 'EXPERIENCE').toUpperCase()}</Text><Text style={s.activityTitle}>{activity.title}</Text><Text style={s.sub}>{activity.cityName} · {activity.country}</Text></View>
                 <Text style={s.plus}>＋</Text>
@@ -230,10 +343,22 @@ export default function App() {
             <Text style={s.sub}>{session.user.email}</Text>
             <View style={s.profileCard}><Text style={s.tag}>SCRATCH THE CITY MEMBER</Text><Text style={s.profileCopy}>Your next story starts here. Your saved places and completed experiences will live in your profile.</Text></View>
             <TouchableOpacity style={s.secondaryButton} onPress={signOut}><Text style={s.secondaryButtonText}>Sign out</Text></TouchableOpacity>
+          </View> : tab === 'My Lists' ? <View style={s.listPage}>
+            <Text style={s.sectionTitle}>My Bucket List</Text>
+            <Text style={s.sub}>The experiences you want to remember</Text>
+            {listsLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading your list…</Text></View> : listsError ? <Text style={s.catalogueError}>{listsError}</Text> : savedActivities.length === 0 ? <View style={s.empty}>
+              <Text style={{fontSize:52, marginBottom:16}}>🧳</Text>
+              <Text style={s.emptyText}>Your list is waiting for its first adventure. Explore a city and save an experience.</Text>
+              <TouchableOpacity style={s.cta} onPress={() => { setTab('Explore'); setScreen('home'); }}><Text style={s.ctaText}>Discover experiences  →</Text></TouchableOpacity>
+            </View> : savedActivities.map((activity) => <TouchableOpacity key={activity.id} style={s.activity} onPress={() => { setSelectedActivity(activity); setSaveMessage('Saved to My Lists!'); setTab('Explore'); setScreen('activity'); }}>
+              <View style={s.activityIcon}><Text style={{fontSize:27}}>♡</Text></View>
+              <View style={{flex:1,paddingHorizontal:12}}><Text style={s.tag}>{(activity.category || 'EXPERIENCE').toUpperCase()}</Text><Text style={s.activityTitle}>{activity.title}</Text><Text style={s.sub}>{activity.cityName} · {activity.country}</Text></View>
+              <Text style={s.plus}>›</Text>
+            </TouchableOpacity>)}
           </View> : <View style={s.empty}>
-            <Text style={{fontSize:52, marginBottom:16}}>{tab === 'My Lists' ? '🧳' : '📸'}</Text>
-            <Text style={s.sectionTitle}>{tab}</Text>
-            <Text style={s.emptyText}>{tab === 'My Lists' ? 'Your saved activities and completed experiences will live here.' : 'The moments you collect along the way will show up here.'}</Text>
+            <Text style={{fontSize:52, marginBottom:16}}>📸</Text>
+            <Text style={s.sectionTitle}>Memories</Text>
+            <Text style={s.emptyText}>The moments you collect along the way will show up here.</Text>
             <TouchableOpacity style={s.cta} onPress={() => setTab('Explore')}><Text style={s.ctaText}>Discover experiences  →</Text></TouchableOpacity>
           </View>}
         </ScrollView>
@@ -278,6 +403,13 @@ const s = StyleSheet.create({
   city:{width:148,minHeight:158,borderRadius:18,padding:15,justifyContent:'flex-end'},
   cityIcon:{fontSize:34,marginBottom:'auto'},cityName:{fontSize:17,color:'#282B27',fontWeight:'800'},
   cityCountry:{fontSize:10,color:'#686C66',marginTop:2},cityCount:{fontSize:9,color:'#777B74',marginTop:9,fontWeight:'700'},
+  backLink:{marginBottom:16,paddingVertical:6},backText:{color:'#B56549',fontSize:12,fontWeight:'800'},
+  cityHero:{backgroundColor:'#F1E8DE',borderRadius:22,padding:22,marginBottom:8},cityHeroIcon:{fontSize:42},cityHeroTitle:{fontSize:32,fontWeight:'800',color:'#282B27',marginTop:8},
+  cityDescription:{color:'#686C66',fontSize:13,lineHeight:19,marginTop:12},detailHero:{backgroundColor:'#F1E8DE',borderRadius:22,padding:22,marginBottom:18},
+  detailEmoji:{fontSize:52,marginBottom:16},detailTitle:{fontSize:28,lineHeight:34,fontWeight:'800',color:'#282B27',marginTop:8},
+  detailDescription:{color:'#686C66',fontSize:14,lineHeight:22,marginTop:8},duration:{color:'#898C85',fontSize:12,marginTop:16},
+  saveButton:{alignSelf:'stretch',alignItems:'center',paddingVertical:16},successMessage:{color:'#397454',fontSize:13,fontWeight:'700',marginTop:18},
+  viewListsLink:{alignSelf:'center',padding:16},listPage:{paddingTop:8},
   catalogueStatus:{flexDirection:'row',alignItems:'center',gap:10,paddingVertical:16,paddingHorizontal:8},catalogueError:{color:'#9B553E',fontSize:12,lineHeight:18,paddingVertical:12},
   activity:{backgroundColor:'#FFF',borderRadius:17,padding:12,marginBottom:10,flexDirection:'row',alignItems:'center',borderWidth:1,borderColor:'#F0EDE7'},
   activityIcon:{width:58,height:58,borderRadius:13,backgroundColor:'#F3EAE0',alignItems:'center',justifyContent:'center'},
