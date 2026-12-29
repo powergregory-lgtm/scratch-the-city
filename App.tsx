@@ -4,7 +4,8 @@ import * as ImagePicker from 'expo-image-picker';
 import type { Session } from '@supabase/supabase-js';
 import { supabase } from './lib/supabase';
 
-type Tab = 'Explore' | 'My Lists' | 'Memories' | 'Profile';
+type Tab = 'Explore' | 'My Lists' | 'Community' | 'Memories' | 'Profile';
+type Explorer = { id: string; username: string | null; display_name: string | null; bio: string | null; avatar_path: string | null; followers: number; following: boolean; avatarUrl?: string | null };
 type AuthMode = 'signIn' | 'signUp';
 type City = { id: string; name: string; country: string; slug: string; activityCount: number };
 type Activity = { id: string; cityId: string; title: string; description: string | null; category: string | null; estimated_minutes: number | null; cityName: string; country: string; revealedAt?: string | null; rewardPoints?: number; rewardRevealedAt?: string | null; story?: string | null; photoPath?: string | null; photoUrl?: string | null; rating?: number | null; visitedOn?: string | null };
@@ -28,6 +29,12 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [authMessage, setAuthMessage] = useState('');
   const [profileName, setProfileName] = useState('');
+  const [profilePublic, setProfilePublic] = useState(false);
+  const [communitySearch, setCommunitySearch] = useState('');
+  const [explorers, setExplorers] = useState<Explorer[]>([]);
+  const [communityLoading, setCommunityLoading] = useState(false);
+  const [communityError, setCommunityError] = useState('');
+  const [communityBusyId, setCommunityBusyId] = useState<string | null>(null);
   const [profileBio, setProfileBio] = useState('');
   const [profileAvatarUrl, setProfileAvatarUrl] = useState<string | null>(null);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
@@ -99,12 +106,13 @@ export default function App() {
       return;
     }
     let active = true;
-    supabase.from('profiles').select('display_name, username, bio, avatar_path, highlight_activity_ids, wishlist_activity_ids').eq('id', session.user.id).maybeSingle()
+    supabase.from('profiles').select('display_name, username, bio, avatar_path, highlight_activity_ids, wishlist_activity_ids, is_public').eq('id', session.user.id).maybeSingle()
       .then(async ({ data, error }) => {
         if (!active) return;
         if (error) console.warn('Profile lookup:', error.message);
         setProfileName(data?.display_name || data?.username || session.user.email || 'Traveller');
         setProfileBio(data?.bio || '');
+        setProfilePublic(data?.is_public === true);
         setEditProfileName(data?.display_name || data?.username || '');
         setEditProfileBio(data?.bio || '');
         setHighlightActivityIds(Array.isArray(data?.highlight_activity_ids) ? data.highlight_activity_ids.slice(0, 3) : []);
@@ -266,6 +274,58 @@ export default function App() {
     });
     return () => { active = false; };
   }, [tab, session]);
+
+  useEffect(() => {
+    if (tab !== 'Community' || !session?.user || !supabase) return;
+    let active = true;
+    async function loadExplorers() {
+      setCommunityLoading(true);
+      setCommunityError('');
+      const term = communitySearch.trim().replace(/[,%()]/g, '');
+      let query = supabase!.from('profiles').select('id, username, display_name, bio, avatar_path').eq('is_public', true).neq('id', session!.user.id).order('display_name').limit(40);
+      if (term) query = query.or('display_name.ilike.%' + term + '%,username.ilike.%' + term + '%');
+      const [profilesResult, followsResult] = await Promise.all([
+        query,
+        supabase!.from('profile_follows').select('followed_id').eq('follower_id', session!.user.id),
+      ]);
+      if (profilesResult.error) throw profilesResult.error;
+      if (followsResult.error) throw followsResult.error;
+      const followedIds = new Set((followsResult.data || []).map((row) => row.followed_id));
+      const rows = await Promise.all((profilesResult.data || []).map(async (profile: any) => {
+        const [countResult, avatarResult] = await Promise.all([
+          supabase!.from('profile_follows').select('follower_id', { count: 'exact', head: true }).eq('followed_id', profile.id),
+          profile.avatar_path ? supabase!.storage.from('memory-photos').createSignedUrl(profile.avatar_path, 3600) : Promise.resolve({ data: null, error: null }),
+        ]);
+        return { ...profile, followers: countResult.count || 0, following: followedIds.has(profile.id), avatarUrl: avatarResult.data?.signedUrl || null } as Explorer;
+      }));
+      if (active) { setExplorers(rows); setCommunityLoading(false); }
+    }
+    loadExplorers().catch((error) => { if (active) { setCommunityError(error instanceof Error ? error.message : 'Could not load the community.'); setCommunityLoading(false); } });
+    return () => { active = false; };
+  }, [tab, session, communitySearch]);
+
+  async function toggleFollow(explorer: Explorer) {
+    if (!supabase || !session?.user) return;
+    setCommunityBusyId(explorer.id);
+    setCommunityError('');
+    try {
+      const result = explorer.following
+        ? await supabase.from('profile_follows').delete().eq('follower_id', session.user.id).eq('followed_id', explorer.id)
+        : await supabase.from('profile_follows').insert({ follower_id: session.user.id, followed_id: explorer.id });
+      if (result.error) throw result.error;
+      setExplorers((current) => current.map((item) => item.id === explorer.id ? { ...item, following: !explorer.following, followers: Math.max(0, item.followers + (explorer.following ? -1 : 1)) } : item));
+    } catch (error) { setCommunityError(error instanceof Error ? error.message : 'Could not update this follow.'); }
+    finally { setCommunityBusyId(null); }
+  }
+
+  async function toggleProfileVisibility() {
+    if (!supabase || !session?.user) return;
+    const next = !profilePublic;
+    setProfileMessage('');
+    const { error } = await supabase.from('profiles').update({ is_public: next, updated_at: new Date().toISOString() }).eq('id', session.user.id);
+    if (error) setProfileMessage(error.message);
+    else { setProfilePublic(next); setProfileMessage(next ? 'Your profile is now visible in Community.' : 'Your profile is now private and hidden from Community.'); }
+  }
 
   async function chooseMemoryPhoto() {
     const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: true, quality: 0.8 });
@@ -766,7 +826,17 @@ export default function App() {
               </TouchableOpacity>
             )}
             <Text style={s.footer}>Your journey. Your list. Your stories.</Text>
-          </> : tab === 'Profile' ? <View style={s.profilePage}>
+          </> : tab === 'Community' ? <View style={s.listPage}>
+            <Text style={s.sectionTitle}>Community</Text>
+            <Text style={s.sub}>Meet explorers and follow their journeys.</Text>
+            <TextInput style={[s.input, {marginBottom:14}]} value={communitySearch} onChangeText={setCommunitySearch} placeholder="Search by name or username" placeholderTextColor="#969991" autoCapitalize="none" />
+            {!!communityError && <Text style={s.catalogueError}>{communityError}</Text>}
+            {communityLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Finding explorers…</Text></View> : explorers.length === 0 ? <View style={s.empty}><Text style={{fontSize:48, marginBottom:16}}>🌍</Text><Text style={s.emptyText}>{communitySearch.trim() ? 'No public explorers matched that search.' : 'No public explorers to show just yet. Invite a friend to make their profile public and find them here.'}</Text></View> : explorers.map((explorer) => <View key={explorer.id} style={s.activity}>
+              {explorer.avatarUrl ? <Image source={{uri:explorer.avatarUrl}} style={s.activityIcon} /> : <View style={s.activityIcon}><Text style={{fontSize:25}}>✦</Text></View>}
+              <View style={{flex:1,paddingHorizontal:12}}><Text style={s.activityTitle}>{explorer.display_name || explorer.username || 'Explorer'}</Text><Text style={s.sub}>{explorer.username ? '@' + explorer.username + ' · ' : ''}{explorer.followers} followers</Text>{!!explorer.bio && <Text style={s.memoryListStory} numberOfLines={2}>{explorer.bio}</Text>}</View>
+              <TouchableOpacity style={explorer.following ? s.profileCancelButton : s.profileSaveButton} onPress={() => toggleFollow(explorer)} disabled={communityBusyId === explorer.id}><Text style={explorer.following ? s.profileCancelText : s.profileSaveText}>{communityBusyId === explorer.id ? '…' : explorer.following ? 'Following' : '＋ Follow'}</Text></TouchableOpacity>
+            </View>)}
+          </View> : tab === 'Profile' ? <View style={s.profilePage}>
             <View style={s.profileIdentityCard}>
               <TouchableOpacity style={s.profileAvatarButton} onPress={chooseProfilePhoto} disabled={uploadingAvatar}>
                 <View style={s.profileAvatar}>
@@ -801,6 +871,11 @@ export default function App() {
             </View>
             {!!profileMessage && <Text style={s.profileMessage}>{profileMessage}</Text>}
 
+            <View style={s.profileCard}>
+              <Text style={s.tag}>COMMUNITY VISIBILITY</Text>
+              <Text style={s.profileCopy}>Your profile is private by default. Turn this on to let other explorers find and follow you. Your memories and wishlist remain private.</Text>
+              <TouchableOpacity style={[s.profileSaveButton, {alignSelf:'flex-start', marginTop:12}]} onPress={toggleProfileVisibility}><Text style={s.profileSaveText}>{profilePublic ? '✓ Public profile · Tap to make private' : 'Make my profile public'}</Text></TouchableOpacity>
+            </View>
             <View style={s.progressCard}>
               <View style={s.profileLevelHeader}>
                 <View><Text style={s.tag}>YOUR EXPLORER LEVEL</Text><Text style={s.profileLevelName}>The world is your playground.</Text></View>
@@ -928,7 +1003,7 @@ export default function App() {
           </View>}
         </ScrollView>
         <View style={s.tabs}>
-          {([['Explore','⌕'],['My Lists','♡'],['Memories','▧'],['Profile','◯']] as [Tab,string][]).map(([name,icon]) =>
+          {([['Explore','⌕'],['My Lists','♡'],['Community','◎'],['Memories','▧'],['Profile','◯']] as [Tab,string][]).map(([name,icon]) =>
             <TouchableOpacity key={name} style={s.tab} onPress={() => setTab(name)}>
               <Text style={[s.tabIcon, tab === name && s.active]}>{icon}</Text>
               <Text style={[s.tabLabel, tab === name && s.active]}>{name}</Text>
