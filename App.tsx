@@ -1079,7 +1079,7 @@ export default function App() {
             <Text style={s.logo}>scratch<Text style={s.accent}> the city.</Text></Text>
             <Text style={s.kicker}>YOUR NEXT STORY STARTS HERE</Text>
             <View style={s.authHero}>
-              <Text style={s.eyebrow}>A WORLD OF EXPERIENCES</Text>
+              <Text style={s.eyebrow}>SCRATCH THE CITY</Text>
               <Text style={s.authTitle}>Life’s better off the list.</Text>
               <Text style={s.heroBody}>Save the places you dream of, collect the moments you make, and share your stories.</Text>
             </View>
@@ -1296,10 +1296,10 @@ export default function App() {
           </> : <>
             <View style={s.hero}>
               <Text style={s.eyebrow}>A WORLD OF EXPERIENCES</Text>
-              <Text style={s.heroTitle}>Life’s better{ '\n' }off the list.</Text>
-              <Text style={s.heroBody}>Discover places to go, things to do, and stories worth collecting.</Text>
+              <Text style={s.heroTitle}>The World’s First{ '\n' }Bucket List.</Text>
+              <Text style={s.heroBody}>Discover places to go, things to do, and experiences worth ticking off.</Text>
               <TouchableOpacity style={s.cta} onPress={() => setTab('My Lists')}>
-                <Text style={s.ctaText}>Explore your bucket list  →</Text>
+                <Text style={s.ctaText}>Explore your list  →</Text>
               </TouchableOpacity>
               <Text style={s.flight}>✈️</Text>
             </View>
@@ -1324,7 +1324,7 @@ export default function App() {
               const alleyCardWidth = windowWidth - 80;
               return <>
                 <View style={s.alleyHeader}>
-                  <View style={s.featuredTopline}><Text style={s.featuredEyebrow}>A LITTLE INSPIRATION</Text><Text style={s.featuredPill}>MADE TO DISCOVER</Text></View>
+                  <View style={s.featuredTopline}><Text style={s.featuredEyebrow}>PERSONALISED DISCOVERY</Text></View>
                   <Text style={s.alleyTitle}>Up Your Alley</Text>
                   <Text style={s.alleySubtitle}>A fresh idea for wherever your next story takes you.</Text>
                   {catalogueLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#F5D8C7" /><Text style={[s.sub,{color:'#D8DED8'}]}>Finding ideas…</Text></View> : alleyPicks.length === 0 ? <Text style={[s.alleySubtitle,{marginTop:18}]}>Fresh ideas are on their way. Check back soon.</Text> : <>
@@ -1353,7 +1353,7 @@ export default function App() {
                   </>}
                 </View>
                 <View style={s.alleyHeader}>
-                  <View style={s.featuredTopline}><Text style={s.featuredEyebrow}>HAPPENING CLOSE BY</Text><Text style={s.featuredPill}>LOCAL DISCOVERY</Text></View>
+                  <View style={s.featuredTopline}><Text style={s.featuredEyebrow}>LOCAL EVENTS</Text></View>
                   <Text style={s.alleyTitle}>In Your Area</Text>
                   <Text style={s.alleySubtitle}>Find something exciting happening around you.</Text>
                   <View style={s.areaPreviewNotice}><Text style={s.areaPreviewNoticeText}>PREVIEW · EXAMPLE EVENTS</Text><Text style={s.areaPreviewBody}>These sample listings show how local events could appear. They are not live events.</Text></View>
@@ -1632,7 +1632,7 @@ export default function App() {
 }
 
 const s = StyleSheet.create({
-  safe:{flex:1,backgroundColor:'#FBF9F6'}, app:{flex:1,backgroundColor:'#FBF9F6'},
+  safe:{flex:1,backgroundColor:'#F7F5F0'}, app:{flex:1,backgroundColor:'#F7F5F0'},
   authPage:{flex:1},authContent:{paddingHorizontal:26,paddingTop:44,paddingBottom:40},
   authHero:{backgroundColor:'#263B35',borderRadius:24,padding:23,marginTop:28,marginBottom:28},
   authTitle:{color:'#FFF9F1',fontSize:34,lineHeight:39,fontWeight:'800',letterSpacing:-1,marginTop:12},
@@ -1649,12 +1649,12 @@ const s = StyleSheet.create({
   kicker:{marginTop:3,fontSize:9,fontWeight:'700',letterSpacing:1.8,color:'#898C85'},
   avatar:{width:42,height:42,borderRadius:21,backgroundColor:'#F0E7DC',alignItems:'center',justifyContent:'center'},
   avatarText:{color:'#C56D4D',fontSize:22},content:{paddingHorizontal:22,paddingBottom:28},
-  hero:{minHeight:270,borderRadius:24,padding:24,backgroundColor:'#263B35',overflow:'hidden',justifyContent:'center'},
-  eyebrow:{color:'#D6B99D',fontSize:10,fontWeight:'800',letterSpacing:2},
-  heroTitle:{color:'#FFF9F1',fontSize:39,lineHeight:43,fontWeight:'800',letterSpacing:-1.5,marginTop:12},
-  heroBody:{color:'#D8DED8',fontSize:13,lineHeight:19,maxWidth:245,marginTop:10},
-  cta:{alignSelf:'flex-start',backgroundColor:'#E18A68',borderRadius:22,paddingVertical:12,paddingHorizontal:17,marginTop:18},
-  ctaText:{color:'#241F1B',fontSize:12,fontWeight:'800'},flight:{position:'absolute',right:18,top:20,fontSize:82,opacity:0.22},
+  hero:{minHeight:270,borderRadius:24,padding:24,backgroundColor:'#55C8BE',overflow:'hidden',justifyContent:'center'},
+  eyebrow:{color:'#202725',fontSize:10,fontWeight:'800',letterSpacing:2},
+  heroTitle:{color:'#202725',fontSize:39,lineHeight:43,fontWeight:'800',letterSpacing:-1.5,marginTop:12},
+  heroBody:{color:'#26332F',fontSize:13,lineHeight:19,maxWidth:245,marginTop:10},
+  cta:{alignSelf:'flex-start',backgroundColor:'#202725',borderRadius:22,paddingVertical:12,paddingHorizontal:17,marginTop:18},
+  ctaText:{color:'#F7F5F0',fontSize:12,fontWeight:'800'},flight:{position:'absolute',right:18,top:20,fontSize:82,opacity:0.22},
   heading:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',marginTop:28,marginBottom:14},
   sectionTitle:{color:'#242923',fontSize:21,fontWeight:'800',letterSpacing:-0.6},sub:{color:'#898C85',fontSize:11,marginTop:4},
   seeAll:{color:'#C96E4F',fontWeight:'700',fontSize:11},cityRow:{gap:12,paddingRight:22},
@@ -1677,16 +1677,16 @@ const s = StyleSheet.create({
    areaEventTitle:{color:'#282B27',fontSize:13,fontWeight:'800',marginTop:3},
    areaEventMeta:{color:'#898C85',fontSize:9,marginTop:4},
    areaEventArrow:{color:'#C96E4F',fontSize:25,fontWeight:'500',paddingHorizontal:3},
-   alleyHeader:{backgroundColor:'#263B35',borderRadius:22,padding:18,marginTop:18,marginBottom:12,overflow:'hidden'},
-  alleyTitle:{color:'#FFF9F1',fontSize:29,lineHeight:34,fontWeight:'900',letterSpacing:-0.8,marginTop:13},
-  alleySubtitle:{color:'#D8DED8',fontSize:11,lineHeight:17,marginTop:7,maxWidth:300},
+   alleyHeader:{backgroundColor:'#F7F5F0',borderRadius:22,padding:18,marginTop:18,marginBottom:12,overflow:'hidden',borderWidth:1,borderColor:'#E5E1D8'},
+  alleyTitle:{color:'#202725',fontSize:29,lineHeight:34,fontWeight:'900',letterSpacing:-0.8,marginTop:13},
+  alleySubtitle:{color:'#626C67',fontSize:11,lineHeight:17,marginTop:7,maxWidth:300},
   alleyPager:{},
   alleyPage:{paddingTop:17},
   alleyCard:{minHeight:205,backgroundColor:'#FFF',borderRadius:17,padding:17,borderWidth:1,borderColor:'#EEEAE3',justifyContent:'space-between'},
   alleyCardTop:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',marginBottom:14},
-  alleyCardNumber:{color:'#C96E4F',fontSize:9,fontWeight:'900',letterSpacing:1.3},
+  alleyCardNumber:{color:'#268F88',fontSize:9,fontWeight:'900',letterSpacing:1.3},
   alleyCardEmoji:{fontSize:29},
-  alleyCardCategory:{color:'#B56549',fontSize:9,fontWeight:'900',letterSpacing:1.1},
+  alleyCardCategory:{color:'#268F88',fontSize:9,fontWeight:'900',letterSpacing:1.1},
   alleyCardTitle:{color:'#282B27',fontSize:22,lineHeight:27,fontWeight:'800',marginTop:9,minHeight:54},
   alleyCardLocation:{color:'#898C85',fontSize:11,marginTop:8},
   alleyCardBottom:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',marginTop:20,paddingTop:13,borderTopWidth:1,borderTopColor:'#F0EDE7'},
@@ -1694,13 +1694,13 @@ const s = StyleSheet.create({
   alleyCardLink:{color:'#C96E4F',fontSize:11,fontWeight:'900',marginLeft:8},
   alleyPagerFooter:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',paddingTop:13},
   alleyDots:{flexDirection:'row',alignItems:'center',gap:6},
-  alleyDot:{width:6,height:6,borderRadius:4,backgroundColor:'rgba(255,255,255,0.3)'},
-  alleyDotActive:{width:19,backgroundColor:'#F5D8C7'},
-  alleyCounter:{color:'#D8DED8',fontSize:10,fontWeight:'700'},
+  alleyDot:{width:6,height:6,borderRadius:4,backgroundColor:'#C9CEC9'},
+  alleyDotActive:{width:19,backgroundColor:'#55C8BE'},
+  alleyCounter:{color:'#626C67',fontSize:10,fontWeight:'700'},
   featuredDestination:{backgroundColor:'#263B35',borderRadius:22,padding:21,minHeight:220,overflow:'hidden'},
   featuredTopline:{flexDirection:'row',alignItems:'center',justifyContent:'space-between'},
-  featuredEyebrow:{color:'#D6B99D',fontSize:9,fontWeight:'900',letterSpacing:1.7},
-  featuredPill:{color:'#F5D8C7',fontSize:8,fontWeight:'900',letterSpacing:1,backgroundColor:'rgba(255,255,255,0.12)',paddingVertical:6,paddingHorizontal:9,borderRadius:12},
+  featuredEyebrow:{color:'#268F88',fontSize:9,fontWeight:'900',letterSpacing:1.7},
+  featuredPill:{color:'#268F88',fontSize:8,fontWeight:'900',letterSpacing:1,backgroundColor:'rgba(255,255,255,0.12)',paddingVertical:6,paddingHorizontal:9,borderRadius:12},
   featuredEmoji:{fontSize:38,marginTop:18},featuredTitle:{color:'#FFF9F1',fontSize:29,fontWeight:'900',letterSpacing:-0.8,marginTop:5},
   featuredCountry:{color:'#D8DED8',fontSize:11,marginTop:5},featuredButton:{alignSelf:'flex-start',backgroundColor:'#E18A68',borderRadius:20,paddingVertical:10,paddingHorizontal:15,marginTop:16},
   featuredButtonText:{color:'#241F1B',fontSize:11,fontWeight:'900'},categoryRow:{gap:8,paddingRight:22},
