@@ -293,7 +293,7 @@ export default function App() {
   }
 
   useEffect(() => {
-    if (tab !== 'Memories' || !session?.user || !supabase) return;
+    if ((tab !== 'Memories' && tab !== 'Profile') || !session?.user || !supabase) return;
     let active = true;
     async function loadCompletedActivities() {
       const result = await supabase!
@@ -707,39 +707,70 @@ export default function App() {
               </TouchableOpacity>
             )}
             <Text style={s.footer}>Your journey. Your list. Your stories.</Text>
-          </> : tab === 'Profile' ? <View style={s.profile}>
-            <TouchableOpacity style={s.profileAvatarButton} onPress={chooseProfilePhoto} disabled={uploadingAvatar}>
-              <View style={s.profileAvatar}>
-                {profileAvatarUrl ? <Image source={{ uri: profileAvatarUrl }} style={s.profileAvatarImage} /> : <Text style={s.profileAvatarText}>✦</Text>}
-                {uploadingAvatar && <View style={s.avatarUploading}><ActivityIndicator color="#FFF9F1" /></View>}
-              </View>
-              <Text style={s.changePhotoText}>{uploadingAvatar ? 'Uploading photo…' : 'Change profile photo'}</Text>
-            </TouchableOpacity>
-            {editingProfile ? <>
-              <TextInput style={s.profileInput} value={editProfileName} onChangeText={setEditProfileName} placeholder="Your display name" maxLength={40} />
-              <TextInput style={[s.profileInput, s.profileBioInput]} value={editProfileBio} onChangeText={setEditProfileBio} placeholder="A little about your adventures…" multiline maxLength={180} />
-              <View style={s.profileActions}>
-                <TouchableOpacity style={s.profileSaveButton} onPress={saveProfile} disabled={savingProfile}><Text style={s.profileSaveText}>{savingProfile ? 'Saving…' : 'Save profile'}</Text></TouchableOpacity>
-                <TouchableOpacity style={s.profileCancelButton} onPress={() => { setEditProfileName(profileName); setEditProfileBio(profileBio); setEditingProfile(false); setProfileMessage(''); }}><Text style={s.profileCancelText}>Cancel</Text></TouchableOpacity>
-              </View>
-            </> : <>
-              <Text style={s.sectionTitle}>{profileName || session.user.email || 'Traveller'}</Text>
-              <Text style={s.sub}>{session.user.email}</Text>
-              {!!profileBio && <Text style={s.profileBio}>{profileBio}</Text>}
-              <TouchableOpacity style={s.editProfileButton} onPress={() => { setEditProfileName(profileName); setEditProfileBio(profileBio); setEditingProfile(true); setProfileMessage(''); }}><Text style={s.editProfileText}>Edit profile</Text></TouchableOpacity>
-            </>}
-            {!!profileMessage && <Text style={s.profileMessage}>{profileMessage}</Text>}
-            <View style={s.progressCard}>
-              <Text style={s.tag}>YOUR EXPLORER LEVEL</Text>
-              <Text style={s.pointsValue}>{totalPoints.toLocaleString()} <Text style={s.pointsUnit}>POINTS</Text></Text>
-              <Text style={s.progressCaption}>Level {Math.floor(totalPoints / 250) + 1} · {250 - (totalPoints % 250)} points to your next level</Text>
-              <View style={s.progressStats}>
-                <View style={s.progressStat}><Text style={s.statNumber}>{completedCount}</Text><Text style={s.statLabel}>COMPLETED</Text></View>
-                <View style={s.progressStat}><Text style={s.statNumber}>{new Set(completedActivities.map((item) => item.cityName)).size}</Text><Text style={s.statLabel}>CITIES</Text></View>
-                <View style={s.progressStat}><Text style={s.statNumber}>{new Set(completedActivities.map((item) => item.country)).size}</Text><Text style={s.statLabel}>COUNTRIES</Text></View>
-                <View style={s.progressStat}><Text style={s.statNumber}>{earnedBadges.length}</Text><Text style={s.statLabel}>BADGES</Text></View>
+          </> : tab === 'Profile' ? <View style={s.profilePage}>
+            <View style={s.profileIdentityCard}>
+              <TouchableOpacity style={s.profileAvatarButton} onPress={chooseProfilePhoto} disabled={uploadingAvatar}>
+                <View style={s.profileAvatar}>
+                  {profileAvatarUrl ? <Image source={{ uri: profileAvatarUrl }} style={s.profileAvatarImage} /> : <Text style={s.profileAvatarText}>✦</Text>}
+                  {uploadingAvatar && <View style={s.avatarUploading}><ActivityIndicator color="#FFF9F1" /></View>}
+                </View>
+                <Text style={s.changePhotoText}>{uploadingAvatar ? 'Uploading…' : 'Change photo'}</Text>
+              </TouchableOpacity>
+              <View style={s.profileIdentityDetails}>
+                {editingProfile ? <>
+                  <Text style={s.profileEditLabel}>YOUR DISPLAY NAME</Text>
+                  <TextInput style={s.profileInput} value={editProfileName} onChangeText={setEditProfileName} placeholder="Your display name" maxLength={40} />
+                  <Text style={s.profileEditLabel}>A LITTLE ABOUT YOU</Text>
+                  <TextInput style={[s.profileInput, s.profileBioInput]} value={editProfileBio} onChangeText={setEditProfileBio} placeholder="A little about your adventures…" multiline maxLength={180} />
+                  <View style={s.profileActions}>
+                    <TouchableOpacity style={s.profileSaveButton} onPress={saveProfile} disabled={savingProfile}><Text style={s.profileSaveText}>{savingProfile ? 'Saving…' : 'Save changes'}</Text></TouchableOpacity>
+                    <TouchableOpacity style={s.profileCancelButton} onPress={() => { setEditProfileName(profileName); setEditProfileBio(profileBio); setEditingProfile(false); setProfileMessage(''); }}><Text style={s.profileCancelText}>Cancel</Text></TouchableOpacity>
+                  </View>
+                </> : <>
+                  <Text style={s.profileDisplayName}>{profileName || session.user.email || 'Traveller'}</Text>
+                  <Text style={s.profileEmail}>{session.user.email}</Text>
+                  <Text style={s.profileBio}>{profileBio || 'Your next great story is waiting to be written.'}</Text>
+                  <TouchableOpacity style={s.editProfileButton} onPress={() => { setEditProfileName(profileName); setEditProfileBio(profileBio); setEditingProfile(true); setProfileMessage(''); }}><Text style={s.editProfileText}>Edit profile  ↗</Text></TouchableOpacity>
+                </>}
               </View>
             </View>
+            {!!profileMessage && <Text style={s.profileMessage}>{profileMessage}</Text>}
+
+            <View style={s.progressCard}>
+              <View style={s.profileLevelHeader}>
+                <View><Text style={s.tag}>YOUR EXPLORER LEVEL</Text><Text style={s.profileLevelName}>The world is your playground.</Text></View>
+                <Text style={s.profileLevelIcon}>✦</Text>
+              </View>
+              <Text style={s.pointsValue}>{totalPoints.toLocaleString()} <Text style={s.pointsUnit}>POINTS</Text></Text>
+              <View style={s.levelTrack}><View style={[s.levelFill, { width: ((totalPoints % 250) / 250 * 100) + '%' }]} /></View>
+              <Text style={s.progressCaption}>Level {Math.floor(totalPoints / 250) + 1}  ·  {250 - (totalPoints % 250)} points to your next level</Text>
+            </View>
+
+            <View style={s.profileStatsGrid}>
+              <View style={s.profileStatTile}><Text style={s.profileStatIcon}>✓</Text><Text style={s.profileStatNumber}>{completedCount}</Text><Text style={s.profileStatLabel}>EXPERIENCES</Text></View>
+              <View style={s.profileStatTile}><Text style={s.profileStatIcon}>⌖</Text><Text style={s.profileStatNumber}>{new Set(completedActivities.map((item) => item.cityName)).size}</Text><Text style={s.profileStatLabel}>CITIES</Text></View>
+              <View style={s.profileStatTile}><Text style={s.profileStatIcon}>✈</Text><Text style={s.profileStatNumber}>{new Set(completedActivities.map((item) => item.country)).size}</Text><Text style={s.profileStatLabel}>COUNTRIES</Text></View>
+              <View style={s.profileStatTile}><Text style={s.profileStatIcon}>🏅</Text><Text style={s.profileStatNumber}>{earnedBadges.length}</Text><Text style={s.profileStatLabel}>BADGES</Text></View>
+            </View>
+
+            <View style={s.profileSection}>
+              <View style={s.profileSectionHeading}><View><Text style={s.sectionTitle}>Your achievements</Text><Text style={s.sub}>Little milestones. Big adventures.</Text></View><Text style={s.profileSectionCount}>{earnedBadges.length} EARNED</Text></View>
+              {progressLoading ? <Text style={s.profileCopy}>Loading your achievements…</Text> : progressError ? <Text style={s.catalogueError}>{progressError}</Text> : earnedBadges.length === 0 ? <View style={s.profileEmptyCard}><Text style={s.profileEmptyIcon}>🏅</Text><Text style={s.profileEmptyTitle}>Your first badge awaits</Text><Text style={s.profileCopy}>Complete an experience to earn First Steps and start your collection.</Text></View> : <View style={s.badgeGrid}>
+                {earnedBadges.map((badge) => <View key={badge.badge_key} style={s.badgeTile}><Text style={s.badgeGridIcon}>{badge.icon}</Text><Text style={s.badgeGridName}>{badge.name}</Text><Text style={s.badgeGridDescription}>{badge.description}</Text></View>)}
+              </View>}
+            </View>
+
+            <View style={s.profileSection}>
+              <View style={s.profileSectionHeading}><View><Text style={s.sectionTitle}>Recent memories</Text><Text style={s.sub}>Your adventures, collected in one place.</Text></View><TouchableOpacity onPress={() => setTab('Memories')}><Text style={s.seeAll}>See all  →</Text></TouchableOpacity></View>
+              {progressLoading ? <Text style={s.profileCopy}>Loading your memories…</Text> : completedActivities.length === 0 ? <View style={s.profileEmptyCard}><Text style={s.profileEmptyIcon}>📸</Text><Text style={s.profileEmptyTitle}>Your story starts here</Text><Text style={s.profileCopy}>Completed experiences will appear here with your photos and stories.</Text></View> : <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.profileMemoryRow}>
+                {completedActivities.slice(0, 5).map((memory) => <TouchableOpacity key={memory.id} style={s.profileMemoryCard} onPress={() => { setSelectedActivity(memory); setSaveMessage(''); setCompletionMessage('Experience completed! It is now in Memories.'); setTab('Explore'); setScreen('activity'); }}>
+                  {memory.photoUrl ? <Image source={{ uri: memory.photoUrl }} style={s.profileMemoryPhoto} /> : <View style={[s.profileMemoryPhoto, s.profileMemoryPhotoEmpty]}><Text style={s.profileMemoryEmoji}>✦</Text></View>}
+                  <Text style={s.profileMemoryTitle} numberOfLines={2}>{memory.title}</Text>
+                  <Text style={s.profileMemoryLocation} numberOfLines={1}>{memory.cityName}, {memory.country}</Text>
+                </TouchableOpacity>)}
+              </ScrollView>}
+            </View>
+
             <View style={s.profileCard}>
               <Text style={s.tag}>RECENT POINTS</Text>
               {progressLoading ? <Text style={s.profileCopy}>Loading your points history…</Text> : pointHistory.length === 0 ? <Text style={s.profileCopy}>Your points activity will appear here as you complete experiences and reveal rewards.</Text> : pointHistory.map((entry) => <View key={entry.id} style={s.pointRow}>
@@ -750,16 +781,7 @@ export default function App() {
                 <Text style={s.pointAmount}>+{entry.points} pts</Text>
               </View>)}
             </View>
-            <View style={s.profileCard}>
-              <Text style={s.tag}>YOUR ACHIEVEMENTS</Text>
-              {progressLoading ? <Text style={s.profileCopy}>Loading your progress…</Text> : progressError ? <Text style={s.catalogueError}>{progressError}</Text> : earnedBadges.length === 0 ? <Text style={s.profileCopy}>Your first badge is waiting. Complete an experience to earn First Steps!</Text> : earnedBadges.map((badge) => <View key={badge.badge_key} style={s.badgeRow}>
-                <Text style={s.badgeIcon}>{badge.icon}</Text>
-                <View style={{flex:1}}><Text style={s.badgeName}>{badge.name}</Text><Text style={s.badgeDescription}>{badge.description}</Text></View>
-                <Text style={s.badgeCheck}>✓</Text>
-              </View>)}
-            </View>
-            <TouchableOpacity style={s.secondaryButton} onPress={signOut}><Text style={s.secondaryButtonText}>Sign out</Text></TouchableOpacity>
-          </View> : tab === 'My Lists' ? <View style={s.listPage}>
+            <TouchableOpacity style={s.secondaryButton} onPress={signOut}><Text style={s.secondaryButtonText}>Sign out</Text></TouchableOpacity>          </View> : tab === 'My Lists' ? <View style={s.listPage}>
             <Text style={s.sectionTitle}>My Bucket List</Text>
             <Text style={s.sub}>The experiences you want to remember</Text>
             {listsLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading your list…</Text></View> : listsError ? <Text style={s.catalogueError}>{listsError}</Text> : savedActivities.length === 0 ? <View style={s.empty}>
@@ -861,6 +883,40 @@ const s = StyleSheet.create({
   badgeRow:{flexDirection:'row',alignItems:'center',paddingVertical:12,borderBottomWidth:1,borderBottomColor:'#F0EDE7',gap:12},badgeIcon:{fontSize:28},badgeName:{color:'#282B27',fontSize:13,fontWeight:'800'},badgeDescription:{color:'#898C85',fontSize:10,marginTop:3},badgeCheck:{color:'#397454',fontSize:18,fontWeight:'800'},
   profileCopy:{color:'#777B74',fontSize:13,lineHeight:20,marginTop:10},rewardValue:{color:'#E8B58E',fontSize:14,fontWeight:'900',letterSpacing:1.2,marginTop:14},secondaryButton:{borderWidth:1,borderColor:'#D9CFC3',borderRadius:22,paddingVertical:12,paddingHorizontal:24,marginTop:24},
   secondaryButtonText:{color:'#8E5845',fontWeight:'700',fontSize:12},
+  profilePage:{paddingTop:8,paddingBottom:24},
+  profileIdentityCard:{backgroundColor:'#FFF',borderRadius:22,padding:18,flexDirection:'row',alignItems:'flex-start',gap:16,borderWidth:1,borderColor:'#F0EDE7'},
+  profileIdentityDetails:{flex:1,minWidth:0},
+  profileDisplayName:{color:'#242923',fontSize:23,lineHeight:28,fontWeight:'800',letterSpacing:-0.7,marginTop:3},
+  profileEmail:{color:'#969991',fontSize:10,marginTop:4},
+  profileEditLabel:{color:'#A36B52',fontSize:8,fontWeight:'800',letterSpacing:1,marginTop:4,marginBottom:4},
+  profileLevelHeader:{flexDirection:'row',justifyContent:'space-between',alignItems:'center'},
+  profileLevelName:{color:'#FFF9F1',fontSize:14,fontWeight:'700',marginTop:7},
+  profileLevelIcon:{color:'#E6B58F',fontSize:30},
+  levelTrack:{height:6,backgroundColor:'#53645D',borderRadius:6,overflow:'hidden',marginTop:17},
+  levelFill:{height:6,backgroundColor:'#E18A68',borderRadius:6},
+  profileStatsGrid:{flexDirection:'row',flexWrap:'wrap',gap:10,marginTop:12},
+  profileStatTile:{width:'48%',flexGrow:1,backgroundColor:'#FFF',borderRadius:16,padding:15,borderWidth:1,borderColor:'#F0EDE7',minHeight:104},
+  profileStatIcon:{fontSize:17,color:'#C47759'},
+  profileStatNumber:{color:'#282B27',fontSize:25,fontWeight:'800',marginTop:7},
+  profileStatLabel:{color:'#898C85',fontSize:8,fontWeight:'800',letterSpacing:1.1,marginTop:2},
+  profileSection:{marginTop:26},
+  profileSectionHeading:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',marginBottom:13},
+  profileSectionCount:{color:'#B56549',fontSize:8,fontWeight:'800',letterSpacing:1},
+  profileEmptyCard:{backgroundColor:'#FFF',borderRadius:17,padding:20,alignItems:'center',borderWidth:1,borderColor:'#F0EDE7'},
+  profileEmptyIcon:{fontSize:32,marginBottom:8},
+  profileEmptyTitle:{color:'#282B27',fontSize:14,fontWeight:'800'},
+  badgeGrid:{flexDirection:'row',flexWrap:'wrap',gap:10},
+  badgeTile:{width:'48%',flexGrow:1,backgroundColor:'#FFF',borderRadius:16,padding:14,borderWidth:1,borderColor:'#F0EDE7',minHeight:132},
+  badgeGridIcon:{fontSize:27,marginBottom:8},
+  badgeGridName:{color:'#282B27',fontSize:12,fontWeight:'800'},
+  badgeGridDescription:{color:'#898C85',fontSize:9,lineHeight:14,marginTop:4},
+  profileMemoryRow:{gap:12,paddingRight:20},
+  profileMemoryCard:{width:150,backgroundColor:'#FFF',borderRadius:16,padding:9,borderWidth:1,borderColor:'#F0EDE7'},
+  profileMemoryPhoto:{width:'100%',height:112,borderRadius:11,resizeMode:'cover'},
+  profileMemoryPhotoEmpty:{backgroundColor:'#F1E8DE',alignItems:'center',justifyContent:'center'},
+  profileMemoryEmoji:{fontSize:32,color:'#B56549'},
+  profileMemoryTitle:{color:'#282B27',fontSize:11,fontWeight:'800',lineHeight:15,marginTop:9},
+  profileMemoryLocation:{color:'#898C85',fontSize:9,marginTop:4},
   tabs:{flexDirection:'row',borderTopWidth:1,borderTopColor:'#EEEAE3',backgroundColor:'#FFFEFC',paddingTop:10,paddingBottom:8},
   tab:{flex:1,alignItems:'center',gap:3},tabIcon:{color:'#A2A49D',fontSize:21,height:24},
   tabLabel:{color:'#969991',fontSize:9,fontWeight:'600'},active:{color:'#C96E4F',fontWeight:'800'}
