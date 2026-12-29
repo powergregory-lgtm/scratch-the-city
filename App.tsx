@@ -10,6 +10,7 @@ type AuthMode = 'signIn' | 'signUp';
 type City = { id: string; name: string; country: string; slug: string; activityCount: number };
 type Activity = { id: string; cityId: string; title: string; description: string | null; category: string | null; estimated_minutes: number | null; cityName: string; country: string; revealedAt?: string | null; rewardPoints?: number; rewardRevealedAt?: string | null; story?: string | null; photoPath?: string | null; photoUrl?: string | null; rating?: number | null; visitedOn?: string | null; sharedWithFollowers?: boolean };
 type CommunityPost = Activity & { ownerId: string; ownerName: string; ownerAvatarUrl?: string | null; completedAt: string };
+type PublicProfile = { id: string; display_name: string | null; username: string | null; bio: string | null; avatar_path: string | null; avatarUrl?: string | null; followers: number; following: boolean };
 type Badge = { badge_key: string; name: string; description: string; icon: string; earned_at: string };
 type PointTransaction = { id: string; points: number; reason: string; created_at: string };
 
@@ -45,6 +46,11 @@ export default function App() {
   const [feedLoading, setFeedLoading] = useState(false);
   const [feedError, setFeedError] = useState('');
   const [sharingMemoryId, setSharingMemoryId] = useState<string | null>(null);
+  const [viewedProfileId, setViewedProfileId] = useState<string | null>(null);
+  const [viewedProfile, setViewedProfile] = useState<PublicProfile | null>(null);
+  const [viewedProfileMemories, setViewedProfileMemories] = useState<Activity[]>([]);
+  const [viewedProfileLoading, setViewedProfileLoading] = useState(false);
+  const [viewedProfileError, setViewedProfileError] = useState('');
   const [profileBio, setProfileBio] = useState('');
   const [profileAvatarUrl, setProfileAvatarUrl] = useState<string | null>(null);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
@@ -434,6 +440,51 @@ export default function App() {
     });
     return () => { active = false; };
   }, [tab, session]);
+
+  useEffect(() => {
+    if (!viewedProfileId || !session?.user || !supabase) return;
+    let active = true;
+    async function loadViewedProfile() {
+      setViewedProfileLoading(true); setViewedProfileError(''); setViewedProfile(null); setViewedProfileMemories([]);
+      const [profileResult, followerResult, followingResult, memoriesResult] = await Promise.all([
+        supabase!.from('profiles').select('id, display_name, username, bio, avatar_path, is_public').eq('id', viewedProfileId).eq('is_public', true).maybeSingle(),
+        supabase!.from('profile_follows').select('follower_id', { count: 'exact', head: true }).eq('followed_id', viewedProfileId),
+        supabase!.from('profile_follows').select('followed_id').eq('follower_id', session!.user.id).eq('followed_id', viewedProfileId).maybeSingle(),
+        supabase!.from('completions').select('activity_id, completed_at, story, photo_path, rating, visited_on, activities(id, city_id, title, description, category, estimated_minutes, cities(name, country))').eq('user_id', viewedProfileId).eq('shared_with_followers', true).order('completed_at', { ascending: false }).limit(30),
+      ]);
+      if (profileResult.error) throw profileResult.error;
+      if (!profileResult.data) throw new Error('This profile is private or no longer available.');
+      if (followerResult.error) throw followerResult.error;
+      if (followingResult.error) throw followingResult.error;
+      if (memoriesResult.error) throw memoriesResult.error;
+      const profile = profileResult.data;
+      const avatar = profile.avatar_path ? await supabase!.storage.from('memory-photos').createSignedUrl(profile.avatar_path, 3600) : null;
+      const memories = await Promise.all((memoriesResult.data || []).map(async (row: any) => {
+        const activity = Array.isArray(row.activities) ? row.activities[0] : row.activities;
+        if (!activity) return null;
+        const city = Array.isArray(activity.cities) ? activity.cities[0] : activity.cities;
+        const photo = row.photo_path ? await supabase!.storage.from('memory-photos').createSignedUrl(row.photo_path, 3600) : null;
+        return { id: activity.id, cityId: activity.city_id, title: activity.title, description: activity.description, category: activity.category, estimated_minutes: activity.estimated_minutes, cityName: city?.name || 'Unknown city', country: city?.country || '', story: row.story, photoPath: row.photo_path, photoUrl: photo?.data?.signedUrl || null, rating: row.rating, visitedOn: row.visited_on } as Activity;
+      }));
+      if (!active) return;
+      setViewedProfile({ ...profile, avatarUrl: avatar?.data?.signedUrl || null, followers: followerResult.count || 0, following: !!followingResult.data });
+      setViewedProfileMemories(memories.filter(Boolean) as Activity[]); setViewedProfileLoading(false);
+    }
+    loadViewedProfile().catch((error) => { if (active) { setViewedProfileError(error instanceof Error ? error.message : 'Could not load this profile.'); setViewedProfileLoading(false); } });
+    return () => { active = false; };
+  }, [viewedProfileId, session]);
+
+  async function toggleViewedProfileFollow() {
+    if (!supabase || !session?.user || !viewedProfile) return;
+    const wasFollowing = viewedProfile.following; setCommunityBusyId(viewedProfile.id);
+    try {
+      const result = wasFollowing ? await supabase.from('profile_follows').delete().eq('follower_id', session.user.id).eq('followed_id', viewedProfile.id) : await supabase.from('profile_follows').insert({ follower_id: session.user.id, followed_id: viewedProfile.id });
+      if (result.error) throw result.error;
+      setViewedProfile((current) => current ? { ...current, following: !wasFollowing, followers: Math.max(0, current.followers + (wasFollowing ? -1 : 1)) } : current);
+      setExplorers((current) => current.map((item) => item.id === viewedProfile.id ? { ...item, following: !wasFollowing, followers: Math.max(0, item.followers + (wasFollowing ? -1 : 1)) } : item));
+    } catch (error) { setViewedProfileError(error instanceof Error ? error.message : 'Could not update this follow.'); }
+    finally { setCommunityBusyId(null); }
+  }
 
   async function toggleMemorySharing(memory: Activity) {
     if (!supabase || !session?.user) return;
@@ -853,7 +904,30 @@ export default function App() {
           <View style={s.avatar}><Text style={s.avatarText}>✦</Text></View>
         </View>
         <ScrollView contentContainerStyle={s.content} showsVerticalScrollIndicator={false}>
-          {tab === 'Explore' ? screen === 'city' && selectedCity ? <>
+          {tab === 'Community' && viewedProfileId ? <View style={s.profilePage}>
+            <TouchableOpacity onPress={() => { setViewedProfileId(null); setViewedProfile(null); setViewedProfileMemories([]); setViewedProfileError(''); }} style={s.backLink}><Text style={s.backText}>← Back to Community</Text></TouchableOpacity>
+            {viewedProfileLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading explorer profile…</Text></View> : viewedProfileError ? <Text style={s.catalogueError}>{viewedProfileError}</Text> : viewedProfile ? <>
+              <View style={s.profileIdentityCard}>
+                {viewedProfile.avatarUrl ? <Image source={{uri:viewedProfile.avatarUrl}} style={s.profileAvatarImage} /> : <View style={s.profileAvatar}><Text style={s.profileAvatarText}>✦</Text></View>}
+                <View style={s.profileIdentityDetails}><Text style={s.profileDisplayName}>{viewedProfile.display_name || viewedProfile.username || 'Explorer'}</Text>
+                  {!!viewedProfile.username && <Text style={s.profileEmail}>@{viewedProfile.username}</Text>}
+                  <Text style={s.profileBio}>{viewedProfile.bio || 'A fellow explorer collecting stories around the world.'}</Text>
+                </View>
+                <View style={{width:'100%',flexDirection:'row',alignItems:'center',justifyContent:'space-between',marginTop:8}}>
+                  <View style={s.profileStatTile}><Text style={s.profileStatNumber}>{viewedProfile.followers}</Text><Text style={s.profileStatLabel}>FOLLOWERS</Text></View>
+                  <TouchableOpacity style={viewedProfile.following ? s.profileCancelButton : s.profileSaveButton} onPress={toggleViewedProfileFollow} disabled={communityBusyId === viewedProfile.id}><Text style={viewedProfile.following ? s.profileCancelText : s.profileSaveText}>{communityBusyId === viewedProfile.id ? '…' : viewedProfile.following ? 'Following' : '＋ Follow'}</Text></TouchableOpacity>
+                </View>
+              </View>
+              <View style={s.profileSection}><Text style={s.sectionTitle}>Shared memories</Text><Text style={s.sub}>Experiences this explorer has chosen to share.</Text>
+                {viewedProfileMemories.length === 0 ? <View style={s.profileEmptyCard}><Text style={s.profileEmptyIcon}>✈</Text><Text style={s.profileEmptyTitle}>No shared memories yet</Text><Text style={s.profileCopy}>When this explorer shares an experience with followers, it will appear here.</Text></View> : viewedProfileMemories.map((memory) => <View key={memory.id} style={s.profileCard}>
+                  {!!memory.photoUrl && <Image source={{uri:memory.photoUrl}} style={s.memoryPhoto} />}
+                  <Text style={s.tag}>COMPLETED EXPERIENCE</Text><Text style={s.activityTitle}>{memory.title}</Text><Text style={s.sub}>⌖ {memory.cityName} · {memory.country}</Text>
+                  {!!memory.rating && <Text style={s.memoryMeta}>{'★'.repeat(memory.rating)}{'☆'.repeat(5-memory.rating)}</Text>}
+                  {!!memory.story?.trim() && <Text style={s.memoryStory}>{memory.story.trim()}</Text>}
+                </View>)}
+              </View>
+            </> : null}
+          </View> : tab === 'Explore' ? screen === 'city' && selectedCity ? <>
             <TouchableOpacity onPress={() => setScreen('home')} style={s.backLink}><Text style={s.backText}>← Back to Explore</Text></TouchableOpacity>
             <View style={s.cityHero}>
               <Text style={s.cityHeroIcon}>{cityVisuals[selectedCity.slug]?.icon || '📍'}</Text>
@@ -1005,7 +1079,7 @@ export default function App() {
               {feedLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading shared memories…</Text></View> : feedError ? <Text style={s.catalogueError}>{feedError}</Text> : communityFeed.length === 0 ? <View style={s.profileEmptyCard}><Text style={s.profileEmptyIcon}>✈</Text><Text style={s.profileEmptyTitle}>Your feed is ready for its first story</Text><Text style={s.profileCopy}>When people you follow share a completed experience, it will appear here. Their private memories stay private.</Text></View> : communityFeed.map((post) => <View key={post.ownerId + post.id + post.completedAt} style={s.profileCard}>
                 <View style={{flexDirection:'row',alignItems:'center',gap:10,marginBottom:10}}>
                   {post.ownerAvatarUrl ? <Image source={{uri:post.ownerAvatarUrl}} style={s.activityIcon} /> : <View style={s.activityIcon}><Text style={{fontSize:22}}>✦</Text></View>}
-                  <View style={{flex:1}}><Text style={s.activityTitle}>{post.ownerName}</Text><Text style={s.profileEmail}>{new Date(post.completedAt).toLocaleDateString()}</Text></View>
+                  <TouchableOpacity style={{flex:1}} onPress={() => { setViewedProfileId(post.ownerId); setTab('Community'); }}><Text style={s.activityTitle}>{post.ownerName}  ›</Text><Text style={s.profileEmail}>{new Date(post.completedAt).toLocaleDateString()}</Text></TouchableOpacity>
                 </View>
                 {!!post.photoUrl && <Image source={{uri:post.photoUrl}} style={s.memoryPhoto} />}
                 <Text style={s.tag}>COMPLETED EXPERIENCE</Text>
@@ -1020,7 +1094,7 @@ export default function App() {
             {!!communityError && <Text style={s.catalogueError}>{communityError}</Text>}
             {communityLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Finding explorers…</Text></View> : explorers.length === 0 ? <View style={s.empty}><Text style={{fontSize:48, marginBottom:16}}>🌍</Text><Text style={s.emptyText}>{communitySearch.trim() ? 'No public explorers matched that search.' : 'No public explorers to show just yet. Invite a friend to make their profile public and find them here.'}</Text></View> : explorers.map((explorer) => <View key={explorer.id} style={s.activity}>
               {explorer.avatarUrl ? <Image source={{uri:explorer.avatarUrl}} style={s.activityIcon} /> : <View style={s.activityIcon}><Text style={{fontSize:25}}>✦</Text></View>}
-              <View style={{flex:1,paddingHorizontal:12}}><Text style={s.activityTitle}>{explorer.display_name || explorer.username || 'Explorer'}</Text><Text style={s.sub}>{explorer.username ? '@' + explorer.username + ' · ' : ''}Public explorer</Text>{!!explorer.bio && <Text style={s.memoryListStory} numberOfLines={2}>{explorer.bio}</Text>}</View>
+              <TouchableOpacity style={{flex:1,paddingHorizontal:12}} onPress={() => { setViewedProfileId(explorer.id); setTab('Community'); }}><Text style={s.activityTitle}>{explorer.display_name || explorer.username || 'Explorer'}  ›</Text><Text style={s.sub}>{explorer.username ? '@' + explorer.username + ' · ' : ''}Public explorer</Text>{!!explorer.bio && <Text style={s.memoryListStory} numberOfLines={2}>{explorer.bio}</Text>}</TouchableOpacity>
               <TouchableOpacity style={explorer.following ? s.profileCancelButton : s.profileSaveButton} onPress={() => toggleFollow(explorer)} disabled={communityBusyId === explorer.id}><Text style={explorer.following ? s.profileCancelText : s.profileSaveText}>{communityBusyId === explorer.id ? '…' : explorer.following ? 'Following' : '＋ Follow'}</Text></TouchableOpacity>
             </View>)}
           </View> : tab === 'Profile' ? <View style={s.profilePage}>
