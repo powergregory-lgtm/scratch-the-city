@@ -429,19 +429,23 @@ export default function App() {
   useEffect(() => {
     if (tab !== 'My Lists' || myListSection !== 'plans' || !session?.user || !supabase) return;
     let active = true;
+    const client = supabase;
     setTravelPlansLoading(true);
     setTravelPlansError('');
-    supabase.from('travel_plans').select('id, name, destination_name, destination_country, description, start_date, end_date, created_at').order('created_at', { ascending: false })
-      .then(({ data, error }) => {
-        if (!active) return;
+    const loadPlans = async () => {
+      try {
+        const { data, error } = await client.from('travel_plans').select('id, name, destination_name, destination_country, description, start_date, end_date, created_at').order('created_at', { ascending: false });
         if (error) throw error;
+        if (!active) return;
         setTravelPlans((data || []) as TravelPlan[]);
-        setTravelPlansLoading(false);
-      }).catch((error) => {
+      } catch (error) {
         if (!active) return;
         setTravelPlansError(error instanceof Error ? error.message : 'Could not load your travel plans.');
-        setTravelPlansLoading(false);
-      });
+      } finally {
+        if (active) setTravelPlansLoading(false);
+      }
+    };
+    void loadPlans();
     return () => { active = false; };
   }, [tab, myListSection, session]);
 
