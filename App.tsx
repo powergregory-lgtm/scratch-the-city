@@ -28,6 +28,12 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [authMessage, setAuthMessage] = useState('');
   const [profileName, setProfileName] = useState('');
+  const [profileBio, setProfileBio] = useState('');
+  const [editingProfile, setEditingProfile] = useState(false);
+  const [editProfileName, setEditProfileName] = useState('');
+  const [editProfileBio, setEditProfileBio] = useState('');
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [profileMessage, setProfileMessage] = useState('');
   const [cities, setCities] = useState<City[]>([]);
   const [featuredActivities, setFeaturedActivities] = useState<Activity[]>([]);
   const [catalogueLoading, setCatalogueLoading] = useState(true);
@@ -79,14 +85,18 @@ export default function App() {
   useEffect(() => {
     if (!supabase || !session?.user) {
       setProfileName('');
+      setProfileBio('');
       return;
     }
     let active = true;
-    supabase.from('profiles').select('display_name, username').eq('id', session.user.id).maybeSingle()
+    supabase.from('profiles').select('display_name, username, bio').eq('id', session.user.id).maybeSingle()
       .then(({ data, error }) => {
         if (!active) return;
         if (error) console.warn('Profile lookup:', error.message);
         setProfileName(data?.display_name || data?.username || session.user.email || 'Traveller');
+        setProfileBio(data?.bio || '');
+        setEditProfileName(data?.display_name || data?.username || '');
+        setEditProfileBio(data?.bio || '');
       });
     return () => { active = false; };
   }, [session]);
@@ -440,6 +450,29 @@ export default function App() {
       setCompletionMessage(error instanceof Error ? error.message : 'Could not share this memory. Please try again.');
     }
   }
+  async function saveProfile() {
+    if (!supabase || !session?.user) return;
+    const cleanName = editProfileName.trim();
+    if (!cleanName) {
+      setProfileMessage('Please add a display name before saving.');
+      return;
+    }
+    setSavingProfile(true);
+    setProfileMessage('');
+    try {
+      const { error } = await supabase.from('profiles').update({ display_name: cleanName, bio: editProfileBio.trim() || null, updated_at: new Date().toISOString() }).eq('id', session.user.id);
+      if (error) throw error;
+      setProfileName(cleanName);
+      setProfileBio(editProfileBio.trim());
+      setEditingProfile(false);
+      setProfileMessage('Your profile has been updated.');
+    } catch (error) {
+      setProfileMessage(error instanceof Error ? error.message : 'Could not save your profile. Please try again.');
+    } finally {
+      setSavingProfile(false);
+    }
+  }
+
   async function signOut() {
     if (!supabase) return;
     const { error } = await supabase.auth.signOut();
@@ -622,14 +655,28 @@ export default function App() {
             <Text style={s.footer}>Your journey. Your list. Your stories.</Text>
           </> : tab === 'Profile' ? <View style={s.profile}>
             <View style={s.profileAvatar}><Text style={s.profileAvatarText}>✦</Text></View>
-            <Text style={s.sectionTitle}>{profileName || session.user.email || 'Traveller'}</Text>
-            <Text style={s.sub}>{session.user.email}</Text>
+            {editingProfile ? <>
+              <TextInput style={s.profileInput} value={editProfileName} onChangeText={setEditProfileName} placeholder="Your display name" maxLength={40} />
+              <TextInput style={[s.profileInput, s.profileBioInput]} value={editProfileBio} onChangeText={setEditProfileBio} placeholder="A little about your adventures…" multiline maxLength={180} />
+              <View style={s.profileActions}>
+                <TouchableOpacity style={s.profileSaveButton} onPress={saveProfile} disabled={savingProfile}><Text style={s.profileSaveText}>{savingProfile ? 'Saving…' : 'Save profile'}</Text></TouchableOpacity>
+                <TouchableOpacity style={s.profileCancelButton} onPress={() => { setEditProfileName(profileName); setEditProfileBio(profileBio); setEditingProfile(false); setProfileMessage(''); }}><Text style={s.profileCancelText}>Cancel</Text></TouchableOpacity>
+              </View>
+            </> : <>
+              <Text style={s.sectionTitle}>{profileName || session.user.email || 'Traveller'}</Text>
+              <Text style={s.sub}>{session.user.email}</Text>
+              {!!profileBio && <Text style={s.profileBio}>{profileBio}</Text>}
+              <TouchableOpacity style={s.editProfileButton} onPress={() => { setEditProfileName(profileName); setEditProfileBio(profileBio); setEditingProfile(true); setProfileMessage(''); }}><Text style={s.editProfileText}>Edit profile</Text></TouchableOpacity>
+            </>}
+            {!!profileMessage && <Text style={s.profileMessage}>{profileMessage}</Text>}
             <View style={s.progressCard}>
               <Text style={s.tag}>YOUR EXPLORER LEVEL</Text>
               <Text style={s.pointsValue}>{totalPoints.toLocaleString()} <Text style={s.pointsUnit}>POINTS</Text></Text>
               <Text style={s.progressCaption}>Level {Math.floor(totalPoints / 250) + 1} · {250 - (totalPoints % 250)} points to your next level</Text>
               <View style={s.progressStats}>
                 <View style={s.progressStat}><Text style={s.statNumber}>{completedCount}</Text><Text style={s.statLabel}>COMPLETED</Text></View>
+                <View style={s.progressStat}><Text style={s.statNumber}>{new Set(completedActivities.map((item) => item.cityName)).size}</Text><Text style={s.statLabel}>CITIES</Text></View>
+                <View style={s.progressStat}><Text style={s.statNumber}>{new Set(completedActivities.map((item) => item.country)).size}</Text><Text style={s.statLabel}>COUNTRIES</Text></View>
                 <View style={s.progressStat}><Text style={s.statNumber}>{earnedBadges.length}</Text><Text style={s.statLabel}>BADGES</Text></View>
               </View>
             </View>
@@ -747,7 +794,7 @@ const s = StyleSheet.create({
   tag:{color:'#C47759',fontSize:8,fontWeight:'800',letterSpacing:1.2},activityTitle:{color:'#282B27',fontSize:13,fontWeight:'800',marginTop:4},
   plus:{color:'#C96E4F',fontSize:24,paddingHorizontal:5},footer:{textAlign:'center',color:'#A3A49E',fontSize:10,marginTop:24,letterSpacing:0.5},
   empty:{alignItems:'center',justifyContent:'center',paddingTop:110,paddingHorizontal:18},emptyText:{color:'#858981',fontSize:13,lineHeight:20,textAlign:'center',marginTop:10,maxWidth:270},
-  profile:{alignItems:'center',paddingTop:34,paddingHorizontal:8},profileAvatar:{width:88,height:88,borderRadius:44,backgroundColor:'#F0E7DC',alignItems:'center',justifyContent:'center',marginBottom:18},
+  profile:{alignItems:'center',paddingTop:34,paddingHorizontal:8},profileInput:{width:'100%',backgroundColor:'#FFF',borderWidth:1,borderColor:'#E8E1D8',borderRadius:12,padding:13,color:'#282B27',fontSize:14,marginBottom:10},profileBioInput:{minHeight:84,textAlignVertical:'top'},profileBio:{color:'#777B74',fontSize:13,lineHeight:19,textAlign:'center',marginTop:8,maxWidth:300},editProfileButton:{borderWidth:1,borderColor:'#D9CFC3',borderRadius:20,paddingVertical:8,paddingHorizontal:18,marginTop:14},editProfileText:{color:'#8E5845',fontSize:11,fontWeight:'800'},profileActions:{flexDirection:'row',gap:10,marginBottom:8},profileSaveButton:{backgroundColor:'#263B35',borderRadius:20,paddingVertical:10,paddingHorizontal:18},profileSaveText:{color:'#FFF9F1',fontSize:11,fontWeight:'800'},profileCancelButton:{borderWidth:1,borderColor:'#D9CFC3',borderRadius:20,paddingVertical:10,paddingHorizontal:18},profileCancelText:{color:'#8E5845',fontSize:11,fontWeight:'700'},profileMessage:{color:'#397454',fontSize:11,marginTop:8,textAlign:'center'},profileAvatar:{width:88,height:88,borderRadius:44,backgroundColor:'#F0E7DC',alignItems:'center',justifyContent:'center',marginBottom:18},
   profileAvatarText:{fontSize:42,color:'#C56D4D'},profileCard:{backgroundColor:'#FFF',borderRadius:17,padding:18,marginTop:18,width:'100%',borderWidth:1,borderColor:'#F0EDE7'},
   progressCard:{backgroundColor:'#263B35',borderRadius:20,padding:20,marginTop:24,width:'100%'},pointsValue:{color:'#FFF9F1',fontSize:34,fontWeight:'800',marginTop:10},pointsUnit:{color:'#D6B99D',fontSize:10,letterSpacing:1.5},progressCaption:{color:'#D8DED8',fontSize:11,marginTop:4},progressStats:{flexDirection:'row',marginTop:20,borderTopWidth:1,borderTopColor:'#53645D',paddingTop:14},progressStat:{flex:1},statNumber:{color:'#FFF9F1',fontSize:22,fontWeight:'800'},statLabel:{color:'#D6B99D',fontSize:8,fontWeight:'800',letterSpacing:1.2,marginTop:3},
   pointRow:{flexDirection:'row',alignItems:'center',paddingVertical:12,borderBottomWidth:1,borderBottomColor:'#F0EDE7'},pointReason:{color:'#282B27',fontSize:12,fontWeight:'700'},pointDate:{color:'#898C85',fontSize:10,marginTop:3},pointAmount:{color:'#397454',fontSize:13,fontWeight:'800'},
