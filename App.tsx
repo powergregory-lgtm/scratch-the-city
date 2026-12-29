@@ -28,6 +28,7 @@ export default function App() {
   const [displayName, setDisplayName] = useState('');
   const [busy, setBusy] = useState(false);
   const [authMessage, setAuthMessage] = useState('');
+  const [passwordRecovery, setPasswordRecovery] = useState(false);
   const [profileName, setProfileName] = useState('');
   const [profilePublic, setProfilePublic] = useState(false);
   const [communitySearch, setCommunitySearch] = useState('');
@@ -91,8 +92,13 @@ export default function App() {
       setSession(data.session);
       setAuthReady(true);
     });
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, nextSession) => {
       setSession(nextSession);
+      if (event === 'PASSWORD_RECOVERY') {
+        setPasswordRecovery(true);
+        setPassword('');
+        setAuthMessage('Choose a new password for your account.');
+      }
     });
     return () => subscription.unsubscribe();
   }, []);
@@ -205,6 +211,31 @@ export default function App() {
     }
   }
 
+  async function requestPasswordReset() {
+    if (!supabase) { setAuthMessage('Supabase is not configured. Check your local .env file.'); return; }
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail) { setAuthMessage('Enter the email address for your account first.'); return; }
+    setBusy(true); setAuthMessage('');
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail);
+      if (error) throw error;
+      setAuthMessage('If an account exists for that email, a password reset link has been sent. Check your inbox and spam folder.');
+    } catch (error) { setAuthMessage(error instanceof Error ? error.message : 'Could not send the reset email. Please try again.'); }
+    finally { setBusy(false); }
+  }
+
+  async function saveNewPassword() {
+    if (!supabase) return;
+    if (password.length < 6) { setAuthMessage('Your new password must be at least 6 characters.'); return; }
+    setBusy(true); setAuthMessage('');
+    try {
+      const { error } = await supabase.auth.updateUser({ password });
+      if (error) throw error;
+      setPasswordRecovery(false); setPassword('');
+      setAuthMessage('Your password has been updated. You are now signed in.');
+    } catch (error) { setAuthMessage(error instanceof Error ? error.message : 'Could not update your password. Please try again.'); }
+    finally { setBusy(false); }
+  }
   async function saveSelectedActivity() {
     if (!supabase || !session?.user || !selectedActivity) return;
     setSavingActivity(true);
@@ -667,18 +698,19 @@ export default function App() {
               <Text style={s.authTitle}>Life’s better off the list.</Text>
               <Text style={s.heroBody}>Save the places you dream of, collect the moments you make, and share your stories.</Text>
             </View>
-            <Text style={s.sectionTitle}>{authMode === 'signUp' ? 'Create your account' : 'Welcome back'}</Text>
-            <Text style={s.sub}>{authMode === 'signUp' ? 'Start collecting experiences worth remembering.' : 'Sign in to pick up where you left off.'}</Text>
-            {authMode === 'signUp' && <TextInput style={s.input} placeholder="Your name" placeholderTextColor="#969991" value={displayName} onChangeText={setDisplayName} autoCapitalize="words" />}
-            <TextInput style={s.input} placeholder="Email address" placeholderTextColor="#969991" value={email} onChangeText={setEmail} keyboardType="email-address" autoCapitalize="none" autoCorrect={false} />
-            <TextInput style={s.input} placeholder="Password (at least 6 characters)" placeholderTextColor="#969991" value={password} onChangeText={setPassword} secureTextEntry autoCapitalize="none" />
+            <Text style={s.sectionTitle}>{passwordRecovery ? 'Reset your password' : authMode === 'signUp' ? 'Create your account' : 'Welcome back'}</Text>
+            <Text style={s.sub}>{passwordRecovery ? 'Choose a new password to get back to your account.' : authMode === 'signUp' ? 'Start collecting experiences worth remembering.' : 'Sign in to pick up where you left off.'}</Text>
+            {!passwordRecovery && authMode === 'signUp' && <TextInput style={s.input} placeholder="Your name" placeholderTextColor="#969991" value={displayName} onChangeText={setDisplayName} autoCapitalize="words" />}
+            {!passwordRecovery && <TextInput style={s.input} placeholder="Email address" placeholderTextColor="#969991" value={email} onChangeText={setEmail} keyboardType="email-address" autoCapitalize="none" autoCorrect={false} />}
+            <TextInput style={s.input} placeholder={passwordRecovery ? 'New password (at least 6 characters)' : 'Password (at least 6 characters)'} placeholderTextColor="#969991" value={password} onChangeText={setPassword} secureTextEntry autoCapitalize="none" />
             {!!authMessage && <Text style={s.authMessage}>{authMessage}</Text>}
-            <TouchableOpacity style={[s.cta, s.authButton, busy && s.disabled]} onPress={submitAuth} disabled={busy}>
-              {busy ? <ActivityIndicator color="#241F1B" /> : <Text style={s.ctaText}>{authMode === 'signUp' ? 'Create account  →' : 'Sign in  →'}</Text>}
+            <TouchableOpacity style={[s.cta, s.authButton, busy && s.disabled]} onPress={passwordRecovery ? saveNewPassword : submitAuth} disabled={busy}>
+              {busy ? <ActivityIndicator color="#241F1B" /> : <Text style={s.ctaText}>{passwordRecovery ? 'Save new password  →' : authMode === 'signUp' ? 'Create account  →' : 'Sign in  →'}</Text>}
             </TouchableOpacity>
-            <TouchableOpacity onPress={() => { setAuthMode(authMode === 'signUp' ? 'signIn' : 'signUp'); setAuthMessage(''); }}>
+            {!passwordRecovery && authMode === 'signIn' && <TouchableOpacity onPress={requestPasswordReset} disabled={busy}><Text style={s.switchAuth}>Forgot password?</Text></TouchableOpacity>}
+            {!passwordRecovery && <TouchableOpacity onPress={() => { setAuthMode(authMode === 'signUp' ? 'signIn' : 'signUp'); setAuthMessage(''); }}>
               <Text style={s.switchAuth}>{authMode === 'signUp' ? 'Already have an account? Sign in' : 'New to Scratch the City? Create an account'}</Text>
-            </TouchableOpacity>
+            </TouchableOpacity>}
             {!supabase && <Text style={s.configWarning}>Supabase connection details are missing. Check your local .env file and restart Expo.</Text>}
           </ScrollView>
         </KeyboardAvoidingView>
