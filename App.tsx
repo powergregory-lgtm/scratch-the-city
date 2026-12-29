@@ -504,7 +504,7 @@ export default function App() {
   async function updateTravelPlanActivityDate(itemId: string, rawDate: string) {
     if (!supabase || !activeTravelPlan) return;
     const plannedDate = rawDate.trim() || null;
-    if (plannedDate && !/^\\d{4}-\\d{2}-\\d{2}$/.test(plannedDate)) {
+    if (plannedDate && !/^\d{4}-\d{2}-\d{2}$/.test(plannedDate)) {
       setTravelPlansError('Please use YYYY-MM-DD for a planned day, or leave it blank.');
       return;
     }
@@ -1802,7 +1802,6 @@ export default function App() {
                     {showPlanIdeas && savedActivities.filter((activity) => !travelPlanItems.some((item) => item.activity_id === activity.id)).length > 0 && savedActivities.filter((activity) => !travelPlanItems.some((item) => item.activity_id === activity.id)).map((activity) => <TouchableOpacity key={activity.id} style={s.travelPlanPickerItem} disabled={addingPlanActivity === activity.id} onPress={() => addActivityToPlan(activity, area.id)}><View style={{flex:1}}><Text style={s.travelPlanLinkedTitle}>{activity.title}</Text><Text style={s.sub}>{activity.cityName} · {activity.country}</Text></View><Text style={s.travelPlanPickerAction}>{addingPlanActivity === activity.id ? 'Adding…' : 'Add ＋'}</Text></TouchableOpacity>)}
                   </View>)}
                   <View style={s.travelPlanForm}>
-                                       <View style={s.travelPlanForm}>
                      <Text style={s.travelPlanSectionTitle}>Plan by day</Text>
                      <Text style={s.sub}>Add a date to any experience above using YYYY-MM-DD. It will stay in its neighbourhood and also appear in that day's itinerary.</Text>
                      {[...new Set(travelPlanItems.map((item) => item.planned_date).filter((date): date is string => Boolean(date)))].sort().map((date) => <View key={date} style={{marginTop:12}}>
@@ -1815,6 +1814,7 @@ export default function App() {
                      </View>)}
                      {travelPlanItems.every((item) => !item.planned_date) && <Text style={s.sub}>No days planned yet. Assign dates to experiences in your neighbourhoods to build your itinerary.</Text>}
                    </View>
+                  <View style={s.travelPlanForm}>
 <Text style={s.travelPlanSectionTitle}>Add a neighbourhood</Text>
                     <TextInput style={s.input} placeholder="e.g. Soho, Covent Garden, Notting Hill" value={newAreaName} onChangeText={setNewAreaName} />
                     <TouchableOpacity style={[s.profileSaveButton, (!newAreaName.trim() || addingArea) && s.disabled]} disabled={!newAreaName.trim() || addingArea} onPress={addTravelPlanArea}><Text style={s.profileSaveText}>{addingArea ? 'Adding…' : 'Add neighbourhood'}</Text></TouchableOpacity>
