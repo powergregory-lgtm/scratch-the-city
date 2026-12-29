@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Animated, KeyboardAvoidingView, PanResponder, Platform, SafeAreaView, ScrollView, StatusBar, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Alert, Animated, KeyboardAvoidingView, PanResponder, Platform, SafeAreaView, ScrollView, Share, StatusBar, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import type { Session } from '@supabase/supabase-js';
 import { supabase } from './lib/supabase';
 
@@ -197,8 +197,7 @@ export default function App() {
     }
   }
 
-  useEffect(() => {
-    if (tab !== 'My Lists' || !session?.user || !supabase) return;
+  useEffect(() => {    if (tab !== 'My Lists' || !session?.user || !supabase) return;
     let active = true;
     async function loadSavedActivities() {
       setListsLoading(true);
@@ -375,6 +374,30 @@ export default function App() {
     return () => { active = false; };
   }, [tab, session]);
 
+  async function shareSelectedMemory() {
+    if (!selectedActivity) return;
+    const memory = completedActivities.find((item) => item.id === selectedActivity.id);
+    if (!memory?.revealedAt) {
+      setCompletionMessage('Reveal this memory before sharing it.');
+      return;
+    }
+    const message = '✦ I just completed ' + selectedActivity.title + ' in ' + selectedActivity.cityName + ', ' + selectedActivity.country + ' with Scratch the City!\\n\\nI earned +' + (memory.rewardPoints || 0) + ' bonus points for this adventure.\\n\\nLife’s better off the list. ✈️';
+    try {
+      if (Platform.OS === 'web') {
+        if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(message);
+          setCompletionMessage('Share message copied! Paste it into your favourite social app.');
+        } else {
+          setCompletionMessage('Your browser does not allow clipboard access here. Try opening Scratch the City in a secure browser tab.');
+        }
+      } else {
+        await Share.share({ message, title: 'A Scratch the City memory' });
+      }
+    } catch (error) {
+      setCompletionMessage(error instanceof Error ? error.message : 'Could not share this memory. Please try again.');
+    }
+  }
+
   async function signOut() {
     if (!supabase) return;
     const { error } = await supabase.auth.signOut();
@@ -397,8 +420,7 @@ export default function App() {
             <View style={s.authHero}>
               <Text style={s.eyebrow}>A WORLD OF EXPERIENCES</Text>
               <Text style={s.authTitle}>Life’s better off the list.</Text>
-              <Text style={s.heroBody}>Save the places you dream of, collect the moments you make, and share your stories.</Text>
-            </View>
+              <Text style={s.heroBody}>Save the places you dream of, collect the moments you make, and share your stories.</Text>            </View>
             <Text style={s.sectionTitle}>{authMode === 'signUp' ? 'Create your account' : 'Welcome back'}</Text>
             <Text style={s.sub}>{authMode === 'signUp' ? 'Start collecting experiences worth remembering.' : 'Sign in to pick up where you left off.'}</Text>
             {authMode === 'signUp' && <TextInput style={s.input} placeholder="Your name" placeholderTextColor="#969991" value={displayName} onChangeText={setDisplayName} autoCapitalize="words" />}
@@ -483,7 +505,12 @@ export default function App() {
               <TouchableOpacity style={[s.cta, s.saveButton, completingActivity && s.disabled]} onPress={completeSelectedActivity} disabled={completingActivity}>
                 {completingActivity ? <ActivityIndicator color="#241F1B" /> : <Text style={s.ctaText}>✓  Mark as completed · +50 points</Text>}
               </TouchableOpacity>
-            </> : <TouchableOpacity onPress={() => setTab('Memories')} style={s.viewListsLink}><Text style={s.backText}>View all Memories →</Text></TouchableOpacity>}
+            </> : <>
+              <TouchableOpacity onPress={() => setTab('Memories')} style={s.viewListsLink}><Text style={s.backText}>View all Memories →</Text></TouchableOpacity>
+              {!!completedActivities.find((item) => item.id === selectedActivity.id)?.revealedAt && <TouchableOpacity style={[s.cta, s.saveButton]} onPress={shareSelectedMemory}>
+                <Text style={s.ctaText}>↗  Share this memory</Text>
+              </TouchableOpacity>}
+            </>}
           </> : <>
             <View style={s.hero}>
               <Text style={s.eyebrow}>A WORLD OF EXPERIENCES</Text>
