@@ -1786,7 +1786,7 @@ export default function App() {
                   </View>
                   {savedActivities.length === 0 && <Text style={s.sub}>Save some experiences to My Ideas first, then you can add them to this plan.</Text>}
                 </>}
-              </View> : <>{              {travelPlansLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading your travel plans…</Text></View> : travelPlansError ? <Text style={s.catalogueError}>{travelPlansError}</Text> : travelPlans.length === 0 ? <View style={s.empty}>
+              </View> : <>{travelPlansLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading your travel plans…</Text></View> : travelPlansError ? <Text style={s.catalogueError}>{travelPlansError}</Text> : travelPlans.length === 0 ? <View style={s.empty}>
                 <Text style={{fontSize:52, marginBottom:16}}>🧭</Text><Text style={s.emptyText}>Your next great trip starts here. Create a plan and start gathering the experiences you want to share.</Text>
                 {!showCreatePlan && <TouchableOpacity style={s.cta} onPress={() => setShowCreatePlan(true)}><Text style={s.ctaText}>Create your first plan →</Text></TouchableOpacity>}
               </View> : travelPlans.map((plan) => <TouchableOpacity key={plan.id} style={s.travelPlanCard} onPress={() => { setActiveTravelPlan(plan); setTravelPlansError(''); }}>
