@@ -1326,6 +1326,22 @@ export default function App() {
                     </View>
                   </>}
                 </View>
+                <View style={s.areaSection}>
+                  <View style={s.areaHeadingRow}>
+                    <View style={s.areaHeadingCopy}>
+                      <Text style={s.areaEyebrow}>HAPPENING CLOSE BY</Text>
+                      <Text style={s.areaTitle}>In Your Area</Text>
+                      <Text style={s.areaSubtitle}>Find something exciting happening around you.</Text>
+                    </View>
+                    <Text style={s.areaPin}>📍</Text>
+                  </View>
+                  <View style={s.areaPreviewNotice}><Text style={s.areaPreviewNoticeText}>PREVIEW · EXAMPLE EVENTS</Text><Text style={s.areaPreviewBody}>These sample listings show how local events could appear. They are not live events.</Text></View>
+                  <View style={s.areaEventList}>
+                    <View style={s.areaEventCard}><View style={[s.areaEventIcon,{backgroundColor:'#F4E4D7'}]}><Text style={s.areaEventEmoji}>🎵</Text></View><View style={s.areaEventInfo}><Text style={s.areaEventCategory}>MUSIC & CONCERTS</Text><Text style={s.areaEventTitle}>Summer Sounds Live</Text><Text style={s.areaEventMeta}>Example date · Sample venue</Text></View><Text style={s.areaEventArrow}>›</Text></View>
+                    <View style={s.areaEventCard}><View style={[s.areaEventIcon,{backgroundColor:'#E6EEE5'}]}><Text style={s.areaEventEmoji}>🎪</Text></View><View style={s.areaEventInfo}><Text style={s.areaEventCategory}>COMMUNITY</Text><Text style={s.areaEventTitle}>Riverside Community Market</Text><Text style={s.areaEventMeta}>Example date · Sample venue</Text></View><Text style={s.areaEventArrow}>›</Text></View>
+                    <View style={s.areaEventCard}><View style={[s.areaEventIcon,{backgroundColor:'#E5EAF2'}]}><Text style={s.areaEventEmoji}>🏟️</Text></View><View style={s.areaEventInfo}><Text style={s.areaEventCategory}>SPORTS & GAMES</Text><Text style={s.areaEventTitle}>City FC Matchday</Text><Text style={s.areaEventMeta}>Example date · Sample stadium</Text></View><Text style={s.areaEventArrow}>›</Text></View>
+                  </View>
+                </View>
                 <View style={s.heading}><View><Text style={s.sectionTitle}>Explore by interest</Text><Text style={s.sub}>Find the kind of adventure you love</Text></View></View>
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.categoryRow}>
                   {exploreCategories.map((category) => <TouchableOpacity key={category} onPress={() => setExploreCategory(category)} style={[s.categoryChip, exploreCategory === category && s.categoryChipActive]}>
@@ -1591,7 +1607,26 @@ const s = StyleSheet.create({
   heading:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',marginTop:28,marginBottom:14},
   sectionTitle:{color:'#242923',fontSize:21,fontWeight:'800',letterSpacing:-0.6},sub:{color:'#898C85',fontSize:11,marginTop:4},
   seeAll:{color:'#C96E4F',fontWeight:'700',fontSize:11},cityRow:{gap:12,paddingRight:22},
-  alleyHeader:{backgroundColor:'#263B35',borderRadius:22,padding:18,marginTop:18,marginBottom:12,overflow:'hidden'},
+  areaSection:{backgroundColor:'#F5F1EA',borderRadius:22,padding:17,marginTop:16,marginBottom:12,borderWidth:1,borderColor:'#EAE3D9'},
+   areaHeadingRow:{flexDirection:'row',alignItems:'center',justifyContent:'space-between'},
+   areaHeadingCopy:{flex:1},
+   areaEyebrow:{color:'#B56549',fontSize:9,fontWeight:'900',letterSpacing:1.5},
+   areaTitle:{color:'#263B35',fontSize:27,fontWeight:'900',letterSpacing:-0.7,marginTop:7},
+   areaSubtitle:{color:'#73776F',fontSize:11,lineHeight:16,marginTop:5},
+   areaPin:{fontSize:31,marginLeft:12},
+   areaPreviewNotice:{backgroundColor:'#EAE3D9',borderRadius:11,padding:10,marginTop:15},
+   areaPreviewNoticeText:{color:'#8E533E',fontSize:8,fontWeight:'900',letterSpacing:1},
+   areaPreviewBody:{color:'#686C66',fontSize:10,lineHeight:14,marginTop:4},
+   areaEventList:{gap:9,marginTop:12},
+   areaEventCard:{backgroundColor:'#FFFFFF',borderRadius:14,padding:11,flexDirection:'row',alignItems:'center',borderWidth:1,borderColor:'#EEEAE3'},
+   areaEventIcon:{width:48,height:48,borderRadius:12,alignItems:'center',justifyContent:'center'},
+   areaEventEmoji:{fontSize:24},
+   areaEventInfo:{flex:1,paddingHorizontal:11},
+   areaEventCategory:{color:'#B56549',fontSize:8,fontWeight:'900',letterSpacing:0.8},
+   areaEventTitle:{color:'#282B27',fontSize:13,fontWeight:'800',marginTop:3},
+   areaEventMeta:{color:'#898C85',fontSize:9,marginTop:4},
+   areaEventArrow:{color:'#C96E4F',fontSize:25,fontWeight:'500',paddingHorizontal:3},
+   alleyHeader:{backgroundColor:'#263B35',borderRadius:22,padding:18,marginTop:18,marginBottom:12,overflow:'hidden'},
   alleyTitle:{color:'#FFF9F1',fontSize:29,lineHeight:34,fontWeight:'900',letterSpacing:-0.8,marginTop:13},
   alleySubtitle:{color:'#D8DED8',fontSize:11,lineHeight:17,marginTop:7,maxWidth:300},
   alleyPager:{},
