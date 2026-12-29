@@ -6,7 +6,8 @@ import { supabase } from './lib/supabase';
 type Tab = 'Explore' | 'My Lists' | 'Memories' | 'Profile';
 type AuthMode = 'signIn' | 'signUp';
 type City = { id: string; name: string; country: string; slug: string; activityCount: number };
-type Activity = { id: string; cityId: string; title: string; description: string | null; category: string | null; estimated_minutes: number | null; cityName: string; country: string; revealedAt?: string | null };
+type Activity = { id: string; cityId: string; title: string; description: string | null; category: string | null; estimated_minutes: number | null; cityName: string; country: string; revealedAt?: string | null; rewardPoints?: number; rewardRevealedAt?: string | null };
+type Badge = { badge_key: string; name: string; description: string; icon: string; earned_at: string };
 
 const cityVisuals: Record<string, { icon: string; color: string }> = {
   paris: { icon: '🗼', color: '#F7E8DF' },
@@ -41,6 +42,11 @@ export default function App() {
   const [completedActivities, setCompletedActivities] = useState<Activity[]>([]);
   const [completingActivity, setCompletingActivity] = useState(false);
   const [completionMessage, setCompletionMessage] = useState('');
+  const [totalPoints, setTotalPoints] = useState(0);
+  const [completedCount, setCompletedCount] = useState(0);
+  const [earnedBadges, setEarnedBadges] = useState<Badge[]>([]);
+  const [progressLoading, setProgressLoading] = useState(false);
+  const [progressError, setProgressError] = useState('');
 
   useEffect(() => {
     if (!supabase) {
@@ -227,33 +233,16 @@ export default function App() {
     setCompletingActivity(true);
     setCompletionMessage('');
     try {
-      const completed = await supabase
-        .from('completions')
-        .upsert(
-          { user_id: session.user.id, activity_id: selectedActivity.id },
-          { onConflict: 'user_id,activity_id', ignoreDuplicates: true }
-        );
+      const completed = await supabase.rpc('complete_experience', { p_activity_id: selectedActivity.id });
       if (completed.error) throw completed.error;
-
-      const listResult = await supabase
-        .from('user_lists')
-        .select('id')
-        .eq('user_id', session.user.id)
-        .eq('is_default', true)
-        .maybeSingle();
-      if (listResult.error) throw listResult.error;
-      if (listResult.data) {
-        const removed = await supabase
-          .from('list_activities')
-          .delete()
-          .eq('list_id', listResult.data.id)
-          .eq('activity_id', selectedActivity.id);
-        if (removed.error) throw removed.error;
+      const result = completed.data as { already_completed?: boolean; points_earned?: number; reward_points?: number };
+      if (result.already_completed) {
+        setCompletionMessage('This experience is already in your Memories.');
+        return;
       }
-
       setSavedActivities((current) => current.filter((item) => item.id !== selectedActivity.id));
-      setCompletedActivities((current) => current.some((item) => item.id === selectedActivity.id) ? current : [selectedActivity, ...current]);
-      setCompletionMessage('Experience completed! It is now in Memories.');
+      setCompletedActivities((current) => current.some((item) => item.id === selectedActivity.id) ? current : [{ ...selectedActivity, rewardPoints: result.reward_points || 10 }, ...current]);
+      setCompletionMessage('Experience completed! +50 points earned. Your scratch reward is waiting in Memories.');
     } catch (error) {
       setCompletionMessage(error instanceof Error ? error.message : 'Could not mark this experience as completed.');
     } finally {
@@ -267,7 +256,7 @@ export default function App() {
     async function loadCompletedActivities() {
       const result = await supabase!
         .from('completions')
-        .select('activity_id, revealed_at, activities(id, city_id, title, description, category, estimated_minutes, cities(name, country))')
+        .select('activity_id, revealed_at, reward_points, reward_revealed_at, activities(id, city_id, title, description, category, estimated_minutes, cities(name, country))')
         .eq('user_id', session!.user.id)
         .order('completed_at', { ascending: false });
       if (result.error) throw result.error;
@@ -276,7 +265,7 @@ export default function App() {
         const activity = Array.isArray(row.activities) ? row.activities[0] : row.activities;
         if (!activity) return [];
         const city = Array.isArray(activity.cities) ? activity.cities[0] : activity.cities;
-        return [{ id: activity.id, cityId: activity.city_id, title: activity.title, description: activity.description, category: activity.category, estimated_minutes: activity.estimated_minutes, cityName: city?.name || 'Unknown city', country: city?.country || '', revealedAt: row.revealed_at }];
+        return [{ id: activity.id, cityId: activity.city_id, title: activity.title, description: activity.description, category: activity.category, estimated_minutes: activity.estimated_minutes, cityName: city?.name || 'Unknown city', country: city?.country || '', revealedAt: row.revealed_at, rewardPoints: row.reward_points, rewardRevealedAt: row.reward_revealed_at }];
       });
       setCompletedActivities(rows);
     }
@@ -290,20 +279,51 @@ export default function App() {
     if (!supabase || !session?.user || !selectedActivity) return;
     setCompletingActivity(true);
     setCompletionMessage('');
-    const { error } = await supabase
-      .from('completions')
-      .update({ revealed_at: new Date().toISOString() })
-      .eq('user_id', session.user.id)
-      .eq('activity_id', selectedActivity.id);
-    if (error) {
-      setCompletionMessage(error.message);
-    } else {
+    try {
+      const { data, error } = await supabase.rpc('reveal_memory_reward', { p_activity_id: selectedActivity.id });
+      if (error) throw error;
       const revealedAt = new Date().toISOString();
-      setCompletedActivities((current) => current.map((item) => item.id === selectedActivity.id ? { ...item, revealedAt } : item));
-      setCompletionMessage('Memory revealed! A moment worth keeping.');
+      const rewardPoints = Number((data as { reward_points?: number })?.reward_points || 0);
+      setCompletedActivities((current) => current.map((item) => item.id === selectedActivity.id ? { ...item, revealedAt, rewardPoints: item.rewardPoints || rewardPoints, rewardRevealedAt: revealedAt } : item));
+      setCompletionMessage(rewardPoints > 0 ? 'Memory revealed! You won +' + rewardPoints + ' bonus points!' : 'Memory revealed! Your reward was already collected.');
+    } catch (error) {
+      setCompletionMessage(error instanceof Error ? error.message : 'Could not reveal this memory.');
+    } finally {
+      setCompletingActivity(false);
     }
-    setCompletingActivity(false);
   }
+
+  useEffect(() => {
+    if (tab !== 'Profile' || !session?.user || !supabase) return;
+    let active = true;
+    async function loadProgress() {
+      setProgressLoading(true);
+      setProgressError('');
+      const [pointsResult, completionResult, badgeResult] = await Promise.all([
+        supabase!.from('point_transactions').select('points').eq('user_id', session!.user.id),
+        supabase!.from('completions').select('id', { count: 'exact', head: true }).eq('user_id', session!.user.id),
+        supabase!.from('user_badges').select('badge_key, earned_at, badge_catalog(name, description, icon)').eq('user_id', session!.user.id).order('earned_at', { ascending: true }),
+      ]);
+      if (pointsResult.error) throw pointsResult.error;
+      if (completionResult.error) throw completionResult.error;
+      if (badgeResult.error) throw badgeResult.error;
+      if (!active) return;
+      setTotalPoints((pointsResult.data || []).reduce((sum, row) => sum + row.points, 0));
+      setCompletedCount(completionResult.count || 0);
+      setEarnedBadges((badgeResult.data || []).map((row: any) => {
+        const badge = Array.isArray(row.badge_catalog) ? row.badge_catalog[0] : row.badge_catalog;
+        return { badge_key: row.badge_key, earned_at: row.earned_at, name: badge?.name || 'Explorer', description: badge?.description || '', icon: badge?.icon || '🏅' };
+      }));
+      setProgressLoading(false);
+    }
+    loadProgress().catch((error) => {
+      if (active) {
+        setProgressError(error instanceof Error ? error.message : 'Could not load your progress.');
+        setProgressLoading(false);
+      }
+    });
+    return () => { active = false; };
+  }, [tab, session]);
 
   async function signOut() {
     if (!supabase) return;
@@ -388,7 +408,8 @@ export default function App() {
               <Text style={s.scratchEyebrow}>A MOMENT FROM YOUR JOURNEY</Text>
               {completedActivities.find((item) => item.id === selectedActivity.id)?.revealedAt ? <>
                 <Text style={s.scratchTitle}>{selectedActivity.title}</Text>
-                <Text style={s.scratchCopy}>Revealed and ready to remember. Keep collecting moments like this.</Text>
+                <Text style={s.rewardValue}>+{completedActivities.find((item) => item.id === selectedActivity.id)?.rewardPoints || 0} BONUS POINTS</Text>
+                <Text style={s.scratchCopy}>Your surprise reward is yours. Keep exploring to collect more.</Text>
               </> : <>
                 <Text style={s.scratchTitle}>Your memory is hidden</Text>
                 <Text style={s.scratchCopy}>Scratch the surface to uncover the experience you completed.</Text>
@@ -399,14 +420,15 @@ export default function App() {
             </View> : <Text style={s.detailDescription}>{selectedActivity.description || 'Discover something memorable and make it part of your journey.'}</Text>}
             {!!selectedActivity.estimated_minutes && <Text style={s.duration}>◷  Approximately {selectedActivity.estimated_minutes} minutes</Text>}
             {!!saveMessage && <Text style={saveMessage === 'Saved to My Lists!' ? s.successMessage : s.catalogueError}>{saveMessage}</Text>}
-            {!!completionMessage && <Text style={completionMessage.startsWith('Experience completed!') ? s.successMessage : s.catalogueError}>{completionMessage}</Text>}
-            <TouchableOpacity style={[s.cta, s.saveButton, savingActivity && s.disabled]} onPress={saveSelectedActivity} disabled={savingActivity || saveMessage === 'Saved to My Lists!'}>
-              {savingActivity ? <ActivityIndicator color="#241F1B" /> : <Text style={s.ctaText}>{saveMessage === 'Saved to My Lists!' ? '✓ Saved to My Lists' : '♡  Save to My Lists'}</Text>}
-            </TouchableOpacity>
-            <TouchableOpacity style={[s.cta, s.saveButton, completingActivity && s.disabled]} onPress={completeSelectedActivity} disabled={completingActivity || completedActivities.some((item) => item.id === selectedActivity.id)}>
-              {completingActivity ? <ActivityIndicator color="#241F1B" /> : <Text style={s.ctaText}>{completedActivities.some((item) => item.id === selectedActivity.id) ? '✓ Completed — in Memories' : '✓  Mark as completed'}</Text>}
-            </TouchableOpacity>
-            <TouchableOpacity onPress={() => setTab('My Lists')} style={s.viewListsLink}><Text style={s.backText}>View My Lists →</Text></TouchableOpacity>
+            {!!completionMessage && <Text style={completionMessage.startsWith('Experience completed!') || completionMessage.startsWith('Memory revealed!') || completionMessage.startsWith('This experience is already') ? s.successMessage : s.catalogueError}>{completionMessage}</Text>}
+            {!completedActivities.some((item) => item.id === selectedActivity.id) ? <>
+              <TouchableOpacity style={[s.cta, s.saveButton, savingActivity && s.disabled]} onPress={saveSelectedActivity} disabled={savingActivity || saveMessage === 'Saved to My Lists!'}>
+                {savingActivity ? <ActivityIndicator color="#241F1B" /> : <Text style={s.ctaText}>{saveMessage === 'Saved to My Lists!' ? '✓ Saved to My Lists' : '♡  Save to My Lists'}</Text>}
+              </TouchableOpacity>
+              <TouchableOpacity style={[s.cta, s.saveButton, completingActivity && s.disabled]} onPress={completeSelectedActivity} disabled={completingActivity}>
+                {completingActivity ? <ActivityIndicator color="#241F1B" /> : <Text style={s.ctaText}>✓  Mark as completed · +50 points</Text>}
+              </TouchableOpacity>
+            </> : <TouchableOpacity onPress={() => setTab('Memories')} style={s.viewListsLink}><Text style={s.backText}>View all Memories →</Text></TouchableOpacity>}
           </> : <>
             <View style={s.hero}>
               <Text style={s.eyebrow}>A WORLD OF EXPERIENCES</Text>
@@ -443,7 +465,23 @@ export default function App() {
             <View style={s.profileAvatar}><Text style={s.profileAvatarText}>✦</Text></View>
             <Text style={s.sectionTitle}>{profileName || session.user.email || 'Traveller'}</Text>
             <Text style={s.sub}>{session.user.email}</Text>
-            <View style={s.profileCard}><Text style={s.tag}>SCRATCH THE CITY MEMBER</Text><Text style={s.profileCopy}>Your next story starts here. Your saved places and completed experiences will live in your profile.</Text></View>
+            <View style={s.progressCard}>
+              <Text style={s.tag}>YOUR EXPLORER LEVEL</Text>
+              <Text style={s.pointsValue}>{totalPoints.toLocaleString()} <Text style={s.pointsUnit}>POINTS</Text></Text>
+              <Text style={s.progressCaption}>Level {Math.floor(totalPoints / 250) + 1} · {250 - (totalPoints % 250)} points to your next level</Text>
+              <View style={s.progressStats}>
+                <View style={s.progressStat}><Text style={s.statNumber}>{completedCount}</Text><Text style={s.statLabel}>COMPLETED</Text></View>
+                <View style={s.progressStat}><Text style={s.statNumber}>{earnedBadges.length}</Text><Text style={s.statLabel}>BADGES</Text></View>
+              </View>
+            </View>
+            <View style={s.profileCard}>
+              <Text style={s.tag}>YOUR ACHIEVEMENTS</Text>
+              {progressLoading ? <Text style={s.profileCopy}>Loading your progress…</Text> : progressError ? <Text style={s.catalogueError}>{progressError}</Text> : earnedBadges.length === 0 ? <Text style={s.profileCopy}>Your first badge is waiting. Complete an experience to earn First Steps!</Text> : earnedBadges.map((badge) => <View key={badge.badge_key} style={s.badgeRow}>
+                <Text style={s.badgeIcon}>{badge.icon}</Text>
+                <View style={{flex:1}}><Text style={s.badgeName}>{badge.name}</Text><Text style={s.badgeDescription}>{badge.description}</Text></View>
+                <Text style={s.badgeCheck}>✓</Text>
+              </View>)}
+            </View>
             <TouchableOpacity style={s.secondaryButton} onPress={signOut}><Text style={s.secondaryButtonText}>Sign out</Text></TouchableOpacity>
           </View> : tab === 'My Lists' ? <View style={s.listPage}>
             <Text style={s.sectionTitle}>My Bucket List</Text>
@@ -527,9 +565,11 @@ const s = StyleSheet.create({
   tag:{color:'#C47759',fontSize:8,fontWeight:'800',letterSpacing:1.2},activityTitle:{color:'#282B27',fontSize:13,fontWeight:'800',marginTop:4},
   plus:{color:'#C96E4F',fontSize:24,paddingHorizontal:5},footer:{textAlign:'center',color:'#A3A49E',fontSize:10,marginTop:24,letterSpacing:0.5},
   empty:{alignItems:'center',justifyContent:'center',paddingTop:110,paddingHorizontal:18},emptyText:{color:'#858981',fontSize:13,lineHeight:20,textAlign:'center',marginTop:10,maxWidth:270},
-  profile:{alignItems:'center',paddingTop:54,paddingHorizontal:8},profileAvatar:{width:88,height:88,borderRadius:44,backgroundColor:'#F0E7DC',alignItems:'center',justifyContent:'center',marginBottom:18},
-  profileAvatarText:{fontSize:42,color:'#C56D4D'},profileCard:{backgroundColor:'#FFF',borderRadius:17,padding:18,marginTop:28,width:'100%',borderWidth:1,borderColor:'#F0EDE7'},
-  profileCopy:{color:'#777B74',fontSize:13,lineHeight:20,marginTop:10},secondaryButton:{borderWidth:1,borderColor:'#D9CFC3',borderRadius:22,paddingVertical:12,paddingHorizontal:24,marginTop:24},
+  profile:{alignItems:'center',paddingTop:34,paddingHorizontal:8},profileAvatar:{width:88,height:88,borderRadius:44,backgroundColor:'#F0E7DC',alignItems:'center',justifyContent:'center',marginBottom:18},
+  profileAvatarText:{fontSize:42,color:'#C56D4D'},profileCard:{backgroundColor:'#FFF',borderRadius:17,padding:18,marginTop:18,width:'100%',borderWidth:1,borderColor:'#F0EDE7'},
+  progressCard:{backgroundColor:'#263B35',borderRadius:20,padding:20,marginTop:24,width:'100%'},pointsValue:{color:'#FFF9F1',fontSize:34,fontWeight:'800',marginTop:10},pointsUnit:{color:'#D6B99D',fontSize:10,letterSpacing:1.5},progressCaption:{color:'#D8DED8',fontSize:11,marginTop:4},progressStats:{flexDirection:'row',marginTop:20,borderTopWidth:1,borderTopColor:'#53645D',paddingTop:14},progressStat:{flex:1},statNumber:{color:'#FFF9F1',fontSize:22,fontWeight:'800'},statLabel:{color:'#D6B99D',fontSize:8,fontWeight:'800',letterSpacing:1.2,marginTop:3},
+  badgeRow:{flexDirection:'row',alignItems:'center',paddingVertical:12,borderBottomWidth:1,borderBottomColor:'#F0EDE7',gap:12},badgeIcon:{fontSize:28},badgeName:{color:'#282B27',fontSize:13,fontWeight:'800'},badgeDescription:{color:'#898C85',fontSize:10,marginTop:3},badgeCheck:{color:'#397454',fontSize:18,fontWeight:'800'},
+  profileCopy:{color:'#777B74',fontSize:13,lineHeight:20,marginTop:10},rewardValue:{color:'#E8B58E',fontSize:14,fontWeight:'900',letterSpacing:1.2,marginTop:14},secondaryButton:{borderWidth:1,borderColor:'#D9CFC3',borderRadius:22,paddingVertical:12,paddingHorizontal:24,marginTop:24},
   secondaryButtonText:{color:'#8E5845',fontWeight:'700',fontSize:12},
   tabs:{flexDirection:'row',borderTopWidth:1,borderTopColor:'#EEEAE3',backgroundColor:'#FFFEFC',paddingTop:10,paddingBottom:8},
   tab:{flex:1,alignItems:'center',gap:3},tabIcon:{color:'#A2A49D',fontSize:21,height:24},
