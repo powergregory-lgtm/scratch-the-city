@@ -1,7 +1,10 @@
-import React, { useState } from 'react';
-import { SafeAreaView, ScrollView, StatusBar, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { ActivityIndicator, Alert, KeyboardAvoidingView, Platform, SafeAreaView, ScrollView, StatusBar, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import type { Session } from '@supabase/supabase-js';
+import { supabase } from './lib/supabase';
 
 type Tab = 'Explore' | 'My Lists' | 'Memories' | 'Profile';
+type AuthMode = 'signIn' | 'signUp';
 
 const cities = [
   { name: 'Paris', country: 'France', count: '42 experiences', icon: '🗼', color: '#F7E8DF' },
@@ -10,7 +13,131 @@ const cities = [
 ];
 
 export default function App() {
+  const [session, setSession] = useState<Session | null>(null);
+  const [authReady, setAuthReady] = useState(false);
   const [tab, setTab] = useState<Tab>('Explore');
+  const [authMode, setAuthMode] = useState<AuthMode>('signUp');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [displayName, setDisplayName] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [authMessage, setAuthMessage] = useState('');
+  const [profileName, setProfileName] = useState('');
+
+  useEffect(() => {
+    if (!supabase) {
+      setAuthReady(true);
+      return;
+    }
+    supabase.auth.getSession().then(({ data, error }) => {
+      if (error) console.warn('Could not restore session:', error.message);
+      setSession(data.session);
+      setAuthReady(true);
+    });
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      setSession(nextSession);
+    });
+    return () => subscription.unsubscribe();
+  }, []);
+
+  useEffect(() => {
+    if (!supabase || !session?.user) {
+      setProfileName('');
+      return;
+    }
+    let active = true;
+    supabase.from('profiles').select('display_name, username').eq('id', session.user.id).maybeSingle()
+      .then(({ data, error }) => {
+        if (!active) return;
+        if (error) console.warn('Profile lookup:', error.message);
+        setProfileName(data?.display_name || data?.username || session.user.email || 'Traveller');
+      });
+    return () => { active = false; };
+  }, [session]);
+
+  async function submitAuth() {
+    if (!supabase) {
+      setAuthMessage('Add your Supabase Project URL and publishable key to the .env file, then restart Expo.');
+      return;
+    }
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail || !password) {
+      setAuthMessage('Enter your email address and password to continue.');
+      return;
+    }
+    if (password.length < 6) {
+      setAuthMessage('Your password must be at least 6 characters.');
+      return;
+    }
+    setBusy(true);
+    setAuthMessage('');
+    try {
+      if (authMode === 'signUp') {
+        const { data, error } = await supabase.auth.signUp({
+          email: cleanEmail,
+          password,
+          options: { data: { display_name: displayName.trim() } },
+        });
+        if (error) throw error;
+        if (!data.session) {
+          setAuthMessage('Account created! Check your email for a confirmation link, then come back and sign in.');
+        } else {
+          setAuthMessage('Welcome to Scratch the City!');
+        }
+      } else {
+        const { error } = await supabase.auth.signInWithPassword({ email: cleanEmail, password });
+        if (error) throw error;
+      }
+    } catch (error) {
+      setAuthMessage(error instanceof Error ? error.message : 'Something went wrong. Please try again.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function signOut() {
+    if (!supabase) return;
+    const { error } = await supabase.auth.signOut();
+    if (error) Alert.alert('Could not sign out', error.message);
+    else setTab('Explore');
+  }
+
+  if (!authReady) {
+    return <SafeAreaView style={s.safe}><View style={s.loading}><ActivityIndicator size="large" color="#C96E4F" /><Text style={s.sub}>Getting your journey ready…</Text></View></SafeAreaView>;
+  }
+
+  if (!session) {
+    return (
+      <SafeAreaView style={s.safe}>
+        <StatusBar barStyle="dark-content" />
+        <KeyboardAvoidingView style={s.authPage} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+          <ScrollView contentContainerStyle={s.authContent} keyboardShouldPersistTaps="handled">
+            <Text style={s.logo}>scratch<Text style={s.accent}> the city.</Text></Text>
+            <Text style={s.kicker}>YOUR NEXT STORY STARTS HERE</Text>
+            <View style={s.authHero}>
+              <Text style={s.eyebrow}>A WORLD OF EXPERIENCES</Text>
+              <Text style={s.authTitle}>Life’s better off the list.</Text>
+              <Text style={s.heroBody}>Save the places you dream of, collect the moments you make, and share your stories.</Text>
+            </View>
+            <Text style={s.sectionTitle}>{authMode === 'signUp' ? 'Create your account' : 'Welcome back'}</Text>
+            <Text style={s.sub}>{authMode === 'signUp' ? 'Start collecting experiences worth remembering.' : 'Sign in to pick up where you left off.'}</Text>
+            {authMode === 'signUp' && <TextInput style={s.input} placeholder="Your name" placeholderTextColor="#969991" value={displayName} onChangeText={setDisplayName} autoCapitalize="words" />}
+            <TextInput style={s.input} placeholder="Email address" placeholderTextColor="#969991" value={email} onChangeText={setEmail} keyboardType="email-address" autoCapitalize="none" autoCorrect={false} />
+            <TextInput style={s.input} placeholder="Password (at least 6 characters)" placeholderTextColor="#969991" value={password} onChangeText={setPassword} secureTextEntry autoCapitalize="none" />
+            {!!authMessage && <Text style={s.authMessage}>{authMessage}</Text>}
+            <TouchableOpacity style={[s.cta, s.authButton, busy && s.disabled]} onPress={submitAuth} disabled={busy}>
+              {busy ? <ActivityIndicator color="#241F1B" /> : <Text style={s.ctaText}>{authMode === 'signUp' ? 'Create account  →' : 'Sign in  →'}</Text>}
+            </TouchableOpacity>
+            <TouchableOpacity onPress={() => { setAuthMode(authMode === 'signUp' ? 'signIn' : 'signUp'); setAuthMessage(''); }}>
+              <Text style={s.switchAuth}>{authMode === 'signUp' ? 'Already have an account? Sign in' : 'New to Scratch the City? Create an account'}</Text>
+            </TouchableOpacity>
+            {!supabase && <Text style={s.configWarning}>Supabase connection details are missing. Check your local .env file and restart Expo.</Text>}
+          </ScrollView>
+        </KeyboardAvoidingView>
+      </SafeAreaView>
+    );
+  }
+
   return (
     <SafeAreaView style={s.safe}>
       <StatusBar barStyle="dark-content" />
@@ -52,10 +179,16 @@ export default function App() {
               </TouchableOpacity>
             )}
             <Text style={s.footer}>Your journey. Your list. Your stories.</Text>
-          </> : <View style={s.empty}>
-            <Text style={{fontSize:52, marginBottom:16}}>{tab === 'My Lists' ? '🧳' : tab === 'Memories' ? '📸' : '✨'}</Text>
+          </> : tab === 'Profile' ? <View style={s.profile}>
+            <View style={s.profileAvatar}><Text style={s.profileAvatarText}>✦</Text></View>
+            <Text style={s.sectionTitle}>{profileName || session.user.email || 'Traveller'}</Text>
+            <Text style={s.sub}>{session.user.email}</Text>
+            <View style={s.profileCard}><Text style={s.tag}>SCRATCH THE CITY MEMBER</Text><Text style={s.profileCopy}>Your next story starts here. Your saved places and completed experiences will live in your profile.</Text></View>
+            <TouchableOpacity style={s.secondaryButton} onPress={signOut}><Text style={s.secondaryButtonText}>Sign out</Text></TouchableOpacity>
+          </View> : <View style={s.empty}>
+            <Text style={{fontSize:52, marginBottom:16}}>{tab === 'My Lists' ? '🧳' : '📸'}</Text>
             <Text style={s.sectionTitle}>{tab}</Text>
-            <Text style={s.emptyText}>{tab === 'My Lists' ? 'Your saved activities and completed experiences will live here.' : tab === 'Memories' ? 'The moments you collect along the way will show up here.' : 'Your traveller profile is coming together here.'}</Text>
+            <Text style={s.emptyText}>{tab === 'My Lists' ? 'Your saved activities and completed experiences will live here.' : 'The moments you collect along the way will show up here.'}</Text>
             <TouchableOpacity style={s.cta} onPress={() => setTab('Explore')}><Text style={s.ctaText}>Discover experiences  →</Text></TouchableOpacity>
           </View>}
         </ScrollView>
@@ -74,6 +207,15 @@ export default function App() {
 
 const s = StyleSheet.create({
   safe:{flex:1,backgroundColor:'#FBF9F6'}, app:{flex:1,backgroundColor:'#FBF9F6'},
+  authPage:{flex:1},authContent:{paddingHorizontal:26,paddingTop:44,paddingBottom:40},
+  authHero:{backgroundColor:'#263B35',borderRadius:24,padding:23,marginTop:28,marginBottom:28},
+  authTitle:{color:'#FFF9F1',fontSize:34,lineHeight:39,fontWeight:'800',letterSpacing:-1,marginTop:12},
+  input:{backgroundColor:'#FFF',borderWidth:1,borderColor:'#EAE6DE',borderRadius:13,paddingHorizontal:15,paddingVertical:14,fontSize:14,color:'#282B27',marginTop:12},
+  authButton:{alignSelf:'stretch',alignItems:'center',marginTop:18},disabled:{opacity:0.65},
+  authMessage:{color:'#9B553E',fontSize:12,lineHeight:18,marginTop:12},
+  switchAuth:{textAlign:'center',color:'#B56549',fontWeight:'700',fontSize:12,marginTop:22},
+  configWarning:{color:'#9B553E',fontSize:11,lineHeight:16,textAlign:'center',marginTop:18},
+  loading:{flex:1,alignItems:'center',justifyContent:'center',gap:12},
   header:{paddingHorizontal:24,paddingTop:12,paddingBottom:16,flexDirection:'row',alignItems:'center',justifyContent:'space-between'},
   logo:{fontSize:25,fontWeight:'800',letterSpacing:-1.2,color:'#202522'},accent:{color:'#D66F4D'},
   kicker:{marginTop:3,fontSize:9,fontWeight:'700',letterSpacing:1.8,color:'#898C85'},
@@ -96,6 +238,10 @@ const s = StyleSheet.create({
   tag:{color:'#C47759',fontSize:8,fontWeight:'800',letterSpacing:1.2},activityTitle:{color:'#282B27',fontSize:13,fontWeight:'800',marginTop:4},
   plus:{color:'#C96E4F',fontSize:24,paddingHorizontal:5},footer:{textAlign:'center',color:'#A3A49E',fontSize:10,marginTop:24,letterSpacing:0.5},
   empty:{alignItems:'center',justifyContent:'center',paddingTop:110,paddingHorizontal:18},emptyText:{color:'#858981',fontSize:13,lineHeight:20,textAlign:'center',marginTop:10,maxWidth:270},
+  profile:{alignItems:'center',paddingTop:54,paddingHorizontal:8},profileAvatar:{width:88,height:88,borderRadius:44,backgroundColor:'#F0E7DC',alignItems:'center',justifyContent:'center',marginBottom:18},
+  profileAvatarText:{fontSize:42,color:'#C56D4D'},profileCard:{backgroundColor:'#FFF',borderRadius:17,padding:18,marginTop:28,width:'100%',borderWidth:1,borderColor:'#F0EDE7'},
+  profileCopy:{color:'#777B74',fontSize:13,lineHeight:20,marginTop:10},secondaryButton:{borderWidth:1,borderColor:'#D9CFC3',borderRadius:22,paddingVertical:12,paddingHorizontal:24,marginTop:24},
+  secondaryButtonText:{color:'#8E5845',fontWeight:'700',fontSize:12},
   tabs:{flexDirection:'row',borderTopWidth:1,borderTopColor:'#EEEAE3',backgroundColor:'#FFFEFC',paddingTop:10,paddingBottom:8},
   tab:{flex:1,alignItems:'center',gap:3},tabIcon:{color:'#A2A49D',fontSize:21,height:24},
   tabLabel:{color:'#969991',fontSize:9,fontWeight:'600'},active:{color:'#C96E4F',fontWeight:'800'}
