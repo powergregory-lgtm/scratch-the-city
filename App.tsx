@@ -1363,7 +1363,7 @@ export default function App() {
                   <View style={s.areaPreviewNotice}><Text style={s.areaPreviewNoticeText}>PREVIEW · EXAMPLE EVENTS</Text><Text style={s.areaPreviewBody}>These sample listings show how local events could appear. They are not live events.</Text></View>
                   <View {...areaPanResponder.panHandlers}>
                   <ScrollView ref={areaScrollRef} horizontal scrollEnabled={false} showsHorizontalScrollIndicator={false} contentContainerStyle={s.alleyPager} pointerEvents="auto">
-                    <View style={[s.alleyPage,{width:windowWidth-80}]}>
+                    <View style={[s.alleyPage,{width:exploreCardWidth}]}>
                       <View style={s.alleyCard}>
                         <View style={s.alleyCardTop}><Text style={s.alleyCardNumber}>LOCAL EVENT 01</Text><Text style={s.alleyCardEmoji}>🎵</Text></View>
                         <Text style={s.alleyCardCategory}>MUSIC & CONCERTS</Text>
@@ -1372,7 +1372,7 @@ export default function App() {
                         <View style={s.alleyCardBottom}><Text style={s.alleyCardHint}>Discover live music nearby</Text><Text style={s.alleyCardLink}>Coming soon</Text></View>
                       </View>
                     </View>
-                    <View style={[s.alleyPage,{width:windowWidth-80}]}>
+                    <View style={[s.alleyPage,{width:exploreCardWidth}]}>
                       <View style={s.alleyCard}>
                         <View style={s.alleyCardTop}><Text style={s.alleyCardNumber}>LOCAL EVENT 02</Text><Text style={s.alleyCardEmoji}>🎪</Text></View>
                         <Text style={s.alleyCardCategory}>COMMUNITY</Text>
@@ -1381,7 +1381,7 @@ export default function App() {
                         <View style={s.alleyCardBottom}><Text style={s.alleyCardHint}>Find local gatherings and markets</Text><Text style={s.alleyCardLink}>Coming soon</Text></View>
                       </View>
                     </View>
-                    <View style={[s.alleyPage,{width:windowWidth-80}]}>
+                    <View style={[s.alleyPage,{width:exploreCardWidth}]}>
                       <View style={s.alleyCard}>
                         <View style={s.alleyCardTop}><Text style={s.alleyCardNumber}>LOCAL EVENT 03</Text><Text style={s.alleyCardEmoji}>🏟️</Text></View>
                         <Text style={s.alleyCardCategory}>SPORTS & GAMES</Text>
