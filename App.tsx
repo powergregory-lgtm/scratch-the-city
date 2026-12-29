@@ -1263,13 +1263,18 @@ export default function App() {
                   {catalogueLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#F5D8C7" /><Text style={[s.sub,{color:'#D8DED8'}]}>Finding ideas…</Text></View> : alleyPicks.length === 0 ? <Text style={[s.alleySubtitle,{marginTop:18}]}>Fresh ideas are on their way. Check back soon.</Text> : <>
                     <ScrollView ref={alleyScrollRef} horizontal pagingEnabled decelerationRate="fast" snapToInterval={alleyCardWidth} snapToAlignment="start" disableIntervalMomentum onTouchStart={() => setAlleyAutoScroll(false)} onScrollBeginDrag={() => setAlleyAutoScroll(false)} showsHorizontalScrollIndicator={false} contentContainerStyle={s.alleyPager} onMomentumScrollEnd={(event) => setAlleyIndex(Math.min(alleyPicks.length - 1, Math.max(0, Math.round(event.nativeEvent.contentOffset.x / alleyCardWidth))))}>
                       {alleyPicks.map((activity, index) => <View key={activity.id} style={[s.alleyPage,{width:alleyCardWidth}]}>
-                        <TouchableOpacity style={s.alleyCard} activeOpacity={0.88} onPress={() => { setSelectedActivity(activity); setSaveMessage(''); setScreen('activity'); }}>
+                        <View style={s.alleyCard}>
                           <View style={s.alleyCardTop}><Text style={s.alleyCardNumber}>DISCOVERY 0{index + 1}</Text><Text style={s.alleyCardEmoji}>{activityEmoji(activity.category)}</Text></View>
                           <Text style={s.alleyCardCategory}>{(activity.category || 'EXPERIENCE').toUpperCase()}</Text>
                           <Text style={s.alleyCardTitle} numberOfLines={3}>{activity.title}</Text>
                           <Text style={s.alleyCardLocation}>{activity.cityName} · {activity.country}</Text>
-                          <View style={s.alleyCardBottom}><Text style={s.alleyCardHint}>A fresh idea for your next adventure</Text><Text style={s.alleyCardLink}>Explore  →</Text></View>
-                        </TouchableOpacity>
+                          <View style={s.alleyCardBottom}>
+                            <Text style={s.alleyCardHint}>A fresh idea for your next adventure</Text>
+                            <TouchableOpacity activeOpacity={0.75} onPress={() => { setSelectedActivity(activity); setSaveMessage(''); setScreen('activity'); }}>
+                              <Text style={s.alleyCardLink}>Explore  →</Text>
+                            </TouchableOpacity>
+                          </View>
+                        </View>
                       </View>)}
                     </ScrollView>
                     <View style={s.alleyPagerFooter}>
