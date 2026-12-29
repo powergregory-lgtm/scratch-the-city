@@ -36,6 +36,10 @@ export default function App() {
   const [communityLoading, setCommunityLoading] = useState(false);
   const [communityError, setCommunityError] = useState('');
   const [communityBusyId, setCommunityBusyId] = useState<string | null>(null);
+  const [followerCount, setFollowerCount] = useState(0);
+  const [followingCount, setFollowingCount] = useState(0);
+  const [notifications, setNotifications] = useState<{ id: string; actorName: string; createdAt: string; read: boolean }[]>([]);
+  const [notificationError, setNotificationError] = useState('');
   const [profileBio, setProfileBio] = useState('');
   const [profileAvatarUrl, setProfileAvatarUrl] = useState<string | null>(null);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
@@ -305,6 +309,42 @@ export default function App() {
     });
     return () => { active = false; };
   }, [tab, session]);
+
+  useEffect(() => {
+    if ((tab !== 'Community' && tab !== 'Profile') || !session?.user || !supabase) return;
+    let active = true;
+    async function loadSocialSummary() {
+      setNotificationError('');
+      const [followers, following, notices] = await Promise.all([
+        supabase!.from('profile_follows').select('follower_id', { count: 'exact', head: true }).eq('followed_id', session!.user.id),
+        supabase!.from('profile_follows').select('followed_id', { count: 'exact', head: true }).eq('follower_id', session!.user.id),
+        supabase!.from('notifications').select('id, actor_id, created_at, read_at').eq('recipient_id', session!.user.id).order('created_at', { ascending: false }).limit(20),
+      ]);
+      if (followers.error) throw followers.error;
+      if (following.error) throw following.error;
+      if (notices.error) throw notices.error;
+      const actorIds = [...new Set((notices.data || []).map((n) => n.actor_id))];
+      const actorProfiles = actorIds.length ? await supabase!.from('profiles').select('id, display_name, username').in('id', actorIds) : { data: [], error: null };
+      if (actorProfiles.error) throw actorProfiles.error;
+      const names = new Map((actorProfiles.data || []).map((p) => [p.id, p.display_name || p.username || 'An explorer']));
+      if (!active) return;
+      setFollowerCount(followers.count || 0);
+      setFollowingCount(following.count || 0);
+      setNotifications((notices.data || []).map((n) => ({ id: n.id, actorName: names.get(n.actor_id) || 'An explorer', createdAt: n.created_at, read: !!n.read_at })));
+    }
+    loadSocialSummary().catch((error) => { if (active) setNotificationError(error instanceof Error ? error.message : 'Could not load social updates.'); });
+    return () => { active = false; };
+  }, [tab, session]);
+
+  async function markNotificationsRead() {
+    if (!supabase || !session?.user) return;
+    const unreadIds = notifications.filter((n) => !n.read).map((n) => n.id);
+    if (!unreadIds.length) return;
+    const now = new Date().toISOString();
+    const { error } = await supabase.from('notifications').update({ read_at: now }).in('id', unreadIds);
+    if (error) { setNotificationError(error.message); return; }
+    setNotifications((current) => current.map((n) => ({ ...n, read: true })));
+  }
 
   useEffect(() => {
     if (tab !== 'Community' || !session?.user || !supabase) return;
@@ -857,6 +897,21 @@ export default function App() {
             <Text style={s.footer}>Your journey. Your list. Your stories.</Text>
           </> : tab === 'Community' ? <View style={s.listPage}>
             <Text style={s.sectionTitle}>Community</Text>
+            <View style={{flexDirection:'row', gap:10, marginVertical:12}}>
+              <View style={[s.profileStatTile, {flex:1}]}><Text style={s.profileStatNumber}>{followerCount}</Text><Text style={s.profileStatLabel}>FOLLOWERS</Text></View>
+              <View style={[s.profileStatTile, {flex:1}]}><Text style={s.profileStatNumber}>{followingCount}</Text><Text style={s.profileStatLabel}>FOLLOWING</Text></View>
+            </View>
+            <View style={s.profileCard}>
+              <View style={{flexDirection:'row', justifyContent:'space-between', alignItems:'center'}}>
+                <Text style={s.tag}>NOTIFICATIONS</Text>
+                {notifications.some((n) => !n.read) && <TouchableOpacity onPress={markNotificationsRead}><Text style={s.seeAll}>Mark all read</Text></TouchableOpacity>}
+              </View>
+              {!!notificationError && <Text style={s.catalogueError}>{notificationError}</Text>}
+              {notifications.length === 0 ? <Text style={s.profileCopy}>No notifications yet. When someone follows you, you'll see it here.</Text> : notifications.map((notice) => <View key={notice.id} style={{paddingVertical:9, borderBottomWidth:1, borderBottomColor:'#EEEAE3', flexDirection:'row', alignItems:'center', gap:8}}>
+                <Text style={{fontSize:18}}>{notice.read ? '○' : '●'}</Text>
+                <View style={{flex:1}}><Text style={s.profileCopy}>{notice.actorName} started following you.</Text><Text style={s.profileEmail}>{new Date(notice.createdAt).toLocaleDateString()}</Text></View>
+              </View>)}
+            </View>
             <Text style={s.sub}>Meet explorers and follow their journeys.</Text>
             <TextInput style={[s.input, {marginBottom:14}]} value={communitySearch} onChangeText={setCommunitySearch} placeholder="Search by name or username" placeholderTextColor="#969991" autoCapitalize="none" />
             {!!communityError && <Text style={s.catalogueError}>{communityError}</Text>}
@@ -890,6 +945,10 @@ export default function App() {
                   <Text style={s.profileBio}>{profileBio || 'Your next great story is waiting to be written.'}</Text>
                   <TouchableOpacity style={s.editProfileButton} onPress={() => { setEditProfileName(profileName); setEditProfileBio(profileBio); setEditingProfile(true); setProfileMessage(''); }}><Text style={s.editProfileText}>Edit profile  ↗</Text></TouchableOpacity>
                 </>}
+              </View>
+              <View style={{flexDirection:'row', gap:10, marginBottom:12}}>
+                <View style={[s.profileStatTile, {flex:1}]}><Text style={s.profileStatNumber}>{followerCount}</Text><Text style={s.profileStatLabel}>FOLLOWERS</Text></View>
+                <View style={[s.profileStatTile, {flex:1}]}><Text style={s.profileStatNumber}>{followingCount}</Text><Text style={s.profileStatLabel}>FOLLOWING</Text></View>
               </View>
               <View style={s.profileStatsGrid}>
                 <View style={s.profileStatTile}><Text style={s.profileStatNumber}>{completedCount}</Text><Text style={s.profileStatLabel}>EXPERIENCES</Text></View>
