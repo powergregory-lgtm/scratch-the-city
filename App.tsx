@@ -6,7 +6,7 @@ import { supabase } from './lib/supabase';
 type Tab = 'Explore' | 'My Lists' | 'Memories' | 'Profile';
 type AuthMode = 'signIn' | 'signUp';
 type City = { id: string; name: string; country: string; slug: string; activityCount: number };
-type Activity = { id: string; cityId: string; title: string; description: string | null; category: string | null; estimated_minutes: number | null; cityName: string; country: string };
+type Activity = { id: string; cityId: string; title: string; description: string | null; category: string | null; estimated_minutes: number | null; cityName: string; country: string; revealedAt?: string | null };
 
 const cityVisuals: Record<string, { icon: string; color: string }> = {
   paris: { icon: '🗼', color: '#F7E8DF' },
@@ -267,7 +267,7 @@ export default function App() {
     async function loadCompletedActivities() {
       const result = await supabase!
         .from('completions')
-        .select('activity_id, activities(id, city_id, title, description, category, estimated_minutes, cities(name, country))')
+        .select('activity_id, revealed_at, activities(id, city_id, title, description, category, estimated_minutes, cities(name, country))')
         .eq('user_id', session!.user.id)
         .order('completed_at', { ascending: false });
       if (result.error) throw result.error;
@@ -276,7 +276,7 @@ export default function App() {
         const activity = Array.isArray(row.activities) ? row.activities[0] : row.activities;
         if (!activity) return [];
         const city = Array.isArray(activity.cities) ? activity.cities[0] : activity.cities;
-        return [{ id: activity.id, cityId: activity.city_id, title: activity.title, description: activity.description, category: activity.category, estimated_minutes: activity.estimated_minutes, cityName: city?.name || 'Unknown city', country: city?.country || '' }];
+        return [{ id: activity.id, cityId: activity.city_id, title: activity.title, description: activity.description, category: activity.category, estimated_minutes: activity.estimated_minutes, cityName: city?.name || 'Unknown city', country: city?.country || '', revealedAt: row.revealed_at }];
       });
       setCompletedActivities(rows);
     }
@@ -285,6 +285,25 @@ export default function App() {
     });
     return () => { active = false; };
   }, [tab, session]);
+
+  async function revealSelectedMemory() {
+    if (!supabase || !session?.user || !selectedActivity) return;
+    setCompletingActivity(true);
+    setCompletionMessage('');
+    const { error } = await supabase
+      .from('completions')
+      .update({ revealed_at: new Date().toISOString() })
+      .eq('user_id', session.user.id)
+      .eq('activity_id', selectedActivity.id);
+    if (error) {
+      setCompletionMessage(error.message);
+    } else {
+      const revealedAt = new Date().toISOString();
+      setCompletedActivities((current) => current.map((item) => item.id === selectedActivity.id ? { ...item, revealedAt } : item));
+      setCompletionMessage('Memory revealed! A moment worth keeping.');
+    }
+    setCompletingActivity(false);
+  }
 
   async function signOut() {
     if (!supabase) return;
@@ -362,10 +381,22 @@ export default function App() {
             <View style={s.detailHero}>
               <Text style={s.detailEmoji}>{selectedActivity.category === 'Food & Drink' ? '🍜' : selectedActivity.category === 'Culture' ? '🏛️' : selectedActivity.category === 'Outdoors' ? '🌳' : '🌇'}</Text>
               <Text style={s.tag}>{(selectedActivity.category || 'EXPERIENCE').toUpperCase()}</Text>
-              <Text style={s.detailTitle}>{selectedActivity.title}</Text>
+              {!completedActivities.some((item) => item.id === selectedActivity.id) || completedActivities.find((item) => item.id === selectedActivity.id)?.revealedAt ? <Text style={s.detailTitle}>{selectedActivity.title}</Text> : <Text style={s.detailTitle}>A memory waiting to be revealed</Text>}
               <Text style={s.sub}>{selectedActivity.cityName} · {selectedActivity.country}</Text>
             </View>
-            <Text style={s.detailDescription}>{selectedActivity.description || 'Discover something memorable and make it part of your journey.'}</Text>
+            {completedActivities.some((item) => item.id === selectedActivity.id) ? <View style={s.scratchCard}>
+              <Text style={s.scratchEyebrow}>A MOMENT FROM YOUR JOURNEY</Text>
+              {completedActivities.find((item) => item.id === selectedActivity.id)?.revealedAt ? <>
+                <Text style={s.scratchTitle}>{selectedActivity.title}</Text>
+                <Text style={s.scratchCopy}>Revealed and ready to remember. Keep collecting moments like this.</Text>
+              </> : <>
+                <Text style={s.scratchTitle}>Your memory is hidden</Text>
+                <Text style={s.scratchCopy}>Scratch the surface to uncover the experience you completed.</Text>
+                <TouchableOpacity style={s.scratchButton} onPress={revealSelectedMemory} disabled={completingActivity}>
+                  <Text style={s.scratchButtonText}>{completingActivity ? 'Revealing…' : '✦  Scratch to reveal'}</Text>
+                </TouchableOpacity>
+              </>}
+            </View> : <Text style={s.detailDescription}>{selectedActivity.description || 'Discover something memorable and make it part of your journey.'}</Text>}
             {!!selectedActivity.estimated_minutes && <Text style={s.duration}>◷  Approximately {selectedActivity.estimated_minutes} minutes</Text>}
             {!!saveMessage && <Text style={saveMessage === 'Saved to My Lists!' ? s.successMessage : s.catalogueError}>{saveMessage}</Text>}
             {!!completionMessage && <Text style={completionMessage.startsWith('Experience completed!') ? s.successMessage : s.catalogueError}>{completionMessage}</Text>}
@@ -435,7 +466,7 @@ export default function App() {
               <TouchableOpacity style={s.cta} onPress={() => { setTab('Explore'); setScreen('home'); }}><Text style={s.ctaText}>Discover experiences  →</Text></TouchableOpacity>
             </View> : completedActivities.map((activity) => <TouchableOpacity key={activity.id} style={s.activity} onPress={() => { setSelectedActivity(activity); setSaveMessage(''); setCompletionMessage('Experience completed! It is now in Memories.'); setTab('Explore'); setScreen('activity'); }}>
               <View style={[s.activityIcon, {backgroundColor:'#E7EFE7'}]}><Text style={{fontSize:27}}>✓</Text></View>
-              <View style={{flex:1,paddingHorizontal:12}}><Text style={s.tag}>COMPLETED</Text><Text style={s.activityTitle}>{activity.title}</Text><Text style={s.sub}>{activity.cityName} · {activity.country}</Text></View>
+              <View style={{flex:1,paddingHorizontal:12}}><Text style={s.tag}>COMPLETED</Text><Text style={s.activityTitle}>{activity.revealedAt ? activity.title : '✦ Tap to reveal your memory'}</Text><Text style={s.sub}>{activity.cityName} · {activity.country}</Text></View>
               <Text style={s.plus}>›</Text>
             </TouchableOpacity>)}
           </View>}
@@ -486,7 +517,9 @@ const s = StyleSheet.create({
   cityDescription:{color:'#686C66',fontSize:13,lineHeight:19,marginTop:12},detailHero:{backgroundColor:'#F1E8DE',borderRadius:22,padding:22,marginBottom:18},
   detailEmoji:{fontSize:52,marginBottom:16},detailTitle:{fontSize:28,lineHeight:34,fontWeight:'800',color:'#282B27',marginTop:8},
   detailDescription:{color:'#686C66',fontSize:14,lineHeight:22,marginTop:8},duration:{color:'#898C85',fontSize:12,marginTop:16},
-  saveButton:{alignSelf:'stretch',alignItems:'center',paddingVertical:16},successMessage:{color:'#397454',fontSize:13,fontWeight:'700',marginTop:18},
+  saveButton:{alignSelf:'stretch',alignItems:'center',paddingVertical:16},
+  scratchCard:{backgroundColor:'#263B35',borderRadius:20,padding:22,marginTop:22,marginBottom:10},scratchEyebrow:{color:'#D6B99D',fontSize:9,fontWeight:'800',letterSpacing:1.6},scratchTitle:{color:'#FFF9F1',fontSize:22,lineHeight:28,fontWeight:'800',marginTop:14},scratchCopy:{color:'#D8DED8',fontSize:12,lineHeight:18,marginTop:8},scratchButton:{alignSelf:'flex-start',backgroundColor:'#E18A68',borderRadius:22,paddingVertical:12,paddingHorizontal:17,marginTop:18},scratchButtonText:{color:'#241F1B',fontSize:12,fontWeight:'800'},
+  successMessage:{color:'#397454',fontSize:13,fontWeight:'700',marginTop:18},
   viewListsLink:{alignSelf:'center',padding:16},listPage:{paddingTop:8},
   catalogueStatus:{flexDirection:'row',alignItems:'center',gap:10,paddingVertical:16,paddingHorizontal:8},catalogueError:{color:'#9B553E',fontSize:12,lineHeight:18,paddingVertical:12},
   activity:{backgroundColor:'#FFF',borderRadius:17,padding:12,marginBottom:10,flexDirection:'row',alignItems:'center',borderWidth:1,borderColor:'#F0EDE7'},
