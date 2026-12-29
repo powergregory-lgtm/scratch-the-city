@@ -48,7 +48,7 @@ export default function App() {
     },
     onPanResponderRelease: (_event, gesture) => {
       const cardWidth = windowWidth - 80;
-      const maxIndex = Math.max(0, Math.min(allActivities.length, 8) - 1);
+      const maxIndex = 7;
       const nextIndex = Math.max(0, Math.min(maxIndex, Math.round((alleyDragStartX.current - gesture.dx) / cardWidth)));
       alleyScrollRef.current?.scrollTo({ x: nextIndex * cardWidth, animated: true });
       setAlleyIndex(nextIndex);
@@ -60,7 +60,7 @@ export default function App() {
       alleyScrollRef.current?.scrollTo({ x: nextIndex * cardWidth, animated: true });
     },
     onPanResponderTerminationRequest: () => false,
-  }), [alleyIndex, allActivities.length, windowWidth]);
+  }), [alleyIndex, windowWidth]);
   const [authMode, setAuthMode] = useState<AuthMode>('signUp');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
