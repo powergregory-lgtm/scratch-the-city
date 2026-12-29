@@ -41,7 +41,8 @@ export default function App() {
   const [communityBusyId, setCommunityBusyId] = useState<string | null>(null);
   const [followerCount, setFollowerCount] = useState(0);
   const [followingCount, setFollowingCount] = useState(0);
-  const [notifications, setNotifications] = useState<{ id: string; actorName: string; createdAt: string; read: boolean }[]>([]);
+  const [notifications, setNotifications] = useState<{ id: string; actorId: string; actorName: string; createdAt: string; read: boolean }[]>([]);
+  const [notificationScreen, setNotificationScreen] = useState(false);
   const [notificationError, setNotificationError] = useState('');
   const [communityFeed, setCommunityFeed] = useState<CommunityPost[]>([]);
   const [feedLoading, setFeedLoading] = useState(false);
@@ -347,7 +348,7 @@ export default function App() {
       if (!active) return;
       setFollowerCount(followers.count || 0);
       setFollowingCount(following.count || 0);
-      setNotifications((notices.data || []).map((n) => ({ id: n.id, actorName: names.get(n.actor_id) || 'An explorer', createdAt: n.created_at, read: !!n.read_at })));
+      setNotifications((notices.data || []).map((n) => ({ id: n.id, actorId: n.actor_id, actorName: names.get(n.actor_id) || 'An explorer', createdAt: n.created_at, read: !!n.read_at })));
     }
     loadSocialSummary().catch((error) => { if (active) setNotificationError(error instanceof Error ? error.message : 'Could not load social updates.'); });
     return () => { active = false; };
@@ -929,10 +930,35 @@ export default function App() {
             <Text style={s.logo}>scratch<Text style={s.accent}> the city.</Text></Text>
             <Text style={s.kicker}>YOUR NEXT STORY STARTS HERE</Text>
           </View>
-          <View style={s.avatar}><Text style={s.avatarText}>✦</Text></View>
+          <View style={{flexDirection:'row',alignItems:'center',gap:12}}>
+            <TouchableOpacity style={s.notificationBell} onPress={() => setNotificationScreen(true)}>
+              <Text style={s.notificationBellText}>♧</Text>
+              {notifications.some((n) => !n.read) && <View style={s.notificationDot} />}
+            </TouchableOpacity>
+            <View style={s.avatar}><Text style={s.avatarText}>✦</Text></View>
+          </View>
         </View>
         <ScrollView contentContainerStyle={s.content} showsVerticalScrollIndicator={false}>
-          {tab === 'Community' && viewedProfileId ? <View style={s.profilePage}>
+          {notificationScreen ? <View style={s.listPage}>
+            <TouchableOpacity onPress={() => setNotificationScreen(false)} style={s.backLink}><Text style={s.backText}>← Back</Text></TouchableOpacity>
+            <View style={{flexDirection:'row',alignItems:'center',justifyContent:'space-between'}}>
+              <View><Text style={s.sectionTitle}>Notifications</Text><Text style={s.sub}>Updates from your Scratch the City community.</Text></View>
+              {notifications.some((n) => !n.read) && <TouchableOpacity onPress={markNotificationsRead}><Text style={s.seeAll}>Mark all read</Text></TouchableOpacity>}
+            </View>
+            {!!notificationError && <Text style={s.catalogueError}>{notificationError}</Text>}
+            {notifications.length === 0 ? <View style={s.profileEmptyCard}><Text style={s.profileEmptyIcon}>✦</Text><Text style={s.profileEmptyTitle}>You're all caught up</Text><Text style={s.profileCopy}>When someone follows you, you'll see it here.</Text></View> : notifications.map((notice) => <TouchableOpacity key={notice.id} style={[s.notificationRow, !notice.read && s.notificationUnread]} onPress={async () => {
+              if (!notice.read && supabase) {
+                const result = await supabase.from('notifications').update({ read_at: new Date().toISOString() }).eq('id', notice.id);
+                if (!result.error) setNotifications((current) => current.map((item) => item.id === notice.id ? { ...item, read: true } : item));
+              }
+              setNotificationScreen(false); setViewedProfileId(notice.actorId); setViewedProfile(null); setTab('Community');
+            }}>
+              <View style={s.notificationIcon}><Text style={{fontSize:20}}>✦</Text></View>
+              <View style={{flex:1}}><Text style={s.activityTitle}>{notice.actorName} started following you.</Text><Text style={s.profileEmail}>{new Date(notice.createdAt).toLocaleString()}</Text></View>
+              {!notice.read && <View style={s.notificationUnreadDot} />}
+              <Text style={s.plus}>›</Text>
+            </TouchableOpacity>)}
+          </View> : tab === 'Community' && viewedProfileId ? <View style={s.profilePage}>
             <TouchableOpacity onPress={() => { setViewedProfileId(null); setViewedProfile(null); setViewedProfileMemories([]); setViewedProfileError(''); }} style={s.backLink}><Text style={s.backText}>← Back to Community</Text></TouchableOpacity>
             {viewedProfileLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading explorer profile…</Text></View> : viewedProfileError ? <Text style={s.catalogueError}>{viewedProfileError}</Text> : viewedProfile ? <>
               <View style={s.profileIdentityCard}>
@@ -1101,17 +1127,6 @@ export default function App() {
             <View style={{flexDirection:'row', gap:10, marginVertical:12}}>
               <View style={[s.profileStatTile, {flex:1}]}><Text style={s.profileStatNumber}>{followerCount}</Text><Text style={s.profileStatLabel}>FOLLOWERS</Text></View>
               <View style={[s.profileStatTile, {flex:1}]}><Text style={s.profileStatNumber}>{followingCount}</Text><Text style={s.profileStatLabel}>FOLLOWING</Text></View>
-            </View>
-            <View style={s.profileCard}>
-              <View style={{flexDirection:'row', justifyContent:'space-between', alignItems:'center'}}>
-                <Text style={s.tag}>NOTIFICATIONS</Text>
-                {notifications.some((n) => !n.read) && <TouchableOpacity onPress={markNotificationsRead}><Text style={s.seeAll}>Mark all read</Text></TouchableOpacity>}
-              </View>
-              {!!notificationError && <Text style={s.catalogueError}>{notificationError}</Text>}
-              {notifications.length === 0 ? <Text style={s.profileCopy}>No notifications yet. When someone follows you, you'll see it here.</Text> : notifications.map((notice) => <View key={notice.id} style={{paddingVertical:9, borderBottomWidth:1, borderBottomColor:'#EEEAE3', flexDirection:'row', alignItems:'center', gap:8}}>
-                <Text style={{fontSize:18}}>{notice.read ? '○' : '●'}</Text>
-                <View style={{flex:1}}><Text style={s.profileCopy}>{notice.actorName} started following you.</Text><Text style={s.profileEmail}>{new Date(notice.createdAt).toLocaleDateString()}</Text></View>
-              </View>)}
             </View>
             <View style={s.profileSection}>
               <Text style={s.sectionTitle}>From your community</Text>
@@ -1332,6 +1347,8 @@ const s = StyleSheet.create({
   configWarning:{color:'#9B553E',fontSize:11,lineHeight:16,textAlign:'center',marginTop:18},
   loading:{flex:1,alignItems:'center',justifyContent:'center',gap:12},
   header:{paddingHorizontal:24,paddingTop:12,paddingBottom:16,flexDirection:'row',alignItems:'center',justifyContent:'space-between'},
+  notificationBell:{width:40,height:40,borderRadius:20,backgroundColor:'#F2EAE2',alignItems:'center',justifyContent:'center'},notificationBellText:{fontSize:22,color:'#8E5845'},notificationDot:{position:'absolute',right:7,top:6,width:9,height:9,borderRadius:5,backgroundColor:'#D65F4A',borderWidth:1,borderColor:'#FFF'},
+  notificationRow:{backgroundColor:'#FFF',borderRadius:15,padding:13,marginTop:10,flexDirection:'row',alignItems:'center',gap:11,borderWidth:1,borderColor:'#F0EDE7'},notificationUnread:{backgroundColor:'#FCF6F1',borderColor:'#E8D5C8'},notificationIcon:{width:42,height:42,borderRadius:21,backgroundColor:'#F1E8DE',alignItems:'center',justifyContent:'center'},notificationUnreadDot:{width:8,height:8,borderRadius:4,backgroundColor:'#C96E4F'},
   logo:{fontSize:25,fontWeight:'800',letterSpacing:-1.2,color:'#202522'},accent:{color:'#D66F4D'},
   kicker:{marginTop:3,fontSize:9,fontWeight:'700',letterSpacing:1.8,color:'#898C85'},
   avatar:{width:42,height:42,borderRadius:21,backgroundColor:'#F0E7DC',alignItems:'center',justifyContent:'center'},
