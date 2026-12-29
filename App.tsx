@@ -38,55 +38,58 @@ export default function App() {
   const alleyScrollRef = useRef<ScrollView>(null);
   const alleyDragStartX = useRef(0);
   const { width: windowWidth } = useWindowDimensions();
+  const isWideExplore = windowWidth >= 900;
+  const explorePanelWidth = (Math.min(windowWidth, 1240) - 60) / 2;
+  const exploreCardWidth = isWideExplore ? explorePanelWidth - 36 : windowWidth - 80;
   const alleyPanResponder = useMemo(() => PanResponder.create({
     onStartShouldSetPanResponder: () => false,
     onMoveShouldSetPanResponderCapture: (_event, gesture) =>
       Math.abs(gesture.dx) > 8 && Math.abs(gesture.dx) > Math.abs(gesture.dy),
     onPanResponderGrant: () => {
       setAlleyAutoScroll(false);
-      alleyDragStartX.current = alleyIndex * (windowWidth - 80);
+      alleyDragStartX.current = alleyIndex * exploreCardWidth;
     },
     onPanResponderMove: (_event, gesture) => {
       alleyScrollRef.current?.scrollTo({ x: Math.max(0, alleyDragStartX.current - gesture.dx), animated: false });
     },
     onPanResponderRelease: (_event, gesture) => {
-      const cardWidth = windowWidth - 80;
+      const cardWidth = exploreCardWidth;
       const maxIndex = 7;
       const nextIndex = Math.max(0, Math.min(maxIndex, Math.round((alleyDragStartX.current - gesture.dx) / cardWidth)));
       alleyScrollRef.current?.scrollTo({ x: nextIndex * cardWidth, animated: true });
       setAlleyIndex(nextIndex);
     },
     onPanResponderTerminate: () => {
-      const cardWidth = windowWidth - 80;
+      const cardWidth = exploreCardWidth;
       const maxIndex = Math.max(0, Math.min(allActivities.length, 8) - 1);
       const nextIndex = Math.max(0, Math.min(maxIndex, alleyIndex));
       alleyScrollRef.current?.scrollTo({ x: nextIndex * cardWidth, animated: true });
     },
     onPanResponderTerminationRequest: () => false,
-  }), [alleyIndex, windowWidth]);
+  }), [alleyIndex, exploreCardWidth]);
   const areaPanResponder = useMemo(() => PanResponder.create({
     onStartShouldSetPanResponder: () => false,
     onMoveShouldSetPanResponderCapture: (_event, gesture) =>
       Math.abs(gesture.dx) > 8 && Math.abs(gesture.dx) > Math.abs(gesture.dy),
     onPanResponderGrant: () => {
-      areaDragStartX.current = areaIndex * (windowWidth - 80);
+      areaDragStartX.current = areaIndex * exploreCardWidth;
     },
     onPanResponderMove: (_event, gesture) => {
       areaScrollRef.current?.scrollTo({ x: Math.max(0, areaDragStartX.current - gesture.dx), animated: false });
     },
     onPanResponderRelease: (_event, gesture) => {
-      const cardWidth = windowWidth - 80;
+      const cardWidth = exploreCardWidth;
       const nextIndex = Math.max(0, Math.min(2, Math.round((areaDragStartX.current - gesture.dx) / cardWidth)));
       areaScrollRef.current?.scrollTo({ x: nextIndex * cardWidth, animated: true });
       setAreaIndex(nextIndex);
     },
     onPanResponderTerminate: () => {
-      const cardWidth = windowWidth - 80;
+      const cardWidth = exploreCardWidth;
       const nextIndex = Math.max(0, Math.min(2, areaIndex));
       areaScrollRef.current?.scrollTo({ x: nextIndex * cardWidth, animated: true });
     },
     onPanResponderTerminationRequest: () => false,
-  }), [areaIndex, windowWidth]);
+  }), [areaIndex, exploreCardWidth]);
   const [authMode, setAuthMode] = useState<AuthMode>('signUp');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -176,14 +179,14 @@ export default function App() {
 
   useEffect(() => {
     if (!alleyAutoScroll || tab !== 'Explore' || screen !== 'home' || allActivities.length < 2) return;
-    const cardWidth = windowWidth - 80;
+    const cardWidth = exploreCardWidth;
     const timer = setInterval(() => {
       const nextIndex = (alleyIndex + 1) % Math.min(allActivities.length, 8);
       alleyScrollRef.current?.scrollTo({ x: nextIndex * cardWidth, animated: true });
       setAlleyIndex(nextIndex);
     }, 6500);
     return () => clearInterval(timer);
-  }, [alleyAutoScroll, alleyIndex, allActivities.length, tab, screen, windowWidth]);
+  }, [alleyAutoScroll, alleyIndex, allActivities.length, tab, screen, exploreCardWidth]);
 
   useEffect(() => {
     if (!supabase) {
@@ -1321,9 +1324,10 @@ export default function App() {
               }
               const visibleActivities = (exploreCategory === 'All' ? allActivities : allActivities.filter((activity) => activity.category === exploreCategory)).slice(0, 8);
               const activityEmoji = (category: string | null) => category === 'Food & Drink' ? '🍜' : category === 'Culture' ? '🏛️' : category === 'Outdoors' ? '🌿' : category === 'Adventure' ? '🧗' : '🌇';
-              const alleyCardWidth = windowWidth - 80;
+              const alleyCardWidth = exploreCardWidth;
               return <>
-                <View style={s.alleyHeader}>
+                <View style={isWideExplore ? s.exploreSectionsRow : undefined}>
+                <View style={[s.alleyHeader, isWideExplore && { width: explorePanelWidth }]}>
                   <View style={s.featuredTopline}><Text style={s.featuredEyebrow}>PERSONALISED DISCOVERY</Text></View>
                   <Text style={s.alleyTitle}>Up Your Alley</Text>
                   <Text style={s.alleySubtitle}>A fresh idea for wherever your next story takes you.</Text>
@@ -1352,7 +1356,7 @@ export default function App() {
                     </View>
                   </>}
                 </View>
-                <View style={s.alleyHeader}>
+                <View style={[s.alleyHeader, isWideExplore && { width: explorePanelWidth }]}>
                   <View style={s.featuredTopline}><Text style={s.featuredEyebrow}>LOCAL EVENTS</Text></View>
                   <Text style={s.alleyTitle}>In Your Area</Text>
                   <Text style={s.alleySubtitle}>Find something exciting happening around you.</Text>
@@ -1392,6 +1396,7 @@ export default function App() {
                     <View style={s.alleyDots}>{[0,1,2].map((index)=><View key={index} style={[s.alleyDot,index===areaIndex&&s.alleyDotActive]}/>)}</View>
                     <Text style={s.alleyCounter}>{areaIndex+1} / 3</Text>
                   </View>
+                </View>
                 </View>
                 <View style={s.heading}><View><Text style={s.sectionTitle}>Explore by interest</Text><Text style={s.sub}>Find the kind of adventure you love</Text></View></View>
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.categoryRow}>
@@ -1648,7 +1653,8 @@ const s = StyleSheet.create({
   logo:{fontSize:25,fontWeight:'800',letterSpacing:-1.2,color:'#202522'},accent:{color:'#D66F4D'},
   kicker:{marginTop:3,fontSize:9,fontWeight:'700',letterSpacing:1.8,color:'#898C85'},
   avatar:{width:42,height:42,borderRadius:21,backgroundColor:'#F0E7DC',alignItems:'center',justifyContent:'center'},
-  avatarText:{color:'#C56D4D',fontSize:22},content:{paddingHorizontal:22,paddingBottom:28},
+  avatarText:{color:'#C56D4D',fontSize:22},content:{width:'100%',maxWidth:1240,alignSelf:'center',paddingHorizontal:22,paddingBottom:28},
+  exploreSectionsRow:{flexDirection:'row',alignItems:'stretch',gap:16},
   hero:{minHeight:270,borderRadius:24,padding:24,backgroundColor:'#39B5AA',overflow:'hidden',justifyContent:'center'},
   eyebrow:{color:'#202725',fontSize:10,fontWeight:'800',letterSpacing:2},
   heroTitle:{color:'#202725',fontSize:39,lineHeight:43,fontWeight:'800',letterSpacing:-1.5,marginTop:12},
