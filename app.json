@@ -7,7 +7,16 @@
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "newArchEnabled": true,
-    "ios": { "supportsTablet": true, "bundleIdentifier": "com.scratchthecity.app" },
-    "android": { "package": "com.scratchthecity.app", "edgeToEdgeEnabled": true }
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.scratchthecity.app"
+    },
+    "android": {
+      "package": "com.scratchthecity.app",
+      "edgeToEdgeEnabled": true
+    },
+    "plugins": [
+      "expo-sqlite"
+    ]
   }
 }
