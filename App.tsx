@@ -5,12 +5,14 @@ import { supabase } from './lib/supabase';
 
 type Tab = 'Explore' | 'My Lists' | 'Memories' | 'Profile';
 type AuthMode = 'signIn' | 'signUp';
+type City = { id: string; name: string; country: string; slug: string; activityCount: number };
+type Activity = { id: string; title: string; description: string | null; category: string | null; estimated_minutes: number | null; cityName: string; country: string };
 
-const cities = [
-  { name: 'Paris', country: 'France', count: '42 experiences', icon: '🗼', color: '#F7E8DF' },
-  { name: 'Tokyo', country: 'Japan', count: '38 experiences', icon: '🏮', color: '#F5E5E9' },
-  { name: 'New York', country: 'United States', count: '31 experiences', icon: '🗽', color: '#E5ECF5' },
-];
+const cityVisuals: Record<string, { icon: string; color: string }> = {
+  paris: { icon: '🗼', color: '#F7E8DF' },
+  tokyo: { icon: '🏮', color: '#F5E5E9' },
+  'new-york': { icon: '🗽', color: '#E5ECF5' },
+};
 
 export default function App() {
   const [session, setSession] = useState<Session | null>(null);
@@ -23,6 +25,10 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [authMessage, setAuthMessage] = useState('');
   const [profileName, setProfileName] = useState('');
+  const [cities, setCities] = useState<City[]>([]);
+  const [featuredActivities, setFeaturedActivities] = useState<Activity[]>([]);
+  const [catalogueLoading, setCatalogueLoading] = useState(true);
+  const [catalogueError, setCatalogueError] = useState('');
 
   useEffect(() => {
     if (!supabase) {
@@ -52,6 +58,42 @@ export default function App() {
         if (error) console.warn('Profile lookup:', error.message);
         setProfileName(data?.display_name || data?.username || session.user.email || 'Traveller');
       });
+    return () => { active = false; };
+  }, [session]);
+
+  useEffect(() => {
+    if (!session?.user || !supabase) return;
+    let active = true;
+    async function loadCatalogue() {
+      setCatalogueLoading(true);
+      setCatalogueError('');
+      const [cityResult, activityResult] = await Promise.all([
+        supabase!.from('cities').select('id, name, country, slug').order('name'),
+        supabase!.from('activities').select('id, title, description, category, estimated_minutes, city_id, created_at').order('created_at').limit(6),
+      ]);
+      if (!active) return;
+      if (cityResult.error || activityResult.error) {
+        setCatalogueError(cityResult.error?.message || activityResult.error?.message || 'Could not load the city catalogue.');
+        setCatalogueLoading(false);
+        return;
+      }
+      const cityRows = cityResult.data || [];
+      const counts = new Map<string, number>();
+      (activityResult.data || []).forEach((activity) => counts.set(activity.city_id, (counts.get(activity.city_id) || 0) + 1));
+      setCities(cityRows.map((city) => ({ ...city, activityCount: counts.get(city.id) || 0 })));
+      const cityById = new Map(cityRows.map((city) => [city.id, city]));
+      setFeaturedActivities((activityResult.data || []).map((activity) => {
+        const city = cityById.get(activity.city_id);
+        return { id: activity.id, title: activity.title, description: activity.description, category: activity.category, estimated_minutes: activity.estimated_minutes, cityName: city?.name || 'Unknown city', country: city?.country || '' };
+      }));
+      setCatalogueLoading(false);
+    }
+    loadCatalogue().catch((error) => {
+      if (active) {
+        setCatalogueError(error instanceof Error ? error.message : 'Could not load the city catalogue.');
+        setCatalogueLoading(false);
+      }
+    });
     return () => { active = false; };
   }, [session]);
 
@@ -165,16 +207,19 @@ export default function App() {
               <Text style={s.seeAll}>See all</Text>
             </View>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.cityRow}>
-              {cities.map(c => <TouchableOpacity key={c.name} style={[s.city, { backgroundColor: c.color }]}>
-                <Text style={s.cityIcon}>{c.icon}</Text><Text style={s.cityName}>{c.name}</Text>
-                <Text style={s.cityCountry}>{c.country}</Text><Text style={s.cityCount}>{c.count}</Text>
-              </TouchableOpacity>)}
+              {catalogueLoading && cities.length === 0 ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading cities…</Text></View> : cities.length === 0 ? <Text style={s.catalogueError}>{catalogueError || 'No cities have been added yet.'}</Text> : cities.map(c => {
+                const visual = cityVisuals[c.slug] || { icon: '📍', color: '#EEEAE3' };
+                return <TouchableOpacity key={c.id} style={[s.city, { backgroundColor: visual.color }]}>
+                  <Text style={s.cityIcon}>{visual.icon}</Text><Text style={s.cityName}>{c.name}</Text>
+                  <Text style={s.cityCountry}>{c.country}</Text><Text style={s.cityCount}>{c.activityCount} {c.activityCount === 1 ? 'experience' : 'experiences'}</Text>
+                </TouchableOpacity>;
+              })}
             </ScrollView>
             <View style={s.heading}><View><Text style={s.sectionTitle}>Worth the detour</Text><Text style={s.sub}>Experiences to add to your list</Text></View></View>
-            {[['🌇','ICONIC VIEW','See the city from above','Paris · France'],['🍜','FOOD & DRINK','Find a hidden ramen spot','Tokyo · Japan']].map(x =>
-              <TouchableOpacity key={x[2]} style={s.activity}>
-                <View style={s.activityIcon}><Text style={{fontSize:27}}>{x[0]}</Text></View>
-                <View style={{flex:1, paddingHorizontal:12}}><Text style={s.tag}>{x[1]}</Text><Text style={s.activityTitle}>{x[2]}</Text><Text style={s.sub}>{x[3]}</Text></View>
+            {catalogueLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading experiences…</Text></View> : catalogueError ? <Text style={s.catalogueError}>We couldn’t load the catalogue: {catalogueError}</Text> : featuredActivities.map(activity =>
+              <TouchableOpacity key={activity.id} style={s.activity}>
+                <View style={s.activityIcon}><Text style={{fontSize:27}}>{activity.category === 'Food & Drink' ? '🍜' : activity.category === 'Culture' ? '🏛️' : activity.category === 'Outdoors' ? '🌳' : '🌇'}</Text></View>
+                <View style={{flex:1, paddingHorizontal:12}}><Text style={s.tag}>{(activity.category || 'EXPERIENCE').toUpperCase()}</Text><Text style={s.activityTitle}>{activity.title}</Text><Text style={s.sub}>{activity.cityName} · {activity.country}</Text></View>
                 <Text style={s.plus}>＋</Text>
               </TouchableOpacity>
             )}
@@ -233,6 +278,7 @@ const s = StyleSheet.create({
   city:{width:148,minHeight:158,borderRadius:18,padding:15,justifyContent:'flex-end'},
   cityIcon:{fontSize:34,marginBottom:'auto'},cityName:{fontSize:17,color:'#282B27',fontWeight:'800'},
   cityCountry:{fontSize:10,color:'#686C66',marginTop:2},cityCount:{fontSize:9,color:'#777B74',marginTop:9,fontWeight:'700'},
+  catalogueStatus:{flexDirection:'row',alignItems:'center',gap:10,paddingVertical:16,paddingHorizontal:8},catalogueError:{color:'#9B553E',fontSize:12,lineHeight:18,paddingVertical:12},
   activity:{backgroundColor:'#FFF',borderRadius:17,padding:12,marginBottom:10,flexDirection:'row',alignItems:'center',borderWidth:1,borderColor:'#F0EDE7'},
   activityIcon:{width:58,height:58,borderRadius:13,backgroundColor:'#F3EAE0',alignItems:'center',justifyContent:'center'},
   tag:{color:'#C47759',fontSize:8,fontWeight:'800',letterSpacing:1.2},activityTitle:{color:'#282B27',fontSize:13,fontWeight:'800',marginTop:4},
