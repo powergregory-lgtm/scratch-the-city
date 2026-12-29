@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Animated, Image, KeyboardAvoidingView, PanResponder, Platform, SafeAreaView, ScrollView, Share, StatusBar, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Alert, Animated, Image, KeyboardAvoidingView, PanResponder, Platform, SafeAreaView, ScrollView, Share, StatusBar, StyleSheet, Text, TextInput, TouchableOpacity, useWindowDimensions, View } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import type { Session } from '@supabase/supabase-js';
 import { supabase } from './lib/supabase';
@@ -30,7 +30,8 @@ export default function App() {
   const [authReady, setAuthReady] = useState(false);
   const [tab, setTab] = useState<Tab>('Explore');
   const [exploreCategory, setExploreCategory] = useState('All');
-  const [showAllAlleyIdeas, setShowAllAlleyIdeas] = useState(false);
+  const [alleyIndex, setAlleyIndex] = useState(0);
+  const { width: windowWidth } = useWindowDimensions();
   const [authMode, setAuthMode] = useState<AuthMode>('signUp');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -1237,38 +1238,33 @@ export default function App() {
               <Text style={s.flight}>✈️</Text>
             </View>
             {(() => {
-              const alleyPicks = allActivities.slice(0, 3);
-              const moreAlleyPicks = allActivities.slice(3, 11);
+              const alleyPicks = allActivities.slice(0, 8);
               const visibleActivities = (exploreCategory === 'All' ? allActivities : allActivities.filter((activity) => activity.category === exploreCategory)).slice(0, 8);
               const activityEmoji = (category: string | null) => category === 'Food & Drink' ? '🍜' : category === 'Culture' ? '🏛️' : category === 'Outdoors' ? '🌿' : category === 'Adventure' ? '🧗' : '🌇';
+              const alleyCardWidth = windowWidth - 44;
               return <>
                 <View style={s.alleyHeader}>
-                  <View style={{flex:1}}>
-                    <View style={s.featuredTopline}><Text style={s.featuredEyebrow}>A LITTLE INSPIRATION</Text><Text style={s.featuredPill}>3 TOP PICKS</Text></View>
-                    <Text style={s.alleyTitle}>Up Your Alley</Text>
-                    <Text style={s.alleySubtitle}>Ideas picked to get you out exploring — nearby discoveries and travel inspiration.</Text>
-                  </View>
+                  <View style={s.featuredTopline}><Text style={s.featuredEyebrow}>A LITTLE INSPIRATION</Text><Text style={s.featuredPill}>MADE TO DISCOVER</Text></View>
+                  <Text style={s.alleyTitle}>Up Your Alley</Text>
+                  <Text style={s.alleySubtitle}>A fresh idea for wherever your next story takes you.</Text>
+                  {catalogueLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#F5D8C7" /><Text style={[s.sub,{color:'#D8DED8'}]}>Finding ideas…</Text></View> : alleyPicks.length === 0 ? <Text style={[s.alleySubtitle,{marginTop:18}]}>Fresh ideas are on their way. Check back soon.</Text> : <>
+                    <ScrollView horizontal pagingEnabled decelerationRate="fast" showsHorizontalScrollIndicator={false} contentContainerStyle={s.alleyPager} onMomentumScrollEnd={(event) => setAlleyIndex(Math.min(alleyPicks.length - 1, Math.max(0, Math.round(event.nativeEvent.contentOffset.x / alleyCardWidth))))}>
+                      {alleyPicks.map((activity, index) => <View key={activity.id} style={[s.alleyPage,{width:alleyCardWidth}]}>
+                        <TouchableOpacity style={s.alleyCard} activeOpacity={0.88} onPress={() => { setSelectedActivity(activity); setSaveMessage(''); setScreen('activity'); }}>
+                          <View style={s.alleyCardTop}><Text style={s.alleyCardNumber}>DISCOVERY 0{index + 1}</Text><Text style={s.alleyCardEmoji}>{activityEmoji(activity.category)}</Text></View>
+                          <Text style={s.alleyCardCategory}>{(activity.category || 'EXPERIENCE').toUpperCase()}</Text>
+                          <Text style={s.alleyCardTitle} numberOfLines={3}>{activity.title}</Text>
+                          <Text style={s.alleyCardLocation}>{activity.cityName} · {activity.country}</Text>
+                          <View style={s.alleyCardBottom}><Text style={s.alleyCardHint}>A fresh idea for your next adventure</Text><Text style={s.alleyCardLink}>Explore  →</Text></View>
+                        </TouchableOpacity>
+                      </View>)}
+                    </ScrollView>
+                    <View style={s.alleyPagerFooter}>
+                      <View style={s.alleyDots}>{alleyPicks.map((activity,index)=><View key={activity.id} style={[s.alleyDot,index===alleyIndex&&s.alleyDotActive]}/>)}</View>
+                      <Text style={s.alleyCounter}>{Math.min(alleyIndex + 1, alleyPicks.length)} / {alleyPicks.length}</Text>
+                    </View>
+                  </>}
                 </View>
-                {catalogueLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Finding ideas…</Text></View> : alleyPicks.length === 0 ? <View style={s.profileEmptyCard}><Text style={s.profileCopy}>Fresh ideas are on their way. Check back soon.</Text></View> : <>
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.alleyRow}>
-                    {alleyPicks.map((activity, index) => <TouchableOpacity key={activity.id} style={s.alleyCard} onPress={() => { setSelectedActivity(activity); setSaveMessage(''); setScreen('activity'); }}>
-                      <View style={s.alleyCardTop}><Text style={s.alleyCardNumber}>0{index + 1}</Text><Text style={s.alleyCardEmoji}>{activityEmoji(activity.category)}</Text></View>
-                      <Text style={s.alleyCardCategory}>{(activity.category || 'EXPERIENCE').toUpperCase()}</Text>
-                      <Text style={s.alleyCardTitle} numberOfLines={2}>{activity.title}</Text>
-                      <Text style={s.alleyCardLocation}>{activity.cityName} · {activity.country}</Text>
-                      <Text style={s.alleyCardLink}>Explore idea  →</Text>
-                    </TouchableOpacity>)}
-                  </ScrollView>
-                  <TouchableOpacity style={s.alleyMoreButton} onPress={() => setShowAllAlleyIdeas((current) => !current)}>
-                    <Text style={s.alleyMoreText}>{showAllAlleyIdeas ? 'Show fewer ideas ↑' : 'See more ideas ↓'}</Text>
-                  </TouchableOpacity>
-                  {showAllAlleyIdeas && <View style={{marginTop:8}}>
-                    {moreAlleyPicks.map((activity) => <TouchableOpacity key={activity.id} style={s.activity} onPress={() => { setSelectedActivity(activity); setSaveMessage(''); setScreen('activity'); }}>
-                      <View style={s.activityIcon}><Text style={{fontSize:25}}>{activityEmoji(activity.category)}</Text></View>
-                      <View style={{flex:1,paddingHorizontal:12}}><Text style={s.tag}>{(activity.category || 'EXPERIENCE').toUpperCase()}</Text><Text style={s.activityTitle}>{activity.title}</Text><Text style={s.sub}>{activity.cityName} · {activity.country}</Text></View><Text style={s.plus}>›</Text>
-                    </TouchableOpacity>)}
-                  </View>}
-                </>}
                 <View style={s.heading}><View><Text style={s.sectionTitle}>Explore by interest</Text><Text style={s.sub}>Find the kind of adventure you love</Text></View></View>
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.categoryRow}>
                   {exploreCategories.map((category) => <TouchableOpacity key={category} onPress={() => setExploreCategory(category)} style={[s.categoryChip, exploreCategory === category && s.categoryChipActive]}>
@@ -1534,20 +1530,26 @@ const s = StyleSheet.create({
   heading:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',marginTop:28,marginBottom:14},
   sectionTitle:{color:'#242923',fontSize:21,fontWeight:'800',letterSpacing:-0.6},sub:{color:'#898C85',fontSize:11,marginTop:4},
   seeAll:{color:'#C96E4F',fontWeight:'700',fontSize:11},cityRow:{gap:12,paddingRight:22},
-  alleyHeader:{backgroundColor:'#263B35',borderRadius:22,padding:20,marginTop:18,marginBottom:12},
+  alleyHeader:{backgroundColor:'#263B35',borderRadius:22,padding:18,marginTop:18,marginBottom:12,overflow:'hidden'},
   alleyTitle:{color:'#FFF9F1',fontSize:29,lineHeight:34,fontWeight:'900',letterSpacing:-0.8,marginTop:13},
   alleySubtitle:{color:'#D8DED8',fontSize:11,lineHeight:17,marginTop:7,maxWidth:300},
-  alleyRow:{gap:11,paddingRight:22,paddingBottom:4},
-  alleyCard:{width:238,minHeight:194,backgroundColor:'#FFF',borderRadius:18,padding:15,borderWidth:1,borderColor:'#EEEAE3'},
-  alleyCardTop:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',marginBottom:11},
-  alleyCardNumber:{color:'#C96E4F',fontSize:11,fontWeight:'900',letterSpacing:1.2},
-  alleyCardEmoji:{fontSize:25},
-  alleyCardCategory:{color:'#B56549',fontSize:8,fontWeight:'900',letterSpacing:1.1},
-  alleyCardTitle:{color:'#282B27',fontSize:16,lineHeight:20,fontWeight:'800',marginTop:7,minHeight:40},
-  alleyCardLocation:{color:'#898C85',fontSize:10,marginTop:7},
-  alleyCardLink:{color:'#C96E4F',fontSize:10,fontWeight:'900',marginTop:13},
-  alleyMoreButton:{alignSelf:'center',paddingVertical:10,paddingHorizontal:18,marginTop:5},
-  alleyMoreText:{color:'#B56549',fontSize:11,fontWeight:'800'},
+  alleyPager:{},
+  alleyPage:{paddingTop:17},
+  alleyCard:{minHeight:205,backgroundColor:'#FFF',borderRadius:17,padding:17,borderWidth:1,borderColor:'#EEEAE3',justifyContent:'space-between'},
+  alleyCardTop:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',marginBottom:14},
+  alleyCardNumber:{color:'#C96E4F',fontSize:9,fontWeight:'900',letterSpacing:1.3},
+  alleyCardEmoji:{fontSize:29},
+  alleyCardCategory:{color:'#B56549',fontSize:9,fontWeight:'900',letterSpacing:1.1},
+  alleyCardTitle:{color:'#282B27',fontSize:22,lineHeight:27,fontWeight:'800',marginTop:9,minHeight:54},
+  alleyCardLocation:{color:'#898C85',fontSize:11,marginTop:8},
+  alleyCardBottom:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',marginTop:20,paddingTop:13,borderTopWidth:1,borderTopColor:'#F0EDE7'},
+  alleyCardHint:{color:'#898C85',fontSize:9,flex:1},
+  alleyCardLink:{color:'#C96E4F',fontSize:11,fontWeight:'900',marginLeft:8},
+  alleyPagerFooter:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',paddingTop:13},
+  alleyDots:{flexDirection:'row',alignItems:'center',gap:6},
+  alleyDot:{width:6,height:6,borderRadius:4,backgroundColor:'rgba(255,255,255,0.3)'},
+  alleyDotActive:{width:19,backgroundColor:'#F5D8C7'},
+  alleyCounter:{color:'#D8DED8',fontSize:10,fontWeight:'700'},
   featuredDestination:{backgroundColor:'#263B35',borderRadius:22,padding:21,minHeight:220,overflow:'hidden'},
   featuredTopline:{flexDirection:'row',alignItems:'center',justifyContent:'space-between'},
   featuredEyebrow:{color:'#D6B99D',fontSize:9,fontWeight:'900',letterSpacing:1.7},
