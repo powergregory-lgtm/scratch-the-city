@@ -1064,7 +1064,7 @@ export default function App() {
                 {directMessages.length===0 && <View style={s.profileEmptyCard}><Text style={s.profileCopy}>Say hello and start the conversation.</Text></View>}
                 {directMessages.map((m)=><View key={m.id} style={[s.messageBubble,m.sender_id===session?.user.id?s.messageMine:s.messageTheirs]}><Text style={[s.messageBody,m.sender_id===session?.user.id?s.messageMineText:s.messageTheirsText]}>{m.body}</Text><Text style={[s.messageTime,m.sender_id===session?.user.id?s.messageMineText:s.messageTheirsText]}>{new Date(m.created_at).toLocaleString()}</Text></View>)}
               </View>}
-              <View style={s.messageComposer}><TextInput style={s.messageInput} value={messageDraft} onChangeText={setMessageDraft} placeholder="Write a message…" multiline maxLength={4000}/><TouchableOpacity style={s.messageSend} onPress={sendDirectMessage} disabled={!messageDraft.trim()||sendingMessage}><Text style={s.messageSendText}>{sendingMessage?'…':'Send'}</Text></TouchableOpacity></View>
+              <View style={s.messageComposer}><TextInput style={s.messageInput} value={messageDraft} onChangeText={setMessageDraft} placeholder="Write a message…" multiline={false} returnKeyType="send" blurOnSubmit={false} onSubmitEditing={sendDirectMessage} maxLength={4000}/><TouchableOpacity style={s.messageSend} onPress={sendDirectMessage} disabled={!messageDraft.trim()||sendingMessage}><Text style={s.messageSendText}>{sendingMessage?'…':'Send'}</Text></TouchableOpacity></View>
             </> : <>
               <Text style={s.sectionTitle}>Messages</Text><Text style={s.sub}>Your private conversations with other explorers.</Text>
               {!!messagesError && <Text style={s.catalogueError}>{messagesError}</Text>}
@@ -1456,7 +1456,7 @@ export default function App() {
         </ScrollView>
         <View style={s.tabs}>
           {([['Explore','⌕'],['My Lists','♡'],['Community','◎'],['Memories','▧'],['Profile','◯']] as [Tab,string][]).map(([name,icon]) =>
-            <TouchableOpacity key={name} style={s.tab} onPress={() => setTab(name)}>
+            <TouchableOpacity key={name} style={s.tab} onPress={() => { if (name === 'Profile') { setMessagesScreen(false); setActiveConversation(null); setDirectMessages([]); setNotificationScreen(false); setViewedProfileId(null); setViewedProfile(null); setViewedProfileMemories([]); setConnectionListType(null); setScreen('home'); } setTab(name); }}>
               <Text style={[s.tabIcon, tab === name && s.active]}>{icon}</Text>
               <Text style={[s.tabLabel, tab === name && s.active]}>{name}</Text>
             </TouchableOpacity>
