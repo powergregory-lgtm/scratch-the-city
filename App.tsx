@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, KeyboardAvoidingView, Platform, SafeAreaView, ScrollView, StatusBar, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Alert, KeyboardAvoidingView, PanResponder, Platform, SafeAreaView, ScrollView, StatusBar, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import type { Session } from '@supabase/supabase-js';
 import { supabase } from './lib/supabase';
 
@@ -47,6 +47,9 @@ export default function App() {
   const [earnedBadges, setEarnedBadges] = useState<Badge[]>([]);
   const [progressLoading, setProgressLoading] = useState(false);
   const [progressError, setProgressError] = useState('');
+  const [scratchProgress, setScratchProgress] = useState(0);
+  const scratchProgressRef = useRef(0);
+  const scratchDistanceRef = useRef(0);
 
   useEffect(() => {
     if (!supabase) {
@@ -293,6 +296,41 @@ export default function App() {
     }
   }
 
+  const revealMemoryRef = useRef(revealSelectedMemory);
+  revealMemoryRef.current = revealSelectedMemory;
+
+  const scratchResponder = useMemo(() => PanResponder.create({
+    onStartShouldSetPanResponder: () => true,
+    onMoveShouldSetPanResponder: () => true,
+    onPanResponderGrant: () => {
+      scratchDistanceRef.current = 0;
+    },
+    onPanResponderMove: (_event, gesture) => {
+      const distance = Math.sqrt(gesture.dx * gesture.dx + gesture.dy * gesture.dy);
+      if (distance >= scratchDistanceRef.current + 24 && scratchProgressRef.current < 100) {
+        scratchDistanceRef.current = distance;
+        const next = Math.min(100, scratchProgressRef.current + 10);
+        scratchProgressRef.current = next;
+        setScratchProgress(next);
+      }
+    },
+    onPanResponderRelease: () => {
+      if (scratchProgressRef.current >= 70) {
+        revealMemoryRef.current();
+      }
+    },
+    onPanResponderTerminate: () => {
+      if (scratchProgressRef.current >= 70) {
+        revealMemoryRef.current();
+      }
+    },
+  }), []);
+
+  useEffect(() => {
+    scratchProgressRef.current = 0;
+    setScratchProgress(0);
+  }, [selectedActivity?.id]);
+
   useEffect(() => {
     if (tab !== 'Profile' || !session?.user || !supabase) return;
     let active = true;
@@ -413,9 +451,14 @@ export default function App() {
               </> : <>
                 <Text style={s.scratchTitle}>Your memory is hidden</Text>
                 <Text style={s.scratchCopy}>Scratch the surface to uncover the experience you completed.</Text>
-                <TouchableOpacity style={s.scratchButton} onPress={revealSelectedMemory} disabled={completingActivity}>
-                  <Text style={s.scratchButtonText}>{completingActivity ? 'Revealing…' : '✦  Scratch to reveal'}</Text>
-                </TouchableOpacity>
+                <View style={s.scratchSurface} {...scratchResponder.panHandlers}>
+                  <Text style={s.scratchSurfaceTitle}>✦  SCRATCH TO REVEAL  ✦</Text>
+                  <Text style={s.scratchSurfaceCopy}>{completingActivity ? 'Revealing your reward…' : scratchProgress >= 70 ? 'Almost there — let go to reveal!' : 'Drag your finger back and forth across this card.'}</Text>
+                  <View style={s.scratchTrack}>
+                    <View style={[s.scratchFill, { width: scratchProgress + '%' }]} />
+                  </View>
+                  <Text style={s.scratchHint}>{scratchProgress}% uncovered</Text>
+                </View>
               </>}
             </View> : <Text style={s.detailDescription}>{selectedActivity.description || 'Discover something memorable and make it part of your journey.'}</Text>}
             {!!selectedActivity.estimated_minutes && <Text style={s.duration}>◷  Approximately {selectedActivity.estimated_minutes} minutes</Text>}
@@ -556,7 +599,7 @@ const s = StyleSheet.create({
   detailEmoji:{fontSize:52,marginBottom:16},detailTitle:{fontSize:28,lineHeight:34,fontWeight:'800',color:'#282B27',marginTop:8},
   detailDescription:{color:'#686C66',fontSize:14,lineHeight:22,marginTop:8},duration:{color:'#898C85',fontSize:12,marginTop:16},
   saveButton:{alignSelf:'stretch',alignItems:'center',paddingVertical:16},
-  scratchCard:{backgroundColor:'#263B35',borderRadius:20,padding:22,marginTop:22,marginBottom:10},scratchEyebrow:{color:'#D6B99D',fontSize:9,fontWeight:'800',letterSpacing:1.6},scratchTitle:{color:'#FFF9F1',fontSize:22,lineHeight:28,fontWeight:'800',marginTop:14},scratchCopy:{color:'#D8DED8',fontSize:12,lineHeight:18,marginTop:8},scratchButton:{alignSelf:'flex-start',backgroundColor:'#E18A68',borderRadius:22,paddingVertical:12,paddingHorizontal:17,marginTop:18},scratchButtonText:{color:'#241F1B',fontSize:12,fontWeight:'800'},
+  scratchCard:{backgroundColor:'#263B35',borderRadius:20,padding:22,marginTop:22,marginBottom:10},scratchEyebrow:{color:'#D6B99D',fontSize:9,fontWeight:'800',letterSpacing:1.6},scratchTitle:{color:'#FFF9F1',fontSize:22,lineHeight:28,fontWeight:'800',marginTop:14},scratchCopy:{color:'#D8DED8',fontSize:12,lineHeight:18,marginTop:8},scratchSurface:{backgroundColor:'#D9B99C',borderRadius:16,padding:18,marginTop:18,minHeight:112,justifyContent:'center',borderWidth:2,borderColor:'#E8CFB8'},scratchSurfaceTitle:{color:'#3D342D',fontSize:11,fontWeight:'900',letterSpacing:1.5,textAlign:'center'},scratchSurfaceCopy:{color:'#5E5146',fontSize:11,lineHeight:17,textAlign:'center',marginTop:8},scratchTrack:{height:7,backgroundColor:'#B99A7F',borderRadius:5,overflow:'hidden',marginTop:14},scratchFill:{height:7,backgroundColor:'#F8E8D8',borderRadius:5},scratchHint:{color:'#6A5849',fontSize:9,fontWeight:'700',textAlign:'right',marginTop:6},
   successMessage:{color:'#397454',fontSize:13,fontWeight:'700',marginTop:18},
   viewListsLink:{alignSelf:'center',padding:16},listPage:{paddingTop:8},
   catalogueStatus:{flexDirection:'row',alignItems:'center',gap:10,paddingVertical:16,paddingHorizontal:8},catalogueError:{color:'#9B553E',fontSize:12,lineHeight:18,paddingVertical:12},
