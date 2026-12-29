@@ -70,6 +70,17 @@ select c.user_id, 50, 'activity_completed', c.id
 from public.completions c
 on conflict (user_id, reason, source_id) do nothing;
 
+-- If a user already revealed a memory before rewards existed, credit its scratch reward once.
+insert into public.point_transactions (user_id, points, reason, source_id)
+select c.user_id, c.reward_points, 'memory_scratch_reward', c.id
+from public.completions c
+where c.revealed_at is not null
+on conflict (user_id, reason, source_id) do nothing;
+
+update public.completions
+set reward_revealed_at = revealed_at
+where revealed_at is not null and reward_revealed_at is null;
+
 insert into public.user_badges (user_id, badge_key)
 select c.user_id, b.badge_key
 from public.completions c
