@@ -654,8 +654,8 @@ export default function App() {
               <Text style={s.emptyText}>Your completed experiences will appear here. When you've done something on your list, mark it as completed to keep the memory.</Text>
               <TouchableOpacity style={s.cta} onPress={() => { setTab('Explore'); setScreen('home'); }}><Text style={s.ctaText}>Discover experiences  →</Text></TouchableOpacity>
             </View> : completedActivities.map((activity) => <TouchableOpacity key={activity.id} style={s.activity} onPress={() => { setSelectedActivity(activity); setSaveMessage(''); setCompletionMessage('Experience completed! It is now in Memories.'); setTab('Explore'); setScreen('activity'); }}>
-              <View style={[s.activityIcon, {backgroundColor:'#E7EFE7'}]}><Text style={{fontSize:27}}>✓</Text></View>
-              <View style={{flex:1,paddingHorizontal:12}}><Text style={s.tag}>COMPLETED</Text><Text style={s.activityTitle}>{activity.revealedAt ? activity.title : '✦ Tap to reveal your memory'}</Text><Text style={s.sub}>{activity.cityName} · {activity.country}</Text></View>
+              {activity.photoUrl ? <Image source={{uri:activity.photoUrl}} style={s.activityIcon} /> : <View style={[s.activityIcon, {backgroundColor:'#E7EFE7'}]}><Text style={{fontSize:27}}>✓</Text></View>}
+              <View style={{flex:1,paddingHorizontal:12}}><Text style={s.tag}>COMPLETED</Text><Text style={s.activityTitle}>{activity.revealedAt ? activity.title : '✦ Tap to reveal your memory'}</Text><Text style={s.sub}>{activity.cityName} · {activity.country}</Text>{!!activity.story?.trim() && <Text style={s.memoryListStory} numberOfLines={2}>{activity.story.trim()}</Text>}</View>
               <Text style={s.plus}>›</Text>
             </TouchableOpacity>)}
           </View>}
@@ -713,7 +713,7 @@ const s = StyleSheet.create({
   viewListsLink:{alignSelf:'center',padding:16},listPage:{paddingTop:8},
   catalogueStatus:{flexDirection:'row',alignItems:'center',gap:10,paddingVertical:16,paddingHorizontal:8},catalogueError:{color:'#9B553E',fontSize:12,lineHeight:18,paddingVertical:12},
   activity:{backgroundColor:'#FFF',borderRadius:17,padding:12,marginBottom:10,flexDirection:'row',alignItems:'center',borderWidth:1,borderColor:'#F0EDE7'},
-  activityIcon:{width:58,height:58,borderRadius:13,backgroundColor:'#F3EAE0',alignItems:'center',justifyContent:'center'},
+  activityIcon:{width:58,height:58,borderRadius:13,backgroundColor:'#F3EAE0',alignItems:'center',justifyContent:'center',resizeMode:'cover'},memoryListStory:{color:'#686C66',fontSize:11,lineHeight:15,marginTop:5},
   tag:{color:'#C47759',fontSize:8,fontWeight:'800',letterSpacing:1.2},activityTitle:{color:'#282B27',fontSize:13,fontWeight:'800',marginTop:4},
   plus:{color:'#C96E4F',fontSize:24,paddingHorizontal:5},footer:{textAlign:'center',color:'#A3A49E',fontSize:10,marginTop:24,letterSpacing:0.5},
   empty:{alignItems:'center',justifyContent:'center',paddingTop:110,paddingHorizontal:18},emptyText:{color:'#858981',fontSize:13,lineHeight:20,textAlign:'center',marginTop:10,maxWidth:270},
