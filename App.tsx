@@ -29,6 +29,8 @@ export default function App() {
   const [authMessage, setAuthMessage] = useState('');
   const [profileName, setProfileName] = useState('');
   const [profileBio, setProfileBio] = useState('');
+  const [profileAvatarUrl, setProfileAvatarUrl] = useState<string | null>(null);
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [editingProfile, setEditingProfile] = useState(false);
   const [editProfileName, setEditProfileName] = useState('');
   const [editProfileBio, setEditProfileBio] = useState('');
@@ -86,17 +88,24 @@ export default function App() {
     if (!supabase || !session?.user) {
       setProfileName('');
       setProfileBio('');
+      setProfileAvatarUrl(null);
       return;
     }
     let active = true;
-    supabase.from('profiles').select('display_name, username, bio').eq('id', session.user.id).maybeSingle()
-      .then(({ data, error }) => {
+    supabase.from('profiles').select('display_name, username, bio, avatar_path').eq('id', session.user.id).maybeSingle()
+      .then(async ({ data, error }) => {
         if (!active) return;
         if (error) console.warn('Profile lookup:', error.message);
         setProfileName(data?.display_name || data?.username || session.user.email || 'Traveller');
         setProfileBio(data?.bio || '');
         setEditProfileName(data?.display_name || data?.username || '');
         setEditProfileBio(data?.bio || '');
+        if (data?.avatar_path) {
+          const signed = await supabase.storage.from('memory-photos').createSignedUrl(data.avatar_path, 3600);
+          if (active) setProfileAvatarUrl(signed.data?.signedUrl || null);
+        } else {
+          setProfileAvatarUrl(null);
+        }
       });
     return () => { active = false; };
   }, [session]);
@@ -450,6 +459,51 @@ export default function App() {
       setCompletionMessage(error instanceof Error ? error.message : 'Could not share this memory. Please try again.');
     }
   }
+  async function chooseProfilePhoto() {
+    if (!supabase || !session?.user) return;
+    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!permission.granted) {
+      setProfileMessage('Please allow photo library access to choose a profile picture.');
+      return;
+    }
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      allowsEditing: true,
+      aspect: [1, 1],
+      quality: 0.8,
+    });
+    if (result.canceled || !result.assets.length) return;
+    const photo = result.assets[0];
+    setUploadingAvatar(true);
+    setProfileMessage('');
+    try {
+      const allowedExtensions = ['jpg', 'jpeg', 'png', 'webp'];
+      const suppliedExtension = photo.fileName?.split('.').pop()?.toLowerCase() || '';
+      const extension = allowedExtensions.includes(suppliedExtension) ? suppliedExtension : 'jpg';
+      const contentType = extension === 'png' ? 'image/png' : extension === 'webp' ? 'image/webp' : 'image/jpeg';
+      const avatarPath = `${session.user.id}/profile/avatar.${extension}`;
+      const photoBytes = await fetch(photo.uri).then((response) => response.arrayBuffer());
+      const upload = await supabase.storage.from('memory-photos').upload(avatarPath, photoBytes, {
+        contentType,
+        upsert: true,
+      });
+      if (upload.error) throw upload.error;
+      const update = await supabase.from('profiles').update({
+        avatar_path: avatarPath,
+        updated_at: new Date().toISOString(),
+      }).eq('id', session.user.id);
+      if (update.error) throw update.error;
+      const signed = await supabase.storage.from('memory-photos').createSignedUrl(avatarPath, 3600);
+      if (signed.error) throw signed.error;
+      setProfileAvatarUrl(signed.data.signedUrl);
+      setProfileMessage('Profile photo updated!');
+    } catch (error) {
+      setProfileMessage(error instanceof Error ? error.message : 'Could not upload your profile photo. Please try again.');
+    } finally {
+      setUploadingAvatar(false);
+    }
+  }
+
   async function saveProfile() {
     if (!supabase || !session?.user) return;
     const cleanName = editProfileName.trim();
@@ -654,7 +708,13 @@ export default function App() {
             )}
             <Text style={s.footer}>Your journey. Your list. Your stories.</Text>
           </> : tab === 'Profile' ? <View style={s.profile}>
-            <View style={s.profileAvatar}><Text style={s.profileAvatarText}>✦</Text></View>
+            <TouchableOpacity style={s.profileAvatarButton} onPress={chooseProfilePhoto} disabled={uploadingAvatar}>
+              <View style={s.profileAvatar}>
+                {profileAvatarUrl ? <Image source={{ uri: profileAvatarUrl }} style={s.profileAvatarImage} /> : <Text style={s.profileAvatarText}>✦</Text>}
+                {uploadingAvatar && <View style={s.avatarUploading}><ActivityIndicator color="#FFF9F1" /></View>}
+              </View>
+              <Text style={s.changePhotoText}>{uploadingAvatar ? 'Uploading photo…' : 'Change profile photo'}</Text>
+            </TouchableOpacity>
             {editingProfile ? <>
               <TextInput style={s.profileInput} value={editProfileName} onChangeText={setEditProfileName} placeholder="Your display name" maxLength={40} />
               <TextInput style={[s.profileInput, s.profileBioInput]} value={editProfileBio} onChangeText={setEditProfileBio} placeholder="A little about your adventures…" multiline maxLength={180} />
@@ -795,7 +855,7 @@ const s = StyleSheet.create({
   plus:{color:'#C96E4F',fontSize:24,paddingHorizontal:5},footer:{textAlign:'center',color:'#A3A49E',fontSize:10,marginTop:24,letterSpacing:0.5},
   empty:{alignItems:'center',justifyContent:'center',paddingTop:110,paddingHorizontal:18},emptyText:{color:'#858981',fontSize:13,lineHeight:20,textAlign:'center',marginTop:10,maxWidth:270},
   profile:{alignItems:'center',paddingTop:34,paddingHorizontal:8},profileInput:{width:'100%',backgroundColor:'#FFF',borderWidth:1,borderColor:'#E8E1D8',borderRadius:12,padding:13,color:'#282B27',fontSize:14,marginBottom:10},profileBioInput:{minHeight:84,textAlignVertical:'top'},profileBio:{color:'#777B74',fontSize:13,lineHeight:19,textAlign:'center',marginTop:8,maxWidth:300},editProfileButton:{borderWidth:1,borderColor:'#D9CFC3',borderRadius:20,paddingVertical:8,paddingHorizontal:18,marginTop:14},editProfileText:{color:'#8E5845',fontSize:11,fontWeight:'800'},profileActions:{flexDirection:'row',gap:10,marginBottom:8},profileSaveButton:{backgroundColor:'#263B35',borderRadius:20,paddingVertical:10,paddingHorizontal:18},profileSaveText:{color:'#FFF9F1',fontSize:11,fontWeight:'800'},profileCancelButton:{borderWidth:1,borderColor:'#D9CFC3',borderRadius:20,paddingVertical:10,paddingHorizontal:18},profileCancelText:{color:'#8E5845',fontSize:11,fontWeight:'700'},profileMessage:{color:'#397454',fontSize:11,marginTop:8,textAlign:'center'},profileAvatar:{width:88,height:88,borderRadius:44,backgroundColor:'#F0E7DC',alignItems:'center',justifyContent:'center',marginBottom:18},
-  profileAvatarText:{fontSize:42,color:'#C56D4D'},profileCard:{backgroundColor:'#FFF',borderRadius:17,padding:18,marginTop:18,width:'100%',borderWidth:1,borderColor:'#F0EDE7'},
+  profileAvatarButton:{alignItems:'center',marginBottom:4},profileAvatarImage:{width:88,height:88,borderRadius:44},avatarUploading:{position:'absolute',left:0,right:0,top:0,bottom:0,borderRadius:44,backgroundColor:'rgba(38,59,53,0.65)',alignItems:'center',justifyContent:'center'},changePhotoText:{color:'#B56549',fontSize:10,fontWeight:'800',marginTop:8},profileAvatarText:{fontSize:42,color:'#C56D4D'},profileCard:{backgroundColor:'#FFF',borderRadius:17,padding:18,marginTop:18,width:'100%',borderWidth:1,borderColor:'#F0EDE7'},
   progressCard:{backgroundColor:'#263B35',borderRadius:20,padding:20,marginTop:24,width:'100%'},pointsValue:{color:'#FFF9F1',fontSize:34,fontWeight:'800',marginTop:10},pointsUnit:{color:'#D6B99D',fontSize:10,letterSpacing:1.5},progressCaption:{color:'#D8DED8',fontSize:11,marginTop:4},progressStats:{flexDirection:'row',marginTop:20,borderTopWidth:1,borderTopColor:'#53645D',paddingTop:14},progressStat:{flex:1},statNumber:{color:'#FFF9F1',fontSize:22,fontWeight:'800'},statLabel:{color:'#D6B99D',fontSize:8,fontWeight:'800',letterSpacing:1.2,marginTop:3},
   pointRow:{flexDirection:'row',alignItems:'center',paddingVertical:12,borderBottomWidth:1,borderBottomColor:'#F0EDE7'},pointReason:{color:'#282B27',fontSize:12,fontWeight:'700'},pointDate:{color:'#898C85',fontSize:10,marginTop:3},pointAmount:{color:'#397454',fontSize:13,fontWeight:'800'},
   badgeRow:{flexDirection:'row',alignItems:'center',paddingVertical:12,borderBottomWidth:1,borderBottomColor:'#F0EDE7',gap:12},badgeIcon:{fontSize:28},badgeName:{color:'#282B27',fontSize:13,fontWeight:'800'},badgeDescription:{color:'#898C85',fontSize:10,marginTop:3},badgeCheck:{color:'#397454',fontSize:18,fontWeight:'800'},
