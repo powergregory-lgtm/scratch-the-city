@@ -183,7 +183,7 @@ export default function App() {
   const [creatingPlan, setCreatingPlan] = useState(false);
   const [activeTravelPlan, setActiveTravelPlan] = useState<TravelPlan | null>(null);
   const [travelPlanAreas, setTravelPlanAreas] = useState<{id:string;name:string;position:number}[]>([]);
-  const [travelPlanItems, setTravelPlanItems] = useState<{id:string;activity_id:string;area_id:string|null;planned_date:string|null;position:number}[]>([]);
+  const [travelPlanItems, setTravelPlanItems] = useState<{id:string;activity_id:string;area_id:string|null;planned_date:string|null;planned_time:string|null;position:number}[]>([]);
   const [travelPlanDetailLoading, setTravelPlanDetailLoading] = useState(false);
   const [newAreaName, setNewAreaName] = useState('');
   const [addingArea, setAddingArea] = useState(false);
@@ -191,6 +191,7 @@ export default function App() {
   const [addingPlanActivity, setAddingPlanActivity] = useState<string | null>(null);
   const [openDatePickerItemId, setOpenDatePickerItemId] = useState<string | null>(null);
   const [calendarMonth, setCalendarMonth] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1));
+  const [travelPlanTimeDrafts, setTravelPlanTimeDrafts] = useState<Record<string,string>>({});
   const [savedListGrouping, setSavedListGrouping] = useState<SavedListGrouping>('continent');
   const [expandedSavedGroups, setExpandedSavedGroups] = useState<Record<string, boolean>>({});
   const savedListGroups = useMemo<SavedListGroup[]>(() => {
@@ -458,13 +459,13 @@ export default function App() {
     setTravelPlanDetailLoading(true);
     Promise.all([
       supabase.from('travel_plan_areas').select('id, name, position').eq('plan_id', activeTravelPlan.id).order('position'),
-      supabase.from('travel_plan_activities').select('id, activity_id, area_id, planned_date, position').eq('plan_id', activeTravelPlan.id).order('position'),
+      supabase.from('travel_plan_activities').select('id, activity_id, area_id, planned_date, planned_time, position').eq('plan_id', activeTravelPlan.id).order('position'),
     ]).then(([areasResult, itemsResult]) => {
       if (!active) return;
       if (areasResult.error) throw areasResult.error;
       if (itemsResult.error) throw itemsResult.error;
       setTravelPlanAreas((areasResult.data || []) as {id:string;name:string;position:number}[]);
-      setTravelPlanItems((itemsResult.data || []) as {id:string;activity_id:string;area_id:string|null;planned_date:string|null;position:number}[]);
+      setTravelPlanItems((itemsResult.data || []) as {id:string;activity_id:string;area_id:string|null;planned_date:string|null;planned_time:string|null;position:number}[]);
       setTravelPlanDetailLoading(false);
     }).catch((error) => {
       if (!active) return;
@@ -495,9 +496,9 @@ export default function App() {
     try {
       const { data, error } = await supabase.from('travel_plan_activities').insert({
         plan_id: activeTravelPlan.id, area_id: areaId, activity_id: activity.id, added_by: session.user.id, position: travelPlanItems.length
-      }).select('id, activity_id, area_id, planned_date, position').single();
+      }).select('id, activity_id, area_id, planned_date, planned_time, position').single();
       if (error) throw error;
-      setTravelPlanItems((current) => [...current, data as {id:string;activity_id:string;area_id:string|null;planned_date:string|null;position:number}]);
+      setTravelPlanItems((current) => [...current, data as {id:string;activity_id:string;area_id:string|null;planned_date:string|null;planned_time:string|null;position:number}]);
     } catch (error) {
       setTravelPlansError(error instanceof Error ? error.message : 'Could not add this experience.');
     } finally { setAddingPlanActivity(null); }
@@ -512,23 +513,42 @@ export default function App() {
     setOpenDatePickerItemId(null);
   }
 
-  async function moveTravelPlanItem(itemId: string, direction: -1 | 1) {
+  async function moveTravelPlanItem(itemId: string, offset: number) {
     if (!supabase || !activeTravelPlan) return;
     const current = travelPlanItems.find((item) => item.id === itemId);
     if (!current?.planned_date) return;
     const dayItems = travelPlanItems.filter((item) => item.planned_date === current.planned_date).sort((a, b) => a.position - b.position);
-    const index = dayItems.findIndex((item) => item.id === itemId);
-    const neighbour = dayItems[index + direction];
-    if (!neighbour) return;
+    const fromIndex = dayItems.findIndex((item) => item.id === itemId);
+    const toIndex = Math.max(0, Math.min(dayItems.length - 1, fromIndex + offset));
+    if (fromIndex === toIndex) return;
+    const reordered = [...dayItems];
+    const [moved] = reordered.splice(fromIndex, 1);
+    reordered.splice(toIndex, 0, moved);
     setTravelPlansError('');
-    const temporaryPosition = Math.max(...travelPlanItems.map((item) => item.position), 0) + 1;
-    const first = await supabase.from('travel_plan_activities').update({ position: temporaryPosition }).eq('id', current.id).eq('plan_id', activeTravelPlan.id);
-    if (first.error) { setTravelPlansError(first.error.message); return; }
-    const second = await supabase.from('travel_plan_activities').update({ position: current.position }).eq('id', neighbour.id).eq('plan_id', activeTravelPlan.id);
-    if (second.error) { setTravelPlansError(second.error.message); return; }
-    const third = await supabase.from('travel_plan_activities').update({ position: neighbour.position }).eq('id', current.id).eq('plan_id', activeTravelPlan.id);
-    if (third.error) { setTravelPlansError(third.error.message); return; }
-    setTravelPlanItems((items) => items.map((item) => item.id === current.id ? { ...item, position: neighbour.position } : item.id === neighbour.id ? { ...item, position: current.position } : item));
+    for (let index = 0; index < reordered.length; index++) {
+      const { error } = await supabase.from('travel_plan_activities').update({ position: 100000 + index }).eq('id', reordered[index].id).eq('plan_id', activeTravelPlan.id);
+      if (error) { setTravelPlansError(error.message); return; }
+    }
+    for (let index = 0; index < reordered.length; index++) {
+      const { error } = await supabase.from('travel_plan_activities').update({ position: index }).eq('id', reordered[index].id).eq('plan_id', activeTravelPlan.id);
+      if (error) { setTravelPlansError(error.message); return; }
+    }
+    const positions = new Map(reordered.map((item, index) => [item.id, index]));
+    setTravelPlanItems((items) => items.map((item) => positions.has(item.id) ? { ...item, position: positions.get(item.id)! } : item));
+  }
+
+  async function saveTravelPlanActivityTime(itemId: string) {
+    if (!supabase || !activeTravelPlan) return;
+    const draft = (travelPlanTimeDrafts[itemId] || '').trim();
+    const normalized = draft || null;
+    if (draft && !/^([01]\\d|2[0-3]):[0-5]\\d$/.test(draft)) {
+      setTravelPlansError('Please enter a time in 24-hour format, such as 09:30 or 14:00.');
+      return;
+    }
+    const { error } = await supabase.from('travel_plan_activities').update({ planned_time: normalized }).eq('id', itemId).eq('plan_id', activeTravelPlan.id);
+    if (error) { setTravelPlansError(error.message); return; }
+    setTravelPlanItems((items) => items.map((item) => item.id === itemId ? { ...item, planned_time: normalized } : item));
+    setTravelPlansError('');
   }
 
   function confirmRemoveTravelPlanItem(itemId: string, title: string) {
@@ -1837,6 +1857,11 @@ export default function App() {
                           </View>
                           <TouchableOpacity onPress={() => confirmRemoveTravelPlanItem(item.id, activity.title)} style={{padding:7}}><Text style={{fontSize:11,color:'#A45F48',fontWeight:'900'}}>Remove</Text></TouchableOpacity><Text style={s.travelPlanLinkedCheck}>✓</Text>
                         </View>
+                        <View style={{marginTop:9,flexDirection:'row',alignItems:'center',gap:8,flexWrap:'wrap'}}>
+                          <TextInput value={travelPlanTimeDrafts[item.id] ?? (item.planned_time ? item.planned_time.slice(0,5) : '')} onChangeText={(value) => setTravelPlanTimeDrafts((drafts) => ({...drafts,[item.id]:value}))} placeholder="Time (e.g. 09:30)" keyboardType="numbers-and-punctuation" style={{backgroundColor:'#F7F5ED',borderWidth:1,borderColor:'#E8E1D6',borderRadius:9,paddingVertical:8,paddingHorizontal:10,fontSize:11,width:145,color:'#263238'}} />
+                          <TouchableOpacity onPress={() => saveTravelPlanActivityTime(item.id)} style={{padding:8,backgroundColor:'#E7F0EF',borderRadius:9}}><Text style={{fontSize:10,color:'#39758A',fontWeight:'800'}}>Save time</Text></TouchableOpacity>
+                          {item.planned_time && <TouchableOpacity onPress={() => {setTravelPlanTimeDrafts((drafts)=>({...drafts,[item.id]:''})); void supabase?.from('travel_plan_activities').update({planned_time:null}).eq('id',item.id).eq('plan_id',activeTravelPlan.id).then(({error})=>{if(error)setTravelPlansError(error.message);else setTravelPlanItems((items)=>items.map((entry)=>entry.id===item.id?{...entry,planned_time:null}:entry));});}}><Text style={{fontSize:10,color:'#A45F48',fontWeight:'800'}}>Clear time</Text></TouchableOpacity>}
+                        </View>
                         <TouchableOpacity
                           style={{marginTop:9,alignSelf:'flex-start',backgroundColor:item.planned_date ? '#E7F0EF' : '#F7F5ED',borderRadius:10,paddingVertical:9,paddingHorizontal:12,borderWidth:1,borderColor:item.planned_date ? '#B9D3D1' : '#E8E1D6'}}
                           onPress={() => {
@@ -1879,15 +1904,28 @@ export default function App() {
                   </View>)}
                   <View style={s.travelPlanForm}>
                      <Text style={s.travelPlanSectionTitle}>Plan by day</Text>
-                     <Text style={s.sub}>Your dated experiences appear here in your chosen order. Use the arrows to move them up or down.</Text>
+                     <Text style={s.sub}>Drag experiences by the grip handle to change their order. Add optional times above for reservations and scheduled activities.</Text>
                      {[...new Set(travelPlanItems.map((item) => item.planned_date).filter((date): date is string => Boolean(date)))].sort().map((date) => <View key={date} style={{marginTop:12}}>
                        <Text style={s.travelPlanAreaName}>{new Date(date + 'T12:00:00').toLocaleDateString(undefined,{month:'long',day:'numeric',year:'numeric'})}</Text>
                        {travelPlanItems.filter((item) => item.planned_date === date).sort((a, b) => a.position - b.position).map((item) => {
                          const activity = savedActivities.find((saved) => saved.id === item.activity_id);
                          const area = travelPlanAreas.find((entry) => entry.id === item.area_id);
-                         const dayItems = travelPlanItems.filter((entry) => entry.planned_date === date).sort((a, b) => a.position - b.position);
-                          const itemIndex = dayItems.findIndex((entry) => entry.id === item.id);
-                          return activity ? <View key={item.id} style={s.travelPlanLinkedItem}><View style={{flex:1}}><Text style={s.travelPlanLinkedTitle}>{activity.title}</Text><Text style={s.sub}>{area?.name || 'No neighbourhood assigned'} · {activity.cityName}</Text></View><View style={{flexDirection:'row',alignItems:'center',gap:5}}><TouchableOpacity disabled={itemIndex === 0} onPress={() => moveTravelPlanItem(item.id,-1)} style={{padding:7,opacity:itemIndex === 0 ? 0.3 : 1}}><Text style={{fontSize:16,color:'#39758A',fontWeight:'900'}}>↑</Text></TouchableOpacity><TouchableOpacity disabled={itemIndex === dayItems.length-1} onPress={() => moveTravelPlanItem(item.id,1)} style={{padding:7,opacity:itemIndex === dayItems.length-1 ? 0.3 : 1}}><Text style={{fontSize:16,color:'#39758A',fontWeight:'900'}}>↓</Text></TouchableOpacity></View></View> : null;
+                         const dragResponder = PanResponder.create({
+                           onStartShouldSetPanResponder: () => false,
+                           onMoveShouldSetPanResponder: (_event, gesture) => Math.abs(gesture.dy) > 8 && Math.abs(gesture.dy) > Math.abs(gesture.dx),
+                           onPanResponderRelease: (_event, gesture) => {
+                             const offset = Math.round(gesture.dy / 76);
+                             if (offset !== 0) void moveTravelPlanItem(item.id, offset);
+                           }
+                         });
+                         return activity ? <View key={item.id} style={[s.travelPlanLinkedItem,{flexDirection:'row',alignItems:'center',gap:10}]} {...dragResponder.panHandlers}>
+                           <Text style={{fontSize:21,color:'#8A9996',paddingHorizontal:3}}>⠿</Text>
+                           <View style={{flex:1}}>
+                             <Text style={s.travelPlanLinkedTitle}>{activity.title}</Text>
+                             <Text style={s.sub}>{area?.name || 'No neighbourhood assigned'} · {activity.cityName}</Text>
+                             {item.planned_time && <Text style={{fontSize:11,color:'#39758A',fontWeight:'800',marginTop:3}}>{item.planned_time.slice(0,5)}</Text>}
+                           </View>
+                         </View> : null;
                        })}
                      </View>)}
                      {travelPlanItems.every((item) => !item.planned_date) && <Text style={s.sub}>No days planned yet. Assign dates to experiences in your neighbourhoods to build your itinerary.</Text>}
