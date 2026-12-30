@@ -2367,7 +2367,7 @@ export default function App() {
                          const dayTimeEditor = <View style={{paddingLeft:34,paddingTop:7,paddingBottom:9}}>
                            <View style={{flexDirection:'row',alignItems:'center',gap:8,flexWrap:'wrap'}}>
                              <TouchableOpacity onPress={() => {
-                               const match = item.planned_time?.match(/^(\\d{2}):(\\d{2})/);
+                               const match = item.planned_time?.match(/^(\d{2}):(\d{2})/);
                                const hour24 = match ? Number(match[1]) : 9;
                                setTimePicker({itemId:item.id,hour:hour24%12||12,minute:match?Number(match[2]):0,period:hour24>=12?'PM':'AM'});
                                setDayTimePickerItemId(item.id);
