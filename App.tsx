@@ -193,6 +193,7 @@ export default function App() {
   const [calendarMonth, setCalendarMonth] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1));
   const [timePicker, setTimePicker] = useState<{itemId:string;hour:number;minute:number;period:'AM'|'PM'} | null>(null);
   const timePickerScrollTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  const timePickerPointerDrags = useRef<Record<string, {pointerId:number;startY:number;startScrollTop:number}>>({});
   const [draggingTravelPlanItemId, setDraggingTravelPlanItemId] = useState<string | null>(null);
   const draggedTravelPlanItemId = useRef<string | null>(null);
   const [savedListGrouping, setSavedListGrouping] = useState<SavedListGrouping>('continent');
@@ -1922,6 +1923,30 @@ export default function App() {
                                   key:column.key,
                                   'data-picker-column':columnId,
                                   ref:(node:any)=>{if(node && node.dataset.initialized!=='true'){node.scrollTop=selectedIndex*34;node.dataset.initialized='true';}},
+                                  onPointerDown:(event:any)=>{
+                                    if(event.pointerType==='mouse'&&event.button!==0)return;
+                                    event.preventDefault();
+                                    const node=event.currentTarget;
+                                    node.setPointerCapture?.(event.pointerId);
+                                    timePickerPointerDrags.current[columnId]={pointerId:event.pointerId,startY:event.clientY,startScrollTop:node.scrollTop};
+                                  },
+                                  onPointerMove:(event:any)=>{
+                                    const drag=timePickerPointerDrags.current[columnId];
+                                    if(!drag||drag.pointerId!==event.pointerId)return;
+                                    event.preventDefault();
+                                    event.currentTarget.scrollTop=drag.startScrollTop-(event.clientY-drag.startY);
+                                  },
+                                  onPointerUp:(event:any)=>{
+                                    const drag=timePickerPointerDrags.current[columnId];
+                                    if(!drag||drag.pointerId!==event.pointerId)return;
+                                    delete timePickerPointerDrags.current[columnId];
+                                    const node=event.currentTarget;
+                                    const snappedIndex=Math.max(0,Math.min(column.values.length-1,Math.round(node.scrollTop/34)));
+                                    node.scrollTo({top:snappedIndex*34,behavior:'smooth'});
+                                  },
+                                  onPointerCancel:(event:any)=>{
+                                    delete timePickerPointerDrags.current[columnId];
+                                  },
                                   onScroll:(event:any)=>{
                                     const node=event.currentTarget;
                                     const timerKey=columnId;
@@ -1932,7 +1957,7 @@ export default function App() {
                                       setTimePicker((current)=>current&&current.itemId===item.id?{...current,[column.key]:value} as typeof current:current);
                                     },120);
                                   },
-                                  style:{width:columnWidth,height:116,overflowY:'auto',overflowX:'hidden',scrollSnapType:'y mandatory',scrollBehavior:'smooth',overscrollBehavior:'contain',backgroundColor:'#FFFFFF',borderRadius:10,border:'1px solid #E8E1D6',boxSizing:'border-box',paddingTop:41,paddingBottom:41,scrollbarWidth:'none',touchAction:'pan-y'}
+                                  style:{width:columnWidth,height:116,overflowY:'auto',overflowX:'hidden',scrollSnapType:'y mandatory',scrollBehavior:'smooth',overscrollBehavior:'contain',backgroundColor:'#FFFFFF',borderRadius:10,border:'1px solid #E8E1D6',boxSizing:'border-box',paddingTop:41,paddingBottom:41,scrollbarWidth:'none',touchAction:'none',cursor:'grab',userSelect:'none'}
                                 }, column.values.map((value)=>
                                   React.createElement('div' as any,{key:String(value),style:{height:34,minHeight:34,display:'flex',alignItems:'center',justifyContent:'center',scrollSnapAlign:'center',scrollSnapStop:'always',boxSizing:'border-box'}},renderValue(value))
                                 ));
