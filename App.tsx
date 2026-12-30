@@ -863,7 +863,7 @@ export default function App() {
       const { error: insertError } = await supabase.from('travel_plans').insert({ owner_id: session.user.id, name: newPlanName.trim(), destination_name: matchedCity?.name || newPlanDestination.trim(), destination_country: matchedCity?.country || knownCountries[normalizedDestination] || null, destination_city_id: matchedCity?.id || null });
       if (insertError) throw insertError;
       const { data, error: readBackError } = await supabase.from('travel_plans')
-        .select('id, name, destination_name, destination_country, description, start_date, end_date, created_at')
+        .select('id, owner_id, name, destination_name, destination_country, description, start_date, end_date, created_at')
         .eq('owner_id', session.user.id)
         .order('created_at', { ascending: false })
         .limit(1)
