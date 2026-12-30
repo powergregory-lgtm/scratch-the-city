@@ -2091,6 +2091,7 @@ export default function App() {
                     <TouchableOpacity style={s.travelPlanAddIdeaLink} onPress={() => setShowPlanIdeas(true)}><Text style={s.travelPlanAddIdeaText}>＋ Add an idea to {area.name}</Text></TouchableOpacity>
                     {showPlanIdeas && savedActivities.filter((activity) => !travelPlanItems.some((item) => item.activity_id === activity.id)).length > 0 && savedActivities.filter((activity) => !travelPlanItems.some((item) => item.activity_id === activity.id)).map((activity) => <TouchableOpacity key={activity.id} style={s.travelPlanPickerItem} disabled={addingPlanActivity === activity.id} onPress={() => addActivityToPlan(activity, area.id)}><View style={{flex:1}}><Text style={s.travelPlanLinkedTitle}>{activity.title}</Text><Text style={s.sub}>{activity.cityName} · {activity.country}</Text></View><Text style={s.travelPlanPickerAction}>{addingPlanActivity === activity.id ? 'Adding…' : 'Add ＋'}</Text></TouchableOpacity>)}
                     </>}
+                    </>;
                     if (Platform.OS === 'web') {
                       return React.createElement('div' as any, {
                         key:area.id,
