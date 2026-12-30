@@ -60,8 +60,6 @@ export default function App() {
   const exploreCardWidth = isWideExplore ? explorePanelWidth - 36 : windowWidth - 80;
   const alleyPanResponder = useMemo(() => PanResponder.create({
     onStartShouldSetPanResponder: () => false,
-                            onPanResponderGrant: () => setDraggingTravelPlanItemId(item.id),
-                            onPanResponderTerminate: () => setDraggingTravelPlanItemId(null),
     onMoveShouldSetPanResponderCapture: (_event, gesture) =>
       Math.abs(gesture.dx) > 8 && Math.abs(gesture.dx) > Math.abs(gesture.dy),
     onPanResponderGrant: () => {
