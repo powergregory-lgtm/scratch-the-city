@@ -291,4 +291,116 @@ begin
 end;
 $$;
 reset role;
+
+\echo Checking independent city saves and private city visits
+-- A second fictional city makes the unauthorized inserts non-conflicting.
+insert into public.cities(id,name) values ('10000000-0000-4000-8000-000000000002','Second fixture city');
+set role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',false);
+do $$
+declare
+  v_city uuid := '10000000-0000-4000-8000-000000000001';
+  v_saved_count integer;
+  v_completed_count integer;
+  v_visit_time timestamptz;
+  v_points_count integer;
+begin
+  -- Existing activity lists, completions, and rewards must not be changed.
+  select count(*) into v_saved_count from public.list_activities;
+  select count(*) into v_completed_count from public.completions;
+  select count(*) into v_points_count from public.point_transactions where user_id = auth.uid();
+
+  insert into public.user_city_visits (user_id,city_id) values (auth.uid(),v_city)
+    on conflict (user_id,city_id) do nothing;
+  select visited_at into v_visit_time from public.user_city_visits where user_id=auth.uid() and city_id=v_city;
+  if v_visit_time is null or exists (select 1 from public.user_saved_cities where city_id=v_city) then
+    raise exception 'FAIL: visiting a city must not save it';
+  end if;
+  insert into public.user_city_visits (user_id,city_id) values (auth.uid(),v_city)
+    on conflict (user_id,city_id) do nothing;
+  if (select visited_at from public.user_city_visits where user_id=auth.uid() and city_id=v_city) is distinct from v_visit_time then
+    raise exception 'FAIL: duplicate visit altered its recorded timestamp';
+  end if;
+
+  -- Matches the API's upsert(ignoreDuplicates: true); save grant does not include update.
+  insert into public.user_saved_cities(user_id,city_id) values(auth.uid(),v_city)
+    on conflict (user_id,city_id) do nothing;
+  insert into public.user_saved_cities(user_id,city_id) values(auth.uid(),v_city)
+    on conflict (user_id,city_id) do nothing;
+  if (select count(*) from public.user_saved_cities where city_id=v_city) <> 1 then
+    raise exception 'FAIL: duplicate city save';
+  end if;
+  delete from public.user_saved_cities where user_id=auth.uid() and city_id=v_city;
+  if exists (select 1 from public.user_saved_cities where city_id=v_city)
+      or not exists (select 1 from public.user_city_visits where city_id=v_city) then
+    raise exception 'FAIL: unsaving a city altered visit history';
+  end if;
+  insert into public.user_saved_cities(user_id,city_id) values(auth.uid(),v_city)
+    on conflict (user_id,city_id) do nothing;
+  delete from public.user_city_visits where user_id=auth.uid() and city_id=v_city;
+  if exists (select 1 from public.user_city_visits where city_id=v_city)
+      or not exists (select 1 from public.user_saved_cities where city_id=v_city) then
+    raise exception 'FAIL: undoing a visit removed a saved city';
+  end if;
+  insert into public.user_city_visits(user_id,city_id) values(auth.uid(),v_city)
+    on conflict (user_id,city_id) do nothing;
+
+  if (select count(*) from public.list_activities) <> v_saved_count
+      or (select count(*) from public.completions) <> v_completed_count
+      or (select count(*) from public.point_transactions where user_id=auth.uid()) <> v_points_count then
+    raise exception 'FAIL: city status changed individual experience or reward records';
+  end if;
+end;
+$$;
+
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000002',false);
+do $$
+declare
+  v_city uuid := '10000000-0000-4000-8000-000000000001';
+  v_other uuid := '00000000-0000-4000-8000-000000000001';
+  v_other_city uuid := '10000000-0000-4000-8000-000000000002';
+begin
+  if exists (select 1 from public.user_saved_cities where user_id=v_other)
+      or exists (select 1 from public.user_city_visits where user_id=v_other) then
+    raise exception 'FAIL: another user can read private city status';
+  end if;
+  begin
+    insert into public.user_saved_cities(user_id,city_id) values(v_other,v_other_city)
+      on conflict (user_id,city_id) do nothing;
+    raise exception 'FAIL: another user can write city saves';
+  exception when insufficient_privilege then null; end;
+  begin
+    insert into public.user_city_visits(user_id,city_id) values(v_other,v_other_city)
+      on conflict (user_id,city_id) do nothing;
+    raise exception 'FAIL: another user can record city visits';
+  exception when insufficient_privilege then null; end;
+  delete from public.user_saved_cities where user_id=v_other and city_id=v_city;
+  delete from public.user_city_visits where user_id=v_other and city_id=v_city;
+  insert into public.user_saved_cities(user_id,city_id) values(auth.uid(),v_city)
+    on conflict (user_id,city_id) do nothing;
+  insert into public.user_city_visits(user_id,city_id) values(auth.uid(),v_city)
+    on conflict (user_id,city_id) do nothing;
+  if (select count(*) from public.user_saved_cities) <> 1 or (select count(*) from public.user_city_visits) <> 1 then
+    raise exception 'FAIL: a second member cannot independently save and visit the same city';
+  end if;
+end;
+$$;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',false);
+do $$
+begin
+  if (select count(*) from public.user_saved_cities) <> 1 or (select count(*) from public.user_city_visits) <> 1 then
+    raise exception 'FAIL: a second account changed the first member city status';
+  end if;
+end;
+$$;
+reset role;
+do $$
+begin
+  if has_table_privilege('anon','public.user_saved_cities','SELECT,INSERT,UPDATE,DELETE')
+    or has_table_privilege('anon','public.user_city_visits','SELECT,INSERT,UPDATE,DELETE') then
+    raise exception 'FAIL: anonymous role has a city-status privilege';
+  end if;
+end;
+$$;
+\echo PASS: independent saved-city and private city-visit checks
 \echo PASS: synthetic catalogue fixture regression checks
