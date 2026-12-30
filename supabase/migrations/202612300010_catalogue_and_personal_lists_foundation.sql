@@ -1,0 +1,465 @@
+-- Scratch the City: catalogue governance, collections, saved destinations,
+-- city visits, and private personal experiences.
+--
+-- Existing cities and activities remain available. Existing activities are
+-- published but unverified until an STC administrator reviews them.
+-- This migration only creates the database foundation; it does not change
+-- the application UI or seed an administrator account.
+
+begin;
+
+-- ---------------------------------------------------------------------------
+-- 1. Catalogue publication and verification
+-- ---------------------------------------------------------------------------
+
+alter table public.activities
+  add column publication_status text not null default 'published'
+    check (publication_status in ('draft', 'published', 'archived')),
+  add column verification_status text not null default 'unverified'
+    check (verification_status in ('unverified', 'verified', 'rejected')),
+  add column verified_at timestamptz,
+  add column verified_by uuid references auth.users(id) on delete set null;
+
+create index activities_publication_status_idx
+  on public.activities (publication_status);
+create index activities_verification_status_idx
+  on public.activities (verification_status);
+
+drop policy if exists "Activities are publicly readable" on public.activities;
+create policy "Published activities are publicly readable"
+  on public.activities for select
+  using (publication_status = 'published');
+
+-- ---------------------------------------------------------------------------
+-- 2. Secure catalogue roles
+-- ---------------------------------------------------------------------------
+
+create table public.catalogue_admins (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  created_by uuid references auth.users(id) on delete set null
+);
+
+create table public.catalogue_contributors (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  approved_at timestamptz not null default now(),
+  approved_by uuid not null references auth.users(id) on delete restrict
+);
+
+alter table public.catalogue_admins enable row level security;
+alter table public.catalogue_contributors enable row level security;
+
+create or replace function public.is_catalogue_admin()
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $function$
+  select exists (
+    select 1
+    from public.catalogue_admins ca
+    where ca.user_id = (select auth.uid())
+  );
+$function$;
+
+create or replace function public.is_catalogue_contributor()
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $function$
+  select exists (
+    select 1
+    from public.catalogue_contributors cc
+    where cc.user_id = (select auth.uid())
+  );
+$function$;
+
+revoke all on function public.is_catalogue_admin() from public;
+revoke all on function public.is_catalogue_contributor() from public;
+grant execute on function public.is_catalogue_admin() to authenticated;
+grant execute on function public.is_catalogue_contributor() to authenticated;
+
+-- Role records are not self-service. Initial administrators are bootstrapped
+-- manually by the project owner in the Supabase SQL Editor after this migration.
+grant select on public.catalogue_admins to authenticated;
+create policy "Catalogue administrators can view administrator records"
+  on public.catalogue_admins for select
+  using (public.is_catalogue_admin());
+
+grant select, insert, update, delete on public.catalogue_contributors to authenticated;
+create policy "Catalogue administrators can view contributors"
+  on public.catalogue_contributors for select
+  using (public.is_catalogue_admin());
+create policy "Catalogue administrators can approve contributors"
+  on public.catalogue_contributors for insert
+  with check (public.is_catalogue_admin());
+create policy "Catalogue administrators can update contributors"
+  on public.catalogue_contributors for update
+  using (public.is_catalogue_admin())
+  with check (public.is_catalogue_admin());
+create policy "Catalogue administrators can remove contributors"
+  on public.catalogue_contributors for delete
+  using (public.is_catalogue_admin());
+
+grant insert, update, delete on public.activities to authenticated;
+create policy "Catalogue administrators can create activities"
+  on public.activities for insert
+  with check (public.is_catalogue_admin());
+create policy "Catalogue administrators can update activities"
+  on public.activities for update
+  using (public.is_catalogue_admin())
+  with check (public.is_catalogue_admin());
+create policy "Catalogue administrators can delete activities"
+  on public.activities for delete
+  using (public.is_catalogue_admin());
+
+-- ---------------------------------------------------------------------------
+-- 3. Member submissions and review queue
+-- ---------------------------------------------------------------------------
+
+create table public.catalogue_submissions (
+  id uuid primary key default gen_random_uuid(),
+  submitter_id uuid not null references auth.users(id) on delete cascade,
+  submission_type text not null default 'suggestion'
+    check (submission_type in ('suggestion', 'full_submission')),
+  city_id uuid not null references public.cities(id) on delete restrict,
+  proposed_title text not null check (length(trim(proposed_title)) > 0),
+  proposed_description text,
+  proposed_category text,
+  proposed_image_url text,
+  proposed_address text,
+  proposed_website_url text,
+  proposed_estimated_minutes integer
+    check (proposed_estimated_minutes is null or proposed_estimated_minutes > 0),
+  status text not null default 'pending'
+    check (status in ('pending', 'under_review', 'approved', 'declined', 'withdrawn')),
+  reviewer_id uuid references auth.users(id) on delete set null,
+  reviewed_at timestamptz,
+  review_notes text,
+  resulting_activity_id uuid references public.activities(id) on delete set null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index catalogue_submissions_submitter_idx
+  on public.catalogue_submissions (submitter_id, created_at desc);
+create index catalogue_submissions_review_queue_idx
+  on public.catalogue_submissions (status, created_at);
+
+alter table public.catalogue_submissions enable row level security;
+grant select, insert, update on public.catalogue_submissions to authenticated;
+
+create policy "Members can view their own catalogue submissions"
+  on public.catalogue_submissions for select
+  using (auth.uid() = submitter_id or public.is_catalogue_admin());
+
+create policy "Members can submit suggestions and contributors can submit full entries"
+  on public.catalogue_submissions for insert
+  with check (
+    auth.uid() = submitter_id
+    and (
+      submission_type = 'suggestion'
+      or public.is_catalogue_contributor()
+      or public.is_catalogue_admin()
+    )
+  );
+
+create policy "Catalogue administrators can review submissions"
+  on public.catalogue_submissions for update
+  using (public.is_catalogue_admin())
+  with check (public.is_catalogue_admin());
+
+-- ---------------------------------------------------------------------------
+-- 4. Curated collections
+-- ---------------------------------------------------------------------------
+
+create table public.catalogue_collections (
+  id uuid primary key default gen_random_uuid(),
+  title text not null check (length(trim(title)) > 0),
+  description text,
+  category text,
+  image_url text,
+  publication_status text not null default 'draft'
+    check (publication_status in ('draft', 'published', 'archived')),
+  verification_status text not null default 'unverified'
+    check (verification_status in ('unverified', 'verified', 'rejected')),
+  verified_at timestamptz,
+  verified_by uuid references auth.users(id) on delete set null,
+  created_by uuid references auth.users(id) on delete set null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index catalogue_collections_publication_idx
+  on public.catalogue_collections (publication_status);
+
+create table public.catalogue_collection_activities (
+  collection_id uuid not null references public.catalogue_collections(id) on delete cascade,
+  activity_id uuid not null references public.activities(id) on delete restrict,
+  position integer not null default 0,
+  added_at timestamptz not null default now(),
+  primary key (collection_id, activity_id)
+);
+
+create index catalogue_collection_activities_activity_idx
+  on public.catalogue_collection_activities (activity_id);
+
+alter table public.catalogue_collections enable row level security;
+alter table public.catalogue_collection_activities enable row level security;
+
+grant select, insert, update, delete on public.catalogue_collections to authenticated;
+grant select, insert, update, delete on public.catalogue_collection_activities to authenticated;
+
+create policy "Published collections are publicly readable"
+  on public.catalogue_collections for select
+  using (publication_status = 'published' or public.is_catalogue_admin());
+create policy "Catalogue administrators can create collections"
+  on public.catalogue_collections for insert
+  with check (public.is_catalogue_admin());
+create policy "Catalogue administrators can update collections"
+  on public.catalogue_collections for update
+  using (public.is_catalogue_admin())
+  with check (public.is_catalogue_admin());
+create policy "Catalogue administrators can delete collections"
+  on public.catalogue_collections for delete
+  using (public.is_catalogue_admin());
+
+create policy "Activities in published collections are publicly readable"
+  on public.catalogue_collection_activities for select
+  using (
+    public.is_catalogue_admin()
+    or exists (
+      select 1
+      from public.catalogue_collections c
+      join public.activities a on a.id = catalogue_collection_activities.activity_id
+      where c.id = catalogue_collection_activities.collection_id
+        and c.publication_status = 'published'
+        and a.publication_status = 'published'
+    )
+  );
+create policy "Catalogue administrators can add collection experiences"
+  on public.catalogue_collection_activities for insert
+  with check (public.is_catalogue_admin());
+create policy "Catalogue administrators can reorder collection experiences"
+  on public.catalogue_collection_activities for update
+  using (public.is_catalogue_admin())
+  with check (public.is_catalogue_admin());
+create policy "Catalogue administrators can remove collection experiences"
+  on public.catalogue_collection_activities for delete
+  using (public.is_catalogue_admin());
+
+-- ---------------------------------------------------------------------------
+-- 5. Members can save cities and separately record city visits
+-- ---------------------------------------------------------------------------
+
+create table public.user_saved_cities (
+  user_id uuid not null references auth.users(id) on delete cascade,
+  city_id uuid not null references public.cities(id) on delete cascade,
+  saved_at timestamptz not null default now(),
+  primary key (user_id, city_id)
+);
+
+create index user_saved_cities_city_idx on public.user_saved_cities (city_id);
+
+create table public.user_city_visits (
+  user_id uuid not null references auth.users(id) on delete cascade,
+  city_id uuid not null references public.cities(id) on delete cascade,
+  visited_at timestamptz not null default now(),
+  notes text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  primary key (user_id, city_id)
+);
+
+create index user_city_visits_city_idx on public.user_city_visits (city_id);
+
+alter table public.user_saved_cities enable row level security;
+alter table public.user_city_visits enable row level security;
+
+grant select, insert, delete on public.user_saved_cities to authenticated;
+grant select, insert, update, delete on public.user_city_visits to authenticated;
+
+create policy "Members can view their saved cities"
+  on public.user_saved_cities for select using (auth.uid() = user_id);
+create policy "Members can save cities"
+  on public.user_saved_cities for insert with check (auth.uid() = user_id);
+create policy "Members can unsave their cities"
+  on public.user_saved_cities for delete using (auth.uid() = user_id);
+
+create policy "Members can view their city visits"
+  on public.user_city_visits for select using (auth.uid() = user_id);
+create policy "Members can record city visits"
+  on public.user_city_visits for insert with check (auth.uid() = user_id);
+create policy "Members can update their city visits"
+  on public.user_city_visits for update
+  using (auth.uid() = user_id)
+  with check (auth.uid() = user_id);
+create policy "Members can remove their city visits"
+  on public.user_city_visits for delete using (auth.uid() = user_id);
+
+-- ---------------------------------------------------------------------------
+-- 6. Members can save collections independently of their individual items
+-- ---------------------------------------------------------------------------
+
+create table public.user_saved_collections (
+  user_id uuid not null references auth.users(id) on delete cascade,
+  collection_id uuid not null references public.catalogue_collections(id) on delete cascade,
+  saved_at timestamptz not null default now(),
+  completed_at timestamptz,
+  completed_item_count integer,
+  primary key (user_id, collection_id),
+  constraint saved_collection_completion_snapshot_valid check (
+    (completed_at is null and completed_item_count is null)
+    or (completed_at is not null and completed_item_count > 0)
+  )
+);
+
+create index user_saved_collections_collection_idx
+  on public.user_saved_collections (collection_id);
+
+alter table public.user_saved_collections enable row level security;
+grant select, insert, delete on public.user_saved_collections to authenticated;
+
+create policy "Members can view their saved collections"
+  on public.user_saved_collections for select using (auth.uid() = user_id);
+create policy "Members can save published collections"
+  on public.user_saved_collections for insert
+  with check (
+    auth.uid() = user_id
+    and exists (
+      select 1 from public.catalogue_collections c
+      where c.id = collection_id
+        and c.publication_status = 'published'
+    )
+  );
+create policy "Members can remove their saved collections"
+  on public.user_saved_collections for delete using (auth.uid() = user_id);
+
+-- Collection completion is an explicit confirmation. It is permitted only
+-- when every currently included, published experience is in the member's
+-- completions. The item count is retained as an achievement snapshot if the
+-- collection is edited later.
+create or replace function public.confirm_collection_completion(p_collection_id uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $function$
+declare
+  v_user_id uuid := auth.uid();
+  v_total integer;
+  v_completed integer;
+begin
+  if v_user_id is null then
+    raise exception 'You must be signed in to complete a collection.';
+  end if;
+
+  if not exists (
+    select 1
+    from public.user_saved_collections usc
+    where usc.user_id = v_user_id
+      and usc.collection_id = p_collection_id
+  ) then
+    raise exception 'Save this collection to My List before completing it.';
+  end if;
+
+  if not exists (
+    select 1
+    from public.catalogue_collections c
+    where c.id = p_collection_id
+      and c.publication_status = 'published'
+  ) then
+    raise exception 'This collection is not currently available.';
+  end if;
+
+  select count(*)::integer
+    into v_total
+  from public.catalogue_collection_activities cca
+  join public.activities a on a.id = cca.activity_id
+  where cca.collection_id = p_collection_id
+    and a.publication_status = 'published';
+
+  if v_total = 0 then
+    raise exception 'This collection does not have any published experiences yet.';
+  end if;
+
+  select count(*)::integer
+    into v_completed
+  from public.catalogue_collection_activities cca
+  join public.activities a on a.id = cca.activity_id
+  join public.completions co
+    on co.activity_id = a.id
+   and co.user_id = v_user_id
+  where cca.collection_id = p_collection_id
+    and a.publication_status = 'published';
+
+  if v_completed <> v_total then
+    raise exception 'Complete every experience in this collection before confirming it.';
+  end if;
+
+  update public.user_saved_collections
+  set completed_at = coalesce(completed_at, now()),
+      completed_item_count = coalesce(completed_item_count, v_total)
+  where user_id = v_user_id
+    and collection_id = p_collection_id;
+
+  return jsonb_build_object(
+    'success', true,
+    'completed_at', (
+      select usc.completed_at
+      from public.user_saved_collections usc
+      where usc.user_id = v_user_id
+        and usc.collection_id = p_collection_id
+    ),
+    'completed_item_count', v_total
+  );
+end;
+$function$;
+
+revoke all on function public.confirm_collection_completion(uuid) from public;
+grant execute on function public.confirm_collection_completion(uuid) to authenticated;
+
+-- ---------------------------------------------------------------------------
+-- 7. Private personal experiences / side quests
+-- ---------------------------------------------------------------------------
+
+create table public.personal_experiences (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  title text not null check (length(trim(title)) > 0),
+  description text,
+  category text,
+  status text not null default 'planned'
+    check (status in ('planned', 'completed')),
+  completed_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  constraint personal_experience_completion_consistent check (
+    (status = 'planned' and completed_at is null)
+    or (status = 'completed' and completed_at is not null)
+  )
+);
+
+create index personal_experiences_user_idx
+  on public.personal_experiences (user_id, created_at desc);
+
+alter table public.personal_experiences enable row level security;
+grant select, insert, update, delete on public.personal_experiences to authenticated;
+
+create policy "Members can view their private personal experiences"
+  on public.personal_experiences for select using (auth.uid() = user_id);
+create policy "Members can create their personal experiences"
+  on public.personal_experiences for insert with check (auth.uid() = user_id);
+create policy "Members can update their personal experiences"
+  on public.personal_experiences for update
+  using (auth.uid() = user_id)
+  with check (auth.uid() = user_id);
+create policy "Members can delete their personal experiences"
+  on public.personal_experiences for delete using (auth.uid() = user_id);
+
+notify pgrst, 'reload schema';
+
+commit;
