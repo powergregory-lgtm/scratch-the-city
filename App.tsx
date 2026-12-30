@@ -1341,31 +1341,20 @@ export default function App() {
   }
 
   useEffect(() => {
-    if (tab !== 'Community' || !session?.user || !supabase) return;
+    if ((tab !== 'Community' && tab !== 'Profile') || !session?.user || !supabase) return;
     let active = true;
     async function loadCommunityFeed() {
       setFeedLoading(true);
       setFeedError('');
-      const result = await supabase!
+      let query = supabase!
         .from('community_posts')
         .select('id, author_id, post_type, title, body, image_path, visibility, created_at')
-        .order('created_at', { ascending: false })
-        .limit(50);
+        .order('created_at', { ascending: false });
+      if (tab === 'Profile') query = query.eq('author_id', session!.user.id);
+      else query = query.limit(50);
+      const result = await query;
       if (result.error) throw result.error;
-      let rows = result.data || [];
-      if (communityTargetPostId) {
-        let targetPost = rows.find((row: any) => row.id === communityTargetPostId);
-        if (!targetPost) {
-          const targetResult = await supabase!
-            .from('community_posts')
-            .select('id, author_id, post_type, title, body, image_path, visibility, created_at')
-            .eq('id', communityTargetPostId)
-            .maybeSingle();
-          if (targetResult.error) throw targetResult.error;
-          targetPost = targetResult.data;
-        }
-        if (targetPost) rows = [targetPost, ...rows.filter((row: any) => row.id !== communityTargetPostId)];
-      }
+      const rows = result.data || [];
       const authorIds = [...new Set(rows.map((row: any) => row.author_id))];
       const likesResult = rows.length
         ? await supabase!.from('community_post_likes').select('post_id, user_id').in('post_id', rows.map((row: any) => row.id))
@@ -1431,7 +1420,7 @@ export default function App() {
       if (active) { setFeedError(error instanceof Error ? error.message : 'Could not load the community feed.'); setFeedLoading(false); }
     });
     return () => { active = false; };
-  }, [tab, session, communityFeedRefresh, communityTargetPostId]);
+  }, [tab, session, communityFeedRefresh]);
   useEffect(() => {
     if ((tab !== 'Profile' && screen !== 'activity') || !session?.user || !supabase) return;
     let active = true;
@@ -1994,7 +1983,7 @@ export default function App() {
                 setNotificationScreen(false); setMessagesScreen(false); setViewedProfileId(null); setViewedProfile(null);
                 setActiveTravelPlan(null); setMyListSection('plans'); setFocusedPlanInvitationId(notice.travelPlanMemberId); setTravelPlanRefresh((value) => value + 1); setTab('My Lists');
               } else if (notice.notificationType === 'community_comment' || notice.notificationType === 'community_like') {
-                setNotificationScreen(false); setViewedProfileId(null); setViewedProfile(null); setTab('Community');
+                setNotificationScreen(false); setMessagesScreen(false); setViewedProfileId(null); setViewedProfile(null); setSettingsScreen(false); setScreen('home'); setTab('Profile');
                 if (notice.postId) {
                   setCommunityTargetPostId(notice.postId);
                   if (notice.notificationType === 'community_comment') { setExpandedCommentsPostId(notice.postId); void loadCommunityComments(notice.postId); }
@@ -2469,6 +2458,23 @@ export default function App() {
               <Text style={s.tag}>COMMUNITY VISIBILITY</Text>
               <Text style={s.profileCopy}>Your profile is private by default. Turn this on to let other explorers find and follow you. Your memories and wishlist remain private.</Text>
               <TouchableOpacity style={[s.profileSaveButton, {alignSelf:'flex-start', marginTop:12}]} onPress={toggleProfileVisibility}><Text style={s.profileSaveText}>{profilePublic ? '✓ Public profile · Tap to make private' : 'Make my profile public'}</Text></TouchableOpacity>
+            </View>
+            <View style={s.profileSection}>
+              <View style={s.profileSectionHeading}><View><Text style={s.sectionTitle}>My Community Posts</Text><Text style={s.sub}>Your stories and conversations, in chronological order.</Text></View><Text style={s.profileSectionCount}>{communityFeed.length} POSTS</Text></View>
+              {feedLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading your posts…</Text></View> : feedError ? <Text style={s.catalogueError}>{feedError}</Text> : communityFeed.length === 0 ? <View style={s.profileEmptyCard}><Text style={s.profileEmptyIcon}>✦</Text><Text style={s.profileEmptyTitle}>Your posts will live here</Text><Text style={s.profileCopy}>When you share something with the Community, you'll be able to manage it and follow the conversation here.</Text></View> : communityFeed.map((post) => <View key={post.id} style={[s.profileCard,{padding:13,borderWidth:communityTargetPostId===post.id?2:1,borderColor:communityTargetPostId===post.id?'#C96E4F':'#EAE6DE'}]}>
+                <View style={{flexDirection:'row',justifyContent:'flex-end',gap:14,marginBottom:4}}><TouchableOpacity onPress={() => startEditingCommunityPost(post)} style={{paddingVertical:3,paddingHorizontal:5}}><Text style={{fontSize:9,fontWeight:'800',color:'#39758A'}}>Edit post</Text></TouchableOpacity><TouchableOpacity onPress={() => setCommunityDeleteConfirmation({type:'post',post})} style={{paddingVertical:3,paddingHorizontal:5}}><Text style={{fontSize:9,fontWeight:'800',color:'#A45F48'}}>Delete post</Text></TouchableOpacity></View>
+                <View style={{flexDirection:'row',alignItems:'center',gap:9,marginBottom:10}}>{post.avatarUrl ? <Image source={{uri:post.avatarUrl}} style={s.activityIcon} /> : <View style={s.activityIcon}><Text style={{fontSize:22}}>✦</Text></View>}<View style={{flex:1}}><Text style={s.activityTitle}>{post.authorName}</Text><Text style={s.profileEmail}>{new Date(post.createdAt).toLocaleString()} · {post.visibility==='private'?'Only me':post.visibility==='followers'?'Followers':'Public'}</Text></View></View>
+                <View style={{flexDirection:'row',gap:12,alignItems:'flex-start'}}>{post.imageUrl ? <Image source={{uri:post.imageUrl}} style={{width:76,height:76,borderRadius:11,backgroundColor:'#EEEAE3'}} /> : <View style={{width:76,height:76,borderRadius:11,backgroundColor:'#EAF0EB',alignItems:'center',justifyContent:'center'}}><Text style={{fontSize:28}}>{post.postType==='upcoming_adventure'?'🧭':post.postType==='completed_experience'?'✦':post.postType==='recommendation'?'📍':post.postType==='discovery'?'🔎':post.postType==='inspired_by'?'✨':'🌍'}</Text></View>}<View style={{flex:1}}><Text style={s.tag}>{post.postType==='completed_experience'?"I'VE DONE THIS":post.postType==='upcoming_adventure'?'ON MY LIST':post.postType==='discovery'?'MY DISCOVERY':post.postType==='recommendation'?'RECOMMENDATION':post.postType==='inspired_by'?'INSPIRED BY':'MY ADVENTURE'}</Text>
+                  {editingCommunityPostId===post.id ? <><TextInput value={communityPostEditTitle} onChangeText={setCommunityPostEditTitle} placeholder="Post title (optional)" maxLength={100} style={[s.input,{marginTop:7,fontSize:11}]} /><TextInput value={communityPostEditBody} onChangeText={setCommunityPostEditBody} placeholder="Share your story…" multiline maxLength={3000} style={[s.input,{minHeight:90,textAlignVertical:'top',marginTop:7,fontSize:11}]} />{!!communityEditError && <Text style={s.catalogueError}>{communityEditError}</Text>}<View style={{flexDirection:'row',gap:8,marginTop:8}}><TouchableOpacity onPress={() => void saveCommunityPost(post)} disabled={!communityPostEditBody.trim()||communityPostEditBusy} style={{backgroundColor:'#263B35',borderRadius:9,paddingVertical:8,paddingHorizontal:12}}><Text style={{fontSize:9,fontWeight:'900',color:'#FFF9F1'}}>{communityPostEditBusy?'Saving…':'Save'}</Text></TouchableOpacity><TouchableOpacity onPress={() => {setEditingCommunityPostId(null);setCommunityEditError('');}}><Text style={{fontSize:9,fontWeight:'800',color:'#8A7568',padding:8}}>Cancel</Text></TouchableOpacity></View></> : <>{!!post.title && <Text style={s.activityTitle}>{post.title}</Text>}<Text style={{color:'#555A53',fontSize:11,lineHeight:17,marginTop:5}}>{post.body}</Text></>}
+                </View></View>
+                <View style={{flexDirection:'row',alignItems:'center',gap:18,borderTopWidth:1,borderTopColor:'#F0EDE7',marginTop:13,paddingTop:10}}>
+                  <TouchableOpacity onPress={() => void toggleCommunityPostLike(post)} disabled={communityLikeBusyId===post.id} style={{flexDirection:'row',alignItems:'center',gap:6,paddingVertical:4}}><Text style={{fontSize:16,color:post.likedByMe?'#C96E4F':'#7A8179'}}>{post.likedByMe?'♥':'♡'}</Text><Text style={{fontSize:10,fontWeight:'800',color:post.likedByMe?'#C96E4F':'#68736F'}}>{communityLikeBusyId===post.id?'…':post.likesCount===1?'1 like':post.likesCount+' likes'}</Text></TouchableOpacity>
+                  <TouchableOpacity onPress={() => void toggleCommunityComments(post.id)} style={{flexDirection:'row',alignItems:'center',gap:6,paddingVertical:4}}><Text style={{fontSize:14,color:expandedCommentsPostId===post.id?'#C96E4F':'#7A8179'}}>▢</Text><Text style={{fontSize:10,fontWeight:'800',color:expandedCommentsPostId===post.id?'#C96E4F':'#68736F'}}>{expandedCommentsPostId===post.id?'Hide comments':post.commentsCount===1?'1 comment':post.commentsCount+' comments'}</Text></TouchableOpacity>
+                </View>
+                {expandedCommentsPostId===post.id && <View style={{backgroundColor:'#F8F7F3',borderRadius:12,padding:11,marginTop:8}}>{communityCommentsLoading===post.id ? <ActivityIndicator color="#C96E4F" /> : (communityComments[post.id]||[]).length===0 ? <Text style={{fontSize:10,color:'#7A8179',marginBottom:9}}>Be the first to leave a comment.</Text> : (communityComments[post.id]||[]).map((comment)=><View key={comment.id} style={{marginBottom:10}}><View style={{flexDirection:'row',justifyContent:'space-between',gap:8}}><Text style={{fontSize:10,fontWeight:'900',color:'#263B35',flex:1}}>{comment.authorName}</Text><Text style={{fontSize:8,color:'#898C85'}}>{new Date(comment.createdAt).toLocaleString()}</Text></View><Text style={{fontSize:11,lineHeight:16,color:comment.deletedAt?'#898C85':'#555A53',marginTop:3,fontStyle:comment.deletedAt?'italic':'normal'}}>{comment.deletedAt?'Comment deleted':comment.body}</Text>{!comment.deletedAt && new Date(comment.updatedAt).getTime()>new Date(comment.createdAt).getTime()+1000 && <Text style={{fontSize:8,color:'#969991',marginTop:3}}>Edited · {new Date(comment.updatedAt).toLocaleString()}</Text>}{!comment.deletedAt && comment.authorId===session?.user?.id && <View style={{flexDirection:'row',gap:12}}><TouchableOpacity onPress={() => startEditingCommunityComment(comment)}><Text style={{fontSize:9,fontWeight:'800',color:'#39758A',paddingVertical:5}}>Edit</Text></TouchableOpacity><TouchableOpacity onPress={() => setCommunityDeleteConfirmation({type:'comment',postId:post.id,commentId:comment.id})}><Text style={{fontSize:9,fontWeight:'800',color:'#A45F48',paddingVertical:5}}>Delete</Text></TouchableOpacity></View>}</View>)}
+                  <View style={{flexDirection:'row',alignItems:'center',gap:7,marginTop:4}}><TextInput value={communityCommentDraft} onChangeText={setCommunityCommentDraft} placeholder="Write a comment…" maxLength={1000} style={[s.input,{flex:1,minHeight:39,paddingVertical:9,marginBottom:0,fontSize:11}]} /><TouchableOpacity onPress={() => void submitCommunityComment(post.id)} disabled={!communityCommentDraft.trim()||communityCommentBusy} style={{backgroundColor:'#263B35',borderRadius:10,paddingHorizontal:12,paddingVertical:11}}><Text style={{fontSize:10,fontWeight:'900',color:'#FFF9F1'}}>{communityCommentBusy?'…':'Send'}</Text></TouchableOpacity></View>
+                </View>}
+              </View>)}
             </View>
             <View style={s.progressCard}>
               <View style={s.profileLevelHeader}>
