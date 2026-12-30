@@ -670,11 +670,36 @@ export default function App() {
     setTimePicker(null);
   }
 
+  function getTravelPlanDeletionBlockMessage(items = travelPlanItems) {
+    if (items.length === 0) return null;
+    const counts = new Map<string, number>();
+    items.forEach((item) => {
+      const key = item.area_id || 'unassigned';
+      counts.set(key, (counts.get(key) || 0) + 1);
+    });
+    const details = Array.from(counts.entries()).map(([areaId, count]) => {
+      const area = travelPlanAreas.find((entry) => entry.id === areaId);
+      return `• ${area?.name || (areaId === 'unassigned' ? 'Unassigned experiences' : 'Neighbourhood')}: ${count} ${count === 1 ? 'idea' : 'ideas'}`;
+    });
+    return `This Travel Plan still contains ideas. Remove all planned ideas from their neighbourhoods before deleting the trip.\\n\\n${details.join('\\n')}`;
+  }
+
   async function deleteTravelPlan() {
-    if (!supabase || !activeTravelPlan || !session?.user || activeTravelPlan.owner_id !== session.user.id || deletingTravelPlan) return;
+    if (!supabase || !activeTravelPlan || !session?.user || activeTravelPlan.owner_id !== session.user.id || deletingTravelPlan || travelPlanDetailLoading) return;
     setDeletingTravelPlan(true);
     setTravelPlansError('');
     try {
+      const { data: remainingItems, error: itemsError } = await supabase.from('travel_plan_activities').select('id, area_id').eq('plan_id', activeTravelPlan.id);
+      if (itemsError) throw itemsError;
+      const blockMessage = getTravelPlanDeletionBlockMessage((remainingItems || []).map((item) => ({...item, activity_id:'', planned_date:null, planned_time:null, position:0})));
+      if (blockMessage) {
+        if (Platform.OS === 'web') {
+          if (typeof window !== 'undefined') window.alert(blockMessage);
+        } else {
+          Alert.alert('Travel Plan not empty', blockMessage);
+        }
+        return;
+      }
       const { error } = await supabase.from('travel_plans').delete().eq('id', activeTravelPlan.id).eq('owner_id', session.user.id);
       if (error) throw error;
       setTravelPlans((plans) => plans.filter((plan) => plan.id !== activeTravelPlan.id));
@@ -696,8 +721,17 @@ export default function App() {
   }
 
   function confirmDeleteTravelPlan() {
-    if (!activeTravelPlan || !session?.user || activeTravelPlan.owner_id !== session.user.id || deletingTravelPlan) return;
-    const message = `“${activeTravelPlan.name}” and all its neighbourhoods and planned experiences will be permanently deleted. Saved ideas will remain in My Ideas.`;
+    if (!activeTravelPlan || !session?.user || activeTravelPlan.owner_id !== session.user.id || deletingTravelPlan || travelPlanDetailLoading) return;
+    const blockMessage = getTravelPlanDeletionBlockMessage();
+    if (blockMessage) {
+      if (Platform.OS === 'web') {
+        if (typeof window !== 'undefined') window.alert(blockMessage);
+      } else {
+        Alert.alert('Travel Plan not empty', blockMessage);
+      }
+      return;
+    }
+    const message = `“${activeTravelPlan.name}” will be permanently deleted. Saved ideas will remain in My Ideas.`;
     if (Platform.OS === 'web') {
       if (typeof window !== 'undefined' && window.confirm(`Delete this Travel Plan?\\n\\nThis cannot be undone.\\n\\n${message}`)) void deleteTravelPlan();
       return;
