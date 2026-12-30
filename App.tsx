@@ -510,7 +510,24 @@ export default function App() {
     setTravelPlansError('');
     const { error } = await supabase.from('travel_plan_activities').update({ planned_date: plannedDate }).eq('id', itemId).eq('plan_id', activeTravelPlan.id);
     if (error) { setTravelPlansError(error.message); return; }
-    setTravelPlanItems((current) => current.map((item) => item.id === itemId ? { ...item, planned_date: plannedDate } : item));
+    const updatedItems = travelPlanItems.map((item) => item.id === itemId ? { ...item, planned_date: plannedDate } : item);
+    if (plannedDate) {
+      const dayItems = updatedItems.filter((item) => item.planned_date === plannedDate).sort((a,b) => a.position - b.position);
+      const timedSlots = dayItems.map((item,index) => item.planned_time ? index : -1).filter((index) => index >= 0);
+      const timedItems = dayItems.filter((item) => item.planned_time).sort((a,b) => (a.planned_time || '').localeCompare(b.planned_time || '') || a.position - b.position);
+      timedSlots.forEach((slot,index) => { dayItems[slot] = timedItems[index]; });
+      const ordered = dayItems.map((item,index) => ({...item,position:index}));
+      for (let index = 0; index < ordered.length; index++) {
+        const { error: positionError } = await supabase.from('travel_plan_activities').update({ position: 100000 + index }).eq('id', ordered[index].id).eq('plan_id', activeTravelPlan.id);
+        if (positionError) { setTravelPlansError(positionError.message); return; }
+      }
+      for (let index = 0; index < ordered.length; index++) {
+        const { error: positionError } = await supabase.from('travel_plan_activities').update({ position: index }).eq('id', ordered[index].id).eq('plan_id', activeTravelPlan.id);
+        if (positionError) { setTravelPlansError(positionError.message); return; }
+      }
+      const positions = new Map(ordered.map((item) => [item.id,item.position]));
+      setTravelPlanItems(updatedItems.map((item) => positions.has(item.id) ? {...item,position:positions.get(item.id)!} : item));
+    } else setTravelPlanItems(updatedItems);
     setOpenDatePickerItemId(null);
   }
 
