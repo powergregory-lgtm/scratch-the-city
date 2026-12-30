@@ -10,7 +10,8 @@ alter table public.notifications
 
 alter table public.notifications
   add column if not exists plan_id uuid references public.travel_plans(id) on delete cascade,
-  add column if not exists travel_plan_member_id uuid references public.travel_plan_members(id) on delete cascade;
+  add column if not exists travel_plan_member_id uuid references public.travel_plan_members(id) on delete cascade,
+  add column if not exists plan_name text;
 
 create index if not exists notifications_travel_plan_member_idx
   on public.notifications (travel_plan_member_id)
@@ -23,19 +24,25 @@ security definer
 set search_path = public
 as $$
 begin
+  select p.name into invited_plan_name
+  from public.travel_plans p
+  where p.id = new.plan_id;
+
   insert into public.notifications (
     recipient_id,
     actor_id,
     notification_type,
     plan_id,
-    travel_plan_member_id
+    travel_plan_member_id,
+    plan_name
   )
   values (
     new.user_id,
     new.invited_by,
     'travel_plan_invitation',
     new.plan_id,
-    new.id
+    new.id,
+    coalesce(invited_plan_name, 'Shared Travel Plan')
   );
 
   return new;
