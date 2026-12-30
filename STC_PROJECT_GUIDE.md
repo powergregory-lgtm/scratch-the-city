@@ -1,0 +1,226 @@
+# Scratch the City — Living Project Guide
+
+**Established:** 30 December 2026  
+**Working repository:** `powergregory-lgtm/scratch-the-city`  
+**Working branch:** `feature/personal-travel-plans`  
+**Status:** Core foundations in development; catalogue foundation migration prepared, not applied to the main database.
+
+This guide is the shared reference for product decisions, technical context and the next development step. It is intended to survive changes of chat, model and developer. It consolidates the project context available from earlier conversations and repository inspection; it is not a verbatim transcript of every conversation. Working features below are based on prior implementation and the founder's reported testing unless explicitly stated otherwise. Do not mistake a proposed feature, a committed SQL file, or a successful TypeScript check for a deployed and tested feature.
+
+## 1. Purpose and non-negotiable principles
+
+Scratch the City (STC) is a social experience-discovery and bucket-list platform. It helps people discover cities, local adventures and themed challenges, plan what they want to do, scratch off experiences, capture memories and inspire others.
+
+**Inspire and compel people to do more, see more, live more.**
+
+- Experiences first, commerce second, inspiration always.
+- Discovery should make someone want to go out and experience something, not merely consume content or buy a product.
+- Sponsors are welcome when they genuinely improve discovery or add inspiration. Do not let paid placements overwhelm real experiences, editorial integrity or community stories.
+- Make everyday local adventures as meaningful as major international trips.
+- Keep private personal aspirations private unless their owner chooses to share.
+- Make saving an inspiring idea effortless wherever it appears.
+- Build the foundations carefully before polishing or launching. The founder has pursued this idea for about ten years through Wix, Figma and now a working application.
+
+## 2. Launch strategy
+
+Follow this order, rather than rushing toward public release:
+
+1. **Core functionality and foundations** — data model, permissions, catalogue, discovery, personal lists, social and planning flows; preserve what already works.
+2. **Visual identity and presentation** — a significant design pass once core interactions are stable, responsive testing and accessible presentation.
+3. **Legal and IP review** — inventory assets, imagery, branding, source material, licences, borrowed design elements, terms, privacy and content moderation; resolve issues before launch.
+4. **Beta launch** — invite a controlled community to test real behaviour, gather feedback and seed quality content.
+5. **Public launch and ongoing growth** — permanent website; mobile experience and expansion as appropriate.
+
+Do not treat the present development interface as the final design. The desired direction is modern coastal: teal/aqua with warmer accents, imagery leading, polished and inviting rather than text-heavy.
+
+## 3. Technical orientation
+
+| Area | Current approach |
+|---|---|
+| Source control | GitHub repository above; Codespaces development; current work on feature/personal-travel-plans |
+| Application | Expo, React Native, React Native Web, TypeScript; major existing UI logic in App.tsx |
+| Backend | Supabase PostgreSQL, authentication, row-level security (RLS), storage and database functions |
+| Local development | Chromebook via Codespaces and Expo web; iPhone and iPad available for device testing |
+| Deployment | Development web preview today; permanent web presence is the goal |
+| Database environments | Founder currently has only the main Supabase project; no separate test database confirmed |
+
+Useful Codespaces commands (from the repository root):
+
+```bash
+git status
+git branch --show-current
+git pull
+npx tsc --noEmit
+npx expo start --web
+```
+
+The web preview port is determined by Expo (8083 has been used before). The app historically uses `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY` through the local environment. Never put private credentials or privileged database/service keys into this guide, source code, or chat. Do not overwrite the founder's uncommitted work.
+
+Existing database building blocks include profiles, cities, activities, user lists and list activities, completions, follows, notifications, messages, travel plans and their membership/items, Community posts/likes/comments, points/badges and memory-photo storage. Inspect current source and applied schema before changing any of them; the repository and database can be at different migration stages.
+
+## 4. Product areas and progress
+
+### Explore — the discovery engine
+
+- Discover individual experiences, cities, and eventually curated collections.
+- **Up Your Alley:** eight varied recommendations across locations and categories; carousel with touch and mouse dragging, automatic advance about every 6–7 seconds, stopping when manually interacted with.
+- **In Your Area:** local experiences and events (concerts, sports, community activities), a separate swipeable area; cards may feature a short selection of items. Desktop sections can sit side by side.
+- Strong imagery and a considered border/visual treatment are part of the presentation direction. Final design pass is later.
+- **Agreed next improvement:** save/unsave from Explore immediately, without leaving the page. The bucket icon turns gold when saved. Offer a separate See More action or overlay for details, descriptions and additional photos.
+- Saving to My Ideas is not the same as liking a Community post.
+
+### My List / My Ideas, memories and profile
+
+- A member can save individual catalogue experiences, entire cities and entire collections independently.
+- My Ideas is the personal idea list; use canonical experience identities rather than creating duplicates when saved in multiple contexts.
+- My List grouping should support geographical views (continent/country) and distance; interest/category grouping is an area for further development.
+- Distance is optional: a manually chosen home city, private, removable/changeable at any time. Calculate from city centres; no GPS tracking; do not publicly expose the member's home city.
+- Completing an experience creates a scratch/memory with photo, story, rating and the existing completion/reward workflow. Completions remain the shared source of truth for progress.
+- Memories are not a main navigation destination; preserve memory/photo rewards and the ability to share the story to Community.
+- Profile includes public/private settings, followers/following, the avatar menu (profile/settings/sign out), and My Community Posts. Profile highlights, top-three wishlist items, cities/countries and badges are part of the profile direction; verify current implementation before calling every profile enhancement finished.
+
+### Community — the social heartbeat
+
+The identity is **“The world is waiting.”** It is a place to catch up with fellow explorers and discover inspiration, not a sales feed.
+
+- “From your community” shows real stories and completed-experience posts in chronological order. “A little inspiration” supports discovery.
+- Top Traveller, Local Legends and Globe Trotters are desired future discovery/community features.
+- Current working baseline, previously tested: share an adventure, public/follower visibility, follow/unfollow, feed and profile posts, likes, comments, collapsed comments, edit indication and timestamps, post/comment deletion.
+- Notifications for likes and comments take the recipient to the relevant post on their profile rather than moving that post to the top of the chronological Community feed.
+- Do not disturb these working behaviours when adding catalogue links.
+
+**Approved linking rule: one post = one automatically linked catalogue experience, where applicable.**
+
+| Sharing source | Expected behaviour |
+|---|---|
+| Approved catalogue experience | Carry the actual experience ID automatically into the post. No search or pick list. |
+| General Community story | No experience link unless sharing an experience directly. |
+| Personal side quest | Optional personal story; not a public catalogue item and not saveable by other users. |
+| Future multi-stop/road-trip posts | Introduce an optional experience pick list when multiple linked experiences are actually supported. |
+
+On a linked catalogue post, show the existing canonical experience and the bucket icon. Other members can add it directly to My Ideas; update the icon to gold when saved. The current post schema already has an activity reference, and prior review found a completion-sharing path carrying it. Confirm all creation paths and feed/profile queries actually carry the correct identifier before implementing the UI. Existing unlinked posts need to keep working. Do not create a catalogue activity from arbitrary post text.
+
+### Social accounts and notifications
+
+Prior two-account checks confirmed authentication/account switching, follows, profile privacy, in-app messages and notifications, the message/envelope notification indicator, Enter-to-send, mark all notifications as read, and the top-right account avatar/menu. Push notifications are a later milestone. Preserve privacy and author permissions in addition to visible UI behaviour.
+
+### Travel Plans — collaborative planning
+
+A plan is a named trip or destination, containing neighbourhoods/areas and experiences, with an optional Plan by Day view.
+
+- Create and rename plans/areas, add ideas from My Ideas, set dates through a mini-calendar, optionally set hour/minute and AM/PM.
+- Timed items order naturally in Plan by Day. Untimed ideas are allowed; support sensible placement among timed items.
+- Drag-and-drop ordering, collapsible neighbourhoods and days, and editing times both in Ideas and Plan by Day.
+- Allow the owner to invite another member by username; create an in-app notification and acceptance workflow. Accepted members can contribute and reorganise ideas without requiring approval for every change.
+- Owner controls membership, invitations and destructive plan actions. Removing another member's experience should notify that contributor; removing it from a trip must not remove it from their personal list. Verify the notification on removal during testing.
+- Keep confirmation/non-empty safeguards for destructive actions. Test consistency across accounts after changes.
+- Prior two-account testing confirmed sharing, adding, ordering and time updates. Preserve these features; verify exact current deletion permissions in source.
+- Later: shareable/profile travel plans, improved group privacy for people who prefer a private profile, push notifications.
+
+## 5. Catalogue and personal-list decisions (approved design)
+
+### A. Canonical city-linked experiences
+
+Every public catalogue experience belongs to a real city/destination. Do not create placeholder or pretend cities for global challenges. Multiple people may suggest the Eiffel Tower, but STC should curate one canonical entry for the relevant experience in Paris, rather than approving unlimited duplicates. Review potential duplicates by city, title, venue and intent; distinct experiences may legitimately exist at the same landmark.
+
+- Regular members can suggest catalogue items; approved contributors can prepare fuller submissions.
+- STC administrators review, approve, publish and verify catalogue content. No self-approved submissions or self-granted contributor/admin privileges.
+- Keep submission workflow and public catalogue separate. Submission approval can point to an existing entry rather than creating another.
+- Publication and verification are distinct. Existing activities should remain published and usable but unverified until reviewed; never award a verification badge just because they existed before the migration.
+- Introduce seasonal, limited-time, special-event and other editorial categories later. A place-specific seasonal item should remain associated with its city.
+- Routine catalogue removal is **archival rather than permanent deletion**. Protect member memories, completed experiences, saved ideas, Community links, collection progress and travel plans. Permanent deletion is exceptional, restricted and dependent on a controlled dependency/impact check. No normal administrator action should silently cascade away members' history.
+
+### B. Saving a city and city visits
+
+Members may save Paris itself and also save specific Paris experiences. Saving or removing the city must not automatically save or remove all of its experiences. A member may record **Visited** even if they did none or only some of the city's experiences. Saving, visiting and completing are independent concepts.
+
+A **Completed!** state for completing a city list is an agreed goal. Before implementing the exact completion rule, establish which list is measured (the curated city list or a selected personal subset), what happens when its contents change, and how archived or seasonal items count. Do not equate visiting a city with completing its list.
+
+### C. Collections are separate, first-class objects
+
+Examples: “Visit all MLB ballparks” or a curated set of prestigious golf courses.
+
+- Each individual ballpark or other experience belongs to its real destination.
+- A collection groups existing canonical experiences across cities; it is not itself a fake city.
+- Collections have their own editorial approval/verification/publication, description and item order.
+- Save a collection to My List independently of saving its items. Do not bulk-add everything automatically.
+- Progress uses the member's existing individual completions, even if an experience was completed before the collection was saved or via another list.
+- When all eligible items are complete, offer explicit completion confirmation and keep an achievement snapshot so later editorial changes do not erase the member's achievement. Specify how archival and changing collection content affect progress before release.
+
+### D. Personal goals / side quests
+
+Personal experiences are private by default. Examples: 100 sit-ups, hike daily for a year, or another personal aspiration.
+
+- A member can create, manage and complete their own goal without sharing it.
+- They may optionally share at creation or later with a chosen Community audience.
+- Sharing is a story about the person's goal, not a request to create a public catalogue experience.
+- Other users cannot use a public bucket icon to add someone else's personal goal to their catalogue-based My Ideas.
+- Stopping sharing or deleting the associated Community post must not delete the personal goal.
+- If the idea belongs in the public catalogue, it goes through the separately reviewed submission process.
+- The owner retains control of their private goal; a shared story must not expose private-only data.
+
+## 6. Current development checkpoint: catalogue foundation
+
+**Repository file:** [202612300010_catalogue_and_personal_lists_foundation.sql](supabase/migrations/202612300010_catalogue_and_personal_lists_foundation.sql)
+
+The SQL file exists on the working branch (inspected 30 December 2026, blob `a91a83657380eb37a31889e7014fa7dd5fdc8e20`). It is a proposed foundation, not a confirmed deployment. The founder has only the main Supabase project. **Do not run it on that database yet.**
+
+It introduces:
+- Activity publication and verification fields; existing items remain published/unverified.
+- Catalogue admin and approved-contributor roles; the first administrator needs a controlled manual bootstrap after migration.
+- A city-linked submission queue.
+- Collections and collection-to-activity links.
+- Independently saved cities, city visits and saved collections.
+- Personal experiences and a reference from Community posts.
+- A collection completion confirmation function.
+
+This migration does not establish that all review screens, app interactions, or permission safeguards are finished.
+
+### Next milestone — review and harden the database foundation
+
+Before applying the migration, address the following review items:
+
+1. Remove routine direct catalogue activity/collection DELETE access. Audit original foreign keys and all dependent tables/arrays; restrict unsafe cascades. Establish archival behaviour and preserve reads needed for member history. Plan any exceptional hard-delete operation separately.
+2. Strengthen saved-collection completion protection: the current INSERT policy permits a member to supply completion fields directly. Block that path, explicitly require a non-null positive item count when completed, review effective INSERT/UPDATE/EXECUTE privileges and ensure only validated completion logic can produce the snapshot. Preserve an existing achievement when a collection changes; account for concurrent changes and archived items.
+3. Review all permissions, existing policies, grants, functions and storage constraints against the actual current database. Check unauthenticated/member/contributor/admin roles, protected fields, author ownership, and public vs private visibility. Make sure legacy save/completion/share paths cannot add unpublished items or expose private goals. Define how archived catalogue content remains visible within existing personal histories without returning to public discovery.
+4. Define approved/verified eligibility for new public links and saves without breaking existing published, unverified catalogue items or old posts. Add editorial duplicate review and a safe admin publication workflow.
+5. Inspect the applied migration history and relevant schema read-only; establish a usable backup/recovery plan. Prefer validation in an isolated test database if feasible, rather than experimenting on the sole main project.
+6. Review the resulting SQL and test permissions and regressions. Obtain the founder's explicit approval to apply the reviewed migration to the main project only after these checks. Verify the application remains working immediately afterward.
+
+**No main database changes were made in creating this guide.** Any reported TypeScript or prior UI checks are not proof that this migration is applied or safe.
+
+## 7. Ordered roadmap after the foundation
+
+| Milestone | Intended outcome |
+|---|---|
+| Current: safe database foundation | Catalogue governance, privacy, data integrity and preservation of existing features |
+| 1. Catalogue management | Review submissions, canonical duplicate checks, verified roles, archive workflow |
+| 2. Explore and My Ideas saving | Direct gold bucket toggle, canonical IDs, quick details, consistent saved state |
+| 3. Community linking | Auto-link a single approved catalogue experience, direct save, preserve general and personal stories |
+| 4. Cities, collections, side quests | Independent save/visit/progress, optional personal sharing, achievement confirmations |
+| 5. Integration and quality | Cross-account permission tests, regression checks, responsive/device testing, navigation and performance |
+| 6. Visual identity | Modern coastal redesign, strong imagery, accessible polished UI |
+| 7. Launch preparation | Legal/IP/content review, security/privacy/moderation review, beta feedback |
+
+Milestones may be subdivided to reduce risk; do not treat the proposed implementation order as rigid if dependencies require a different sequence. Multi-experience posts, additional seasonal/limited-time editorial tools, larger packages/tours, sponsorship, explorer recognition and push notifications are later opportunities.
+
+## 8. Testing and maintenance practice
+
+For each significant change:
+- Check the current branch and source first; use small, focused commits. Do not casually rewrite working features.
+- Run `npx tsc --noEmit` and launch Expo web as relevant. Report what was actually run versus what still needs testing.
+- For collaboration, privacy, posts, messages and notification changes, test with the two existing test accounts. Check allowed actions **and** denied actions.
+- For changes to catalogue/progress, test duplicate saves, save/unsave, previously completed items, independent city visits, incomplete/complete collections, archival and preserving memories. Test ordinary member versus contributor/admin permissions, and anonymous access where applicable.
+- For side quests, test private by default, voluntary sharing, no catalogue conversion, no saving by others, and unsharing without losing the goal.
+- For Community linking, test automatic linking from completion, direct bucket save/unsave, general post, personal story, legacy post, feed order, likes/comments and notification-to-profile navigation.
+- Never silently apply production migrations, delete real data or expose keys. Keep the database schema and source-control history aligned.
+
+### Maintaining this living guide
+
+Read this file at the start of new STC development chats. After a meaningful milestone or product decision, update the relevant sections with the decision, actual implementation/test status, and the next step. Keep a concise checkpoint history; include commit references and migration status when useful. If a new decision conflicts with this guide, clarify it with the founder and then update the record. Keep future plans distinct from tested results.
+
+| Date | Checkpoint | Next action |
+|---|---|---|
+| 2026-12-30 | Initial guide created from available project history and inspected catalogue migration. Archive-first catalogue policy and independent cities/collections/personal goals recorded. No database migration applied as part of this work. | Harden and validate the existing foundation before any live database change. |
+
+**Guiding question:** Does this change help people do more, see more and live more while protecting the experiences and trust they have already built?
