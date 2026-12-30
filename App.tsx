@@ -194,6 +194,7 @@ export default function App() {
   const [timePicker, setTimePicker] = useState<{itemId:string;hour:number;minute:number;period:'AM'|'PM'} | null>(null);
   const timePickerScrollTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const [draggingTravelPlanItemId, setDraggingTravelPlanItemId] = useState<string | null>(null);
+  const draggedTravelPlanItemId = useRef<string | null>(null);
   const [savedListGrouping, setSavedListGrouping] = useState<SavedListGrouping>('continent');
   const [expandedSavedGroups, setExpandedSavedGroups] = useState<Record<string, boolean>>({});
   const savedListGroups = useMemo<SavedListGroup[]>(() => {
@@ -2028,12 +2029,10 @@ export default function App() {
                          </View>;
                          if (Platform.OS === 'web') {
                            return activity ? React.createElement('div' as any, {
-                             key:item.id, draggable:true, title:'Drag to reorder',
-                             onDragStart:(event:any)=>{event.dataTransfer.effectAllowed='move';event.dataTransfer.setData('text/plain',item.id);setDraggingTravelPlanItemId(item.id);},
-                             onDragOver:(event:any)=>{event.preventDefault();event.dataTransfer.dropEffect='move';},
-                             onDrop:(event:any)=>{event.preventDefault();const sourceId=event.dataTransfer.getData('text/plain');setDraggingTravelPlanItemId(null);if(sourceId&&sourceId!==item.id){const dayItems=travelPlanItems.filter((entry)=>entry.planned_date===date).sort((a,b)=>a.position-b.position);const from=dayItems.findIndex((entry)=>entry.id===sourceId);const to=dayItems.findIndex((entry)=>entry.id===item.id);if(from>=0&&to>=0)void moveTravelPlanItem(sourceId,to-from);}},
-                             onDragEnd:()=>setDraggingTravelPlanItemId(null),
-                             style:{cursor:'grab',userSelect:'none'}
+                             key:item.id, draggable:false, title:'Click and drag to reorder',
+                             onMouseDown:(event:any)=>{event.preventDefault();draggedTravelPlanItemId.current=item.id;setDraggingTravelPlanItemId(item.id);},
+                             onMouseUp:(event:any)=>{event.preventDefault();const sourceId=draggedTravelPlanItemId.current;draggedTravelPlanItemId.current=null;setDraggingTravelPlanItemId(null);if(sourceId&&sourceId!==item.id){const dayItems=travelPlanItems.filter((entry)=>entry.planned_date===date).sort((a,b)=>a.position-b.position);const from=dayItems.findIndex((entry)=>entry.id===sourceId);const to=dayItems.findIndex((entry)=>entry.id===item.id);if(from>=0&&to>=0)void moveTravelPlanItem(sourceId,to-from);}},
+                             style:{cursor:draggingTravelPlanItemId===item.id?'grabbing':'grab',userSelect:'none'}
                            },rowContent) : null;
                          }
                          return activity ? <View key={item.id} {...dragResponder.panHandlers}>{rowContent}</View> : null;
