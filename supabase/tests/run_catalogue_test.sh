@@ -4,6 +4,9 @@ set -Eeuo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 FIXTURE="$ROOT/supabase/tests/catalogue_fixture.sql"
+REWARDS="$ROOT/supabase/migrations/202612280006_rewards_and_achievements.sql"
+UNDO="$ROOT/supabase/migrations/202612280008_undo_completion.sql"
+RETURN="$ROOT/supabase/migrations/202612280008_return_memory_to_list.sql"
 MIGRATION="$ROOT/supabase/migrations/202612300010_catalogue_and_personal_lists_foundation.sql"
 TESTS="$ROOT/supabase/tests/catalogue_regression.sql"
 DB="stc_catalogue_fixture"
@@ -13,7 +16,7 @@ if ! command -v docker >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; then
   echo "Do not substitute your main Supabase database."
   exit 1
 fi
-for file in "$FIXTURE" "$MIGRATION" "$TESTS"; do
+for file in "$FIXTURE" "$REWARDS" "$UNDO" "$RETURN" "$MIGRATION" "$TESTS"; do
   if [[ ! -f "$file" ]]; then
     echo "Missing test input: $file"
     exit 1
@@ -57,6 +60,10 @@ run_sql() {
 }
 echo "Creating synthetic legacy schema..."
 run_sql "$FIXTURE"
+echo "Applying original rewards and memory-return SQL from the repository..."
+run_sql "$REWARDS"
+run_sql "$UNDO"
+run_sql "$RETURN"
 echo "Applying the actual catalogue migration in the disposable database..."
 run_sql "$MIGRATION"
 echo "Running permission and historical-data regression assertions..."
