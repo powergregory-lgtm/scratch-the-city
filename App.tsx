@@ -1882,7 +1882,7 @@ export default function App() {
                      <Text style={s.sub}>Your dated experiences appear here in your chosen order. Use the arrows to move them up or down.</Text>
                      {[...new Set(travelPlanItems.map((item) => item.planned_date).filter((date): date is string => Boolean(date)))].sort().map((date) => <View key={date} style={{marginTop:12}}>
                        <Text style={s.travelPlanAreaName}>{new Date(date + 'T12:00:00').toLocaleDateString(undefined,{month:'long',day:'numeric',year:'numeric'})}</Text>
-                       {travelPlanItems.filter((item) => item.planned_date === date).map((item) => {
+                       {travelPlanItems.filter((item) => item.planned_date === date).sort((a, b) => a.position - b.position).map((item) => {
                          const activity = savedActivities.find((saved) => saved.id === item.activity_id);
                          const area = travelPlanAreas.find((entry) => entry.id === item.area_id);
                          const dayItems = travelPlanItems.filter((entry) => entry.planned_date === date).sort((a, b) => a.position - b.position);
