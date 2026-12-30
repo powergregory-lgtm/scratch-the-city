@@ -1679,7 +1679,7 @@ export default function App() {
               }
               if (notice.notificationType === 'travel_plan_invitation') {
                 setNotificationScreen(false); setMessagesScreen(false); setViewedProfileId(null); setViewedProfile(null);
-                setActiveTravelPlan(null); setMyListSection('plans'); setFocusedPlanInvitationId(notice.travelPlanMemberId); setTab('My Lists');
+                setActiveTravelPlan(null); setMyListSection('plans'); setFocusedPlanInvitationId(notice.travelPlanMemberId); setTravelPlanRefresh((value) => value + 1); setTab('My Lists');
               } else {
                 setNotificationScreen(false); setViewedProfileId(notice.actorId); setViewedProfile(null); setTab('Community');
               }
