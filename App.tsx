@@ -187,6 +187,9 @@ export default function App() {
   const [travelPlanDetailLoading, setTravelPlanDetailLoading] = useState(false);
   const [newAreaName, setNewAreaName] = useState('');
   const [addingArea, setAddingArea] = useState(false);
+  const [editingAreaId, setEditingAreaId] = useState<string | null>(null);
+  const [editingAreaName, setEditingAreaName] = useState('');
+  const [savingAreaName, setSavingAreaName] = useState(false);
   const [showPlanIdeas, setShowPlanIdeas] = useState(false);
   const [addingPlanActivity, setAddingPlanActivity] = useState<string | null>(null);
   const [openDatePickerItemId, setOpenDatePickerItemId] = useState<string | null>(null);
@@ -478,6 +481,23 @@ export default function App() {
     });
     return () => { active = false; };
   }, [activeTravelPlan]);
+
+  async function saveTravelPlanAreaName(areaId: string) {
+    if (!supabase || !activeTravelPlan || !editingAreaName.trim()) return;
+    setSavingAreaName(true);
+    try {
+      const name = editingAreaName.trim();
+      const { error } = await supabase.from('travel_plan_areas').update({ name }).eq('id', areaId).eq('plan_id', activeTravelPlan.id);
+      if (error) throw error;
+      setTravelPlanAreas((current) => current.map((area) => area.id === areaId ? { ...area, name } : area));
+      setEditingAreaId(null);
+      setEditingAreaName('');
+    } catch (error) {
+      setTravelPlansError(error instanceof Error ? error.message : 'Could not rename this neighbourhood.');
+    } finally {
+      setSavingAreaName(false);
+    }
+  }
 
   async function addTravelPlanArea() {
     if (!supabase || !session?.user || !activeTravelPlan || !newAreaName.trim()) return;
@@ -1882,7 +1902,19 @@ export default function App() {
                   <Text style={s.travelPlanSectionTitle}>Your neighbourhoods</Text>
                   <Text style={s.sub}>Group experiences by the areas you want to explore. You can add ideas from My Ideas to each one.</Text>
                   {travelPlanAreas.map((area) => <View key={area.id} style={s.travelPlanAreaCard}>
-                    <View style={s.travelPlanAreaHeader}><View style={{flex:1}}><Text style={s.travelPlanAreaName}>{area.name}</Text><Text style={s.travelPlanAreaCount}>{travelPlanItems.filter((item) => item.area_id === area.id).length} experiences</Text></View><Text style={s.travelPlanAreaPin}>⌖</Text></View>
+                    <View style={s.travelPlanAreaHeader}>
+                      <View style={{flex:1}}>
+                        {editingAreaId === area.id ? <TextInput autoFocus style={[s.input,{marginBottom:7}]} value={editingAreaName} onChangeText={setEditingAreaName} placeholder="Neighbourhood name" /> : <Text style={s.travelPlanAreaName}>{area.name}</Text>}
+                        <Text style={s.travelPlanAreaCount}>{travelPlanItems.filter((item) => item.area_id === area.id).length} experiences</Text>
+                      </View>
+                      {editingAreaId === area.id ? <View style={{alignItems:'flex-end',gap:7}}>
+                        <TouchableOpacity disabled={!editingAreaName.trim() || savingAreaName} onPress={() => void saveTravelPlanAreaName(area.id)}><Text style={{fontSize:10,color:'#39758A',fontWeight:'900'}}>{savingAreaName ? 'Saving…' : 'Save'}</Text></TouchableOpacity>
+                        <TouchableOpacity onPress={() => {setEditingAreaId(null);setEditingAreaName('');}}><Text style={{fontSize:10,color:'#A45F48',fontWeight:'800'}}>Cancel</Text></TouchableOpacity>
+                      </View> : <View style={{alignItems:'flex-end',gap:7}}>
+                        <Text style={s.travelPlanAreaPin}>⌖</Text>
+                        <TouchableOpacity onPress={() => {setEditingAreaId(area.id);setEditingAreaName(area.name);setTravelPlansError('');}}><Text style={{fontSize:10,color:'#39758A',fontWeight:'900'}}>Rename</Text></TouchableOpacity>
+                      </View>}
+                    </View>
                     {travelPlanItems.filter((item) => item.area_id === area.id).map((item) => {
                       const activity = savedActivities.find((saved) => saved.id === item.activity_id);
                       const firstWeekday = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth(), 1).getDay();
