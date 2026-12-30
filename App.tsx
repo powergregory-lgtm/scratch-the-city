@@ -2127,17 +2127,7 @@ export default function App() {
                          }
                          return activity ? <View key={item.id} {...dragResponder.panHandlers}>{rowContent}</View> : null;
                        })}
-                      </>;
-                    if (Platform.OS === 'web') {
-                      return React.createElement('div' as any, {
-                        key:area.id,
-                        onMouseDown:(event:any)=>{if(editingAreaId===area.id)return;event.preventDefault();draggedTravelPlanAreaId.current=area.id;setDraggingTravelPlanAreaId(area.id);},
-                        onMouseUp:(event:any)=>{event.preventDefault();const sourceId=draggedTravelPlanAreaId.current;draggedTravelPlanAreaId.current=null;setDraggingTravelPlanAreaId(null);if(sourceId&&sourceId!==area.id)void moveTravelPlanArea(sourceId,area.id);},
-                        style:{cursor:editingAreaId===area.id?'default':draggingTravelPlanAreaId===area.id?'grabbing':'grab',userSelect:'none',opacity:draggingTravelPlanAreaId===area.id?0.6:1}
-                      },areaCardContent);
-                    }
-                    return <View key={area.id} style={s.travelPlanAreaCard}>{areaCardContent}</View>;
-                  })}}
+                     </View>)}
                      {travelPlanItems.every((item) => !item.planned_date) && <Text style={s.sub}>No days planned yet. Assign dates to experiences in your neighbourhoods to build your itinerary.</Text>}
                    </View>
                   <View style={s.travelPlanForm}>
