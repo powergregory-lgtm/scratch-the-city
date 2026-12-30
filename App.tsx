@@ -1304,7 +1304,7 @@ export default function App() {
           <Text style={s.seeAll}>{questDataReady?visible.length+' completed':''}</Text>}
       </View>
       <Text style={[s.sub,{marginBottom:10}]}>{inMemories?'Your personal achievements are private in Memories. Share a separate story only when you choose.':'Your future goals are private. Completed goals move to Memories on your profile.'}</Text>
-      {personalQuestError && !questLoading && <View style={s.catalogueStatus}>
+      {!!personalQuestError && !questLoading && <View style={s.catalogueStatus}>
         <Text style={s.catalogueError} accessibilityRole="alert">{personalQuestError}</Text>
         <TouchableOpacity accessibilityRole="button" onPress={()=>setQuestRefresh((value)=>value+1)}><Text style={s.seeAll}>Try again</Text></TouchableOpacity>
       </View>}
