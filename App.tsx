@@ -805,7 +805,7 @@ export default function App() {
     if (!username) { setTravelPlanInviteMessage('Enter the explorer’s username first.'); return; }
     setSendingPlanInvitation(true); setTravelPlanInviteMessage('');
     try {
-      const { data: profile, error: profileError } = await supabase.from('profiles').select('id, username, display_name').eq('is_public', true).ilike('username', username).maybeSingle();
+      const { data: profile, error: profileError } = await supabase.from('profiles').select('id, username, display_name').eq('is_public', true).eq('username', username).maybeSingle();
       if (profileError) throw profileError;
       if (!profile) throw new Error('We couldn’t find a public profile with that username. Check the spelling and try again.');
       if (profile.id === session.user.id) throw new Error('You can’t invite yourself to your own Travel Plan.');
@@ -1475,7 +1475,7 @@ export default function App() {
     setSavingProfile(true);
     setProfileMessage('');
     try {
-      const { data: matchingProfiles, error: usernameCheckError } = await supabase.from('profiles').select('id').ilike('username', cleanUsername).neq('id', session.user.id).limit(1);
+      const { data: matchingProfiles, error: usernameCheckError } = await supabase.from('profiles').select('id').eq('username', cleanUsername).neq('id', session.user.id).limit(1);
       if (usernameCheckError) throw usernameCheckError;
       if (matchingProfiles && matchingProfiles.length > 0) {
         setProfileMessage('That username is already taken. Please choose another.');
