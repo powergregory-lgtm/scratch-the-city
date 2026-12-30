@@ -105,7 +105,43 @@ async function loadCollectionData(client: NonNullable<typeof supabase>, userId:s
   return {userId,published,saved,items};
 }
 
-type CommunityPost = { id: string; authorId: string; authorName: string; username: string | null; avatarUrl: string | null; postType: 'completed_experience' | 'upcoming_adventure' | 'discovery' | 'recommendation' | 'travel_story' | 'inspired_by'; title: string | null; body: string; imageUrl: string | null; visibility: 'public' | 'followers' | 'private'; createdAt: string; likesCount: number; likedByMe: boolean; commentsCount: number; linkedActivity: Activity | null };
+type PersonalQuest = {id:string;user_id:string;title:string;description:string | null;status:'planned' | 'completed';completed_at:string | null;created_at:string;updated_at:string};
+type QuestPostSummary = {id:string;author_id:string;personal_experience_id:string;visibility:'public' | 'followers' | 'private'};
+type QuestData = {userId:string;quests:PersonalQuest[];posts:QuestPostSummary[]};
+type QuestEditor = {userId:string;questId:string | null;updatedAt:string | null;title:string;description:string};
+type QuestShareDraft = {userId:string;questId:string;title:string;body:string;visibility:'public' | 'followers' | 'private';photo:ImagePicker.ImagePickerAsset | null};
+type QuestAction = 'save' | 'status' | 'delete' | 'share' | 'private';
+type QuestFeedback = {userId:string;questId:string | null;message:string;success:boolean};
+
+async function loadQuestData(client:NonNullable<typeof supabase>,userId:string):Promise<QuestData> {
+  const [quests,posts] = await Promise.all([
+    readCataloguePages<PersonalQuest>((from,to) => client.from('personal_experiences')
+      .select('id,user_id,title,description,status,completed_at,created_at,updated_at')
+      .eq('user_id',userId).order('created_at',{ascending:false}).order('id').range(from,to)),
+    readCataloguePages<QuestPostSummary>((from,to) => client.from('community_posts')
+      .select('id,author_id,personal_experience_id,visibility').eq('author_id',userId)
+      .not('personal_experience_id','is',null).order('id').range(from,to)),
+  ]);
+  if (quests.some((quest) => quest.user_id !== userId) || posts.some((post) => post.author_id !== userId)) {
+    throw new Error('Could not verify ownership of your personal goals.');
+  }
+  return {userId,quests,posts};
+}
+
+function questStatusUpdate(status:PersonalQuest['status'],now:string) {
+  return status === 'planned' ? {status:'completed',completed_at:now,updated_at:now}
+    : {status:'planned',completed_at:null,updated_at:now};
+}
+
+function questPostPayload(draft:QuestShareDraft,imagePath:string | null) {
+  // Only the explicitly previewed post fields are shared. Never copy private notes,
+  // completion timestamps, or the private quest's other fields into the post.
+  return {author_id:draft.userId,post_type:'travel_story',title:draft.title.trim() || null,
+    body:draft.body.trim(),visibility:draft.visibility,image_path:imagePath,
+    personal_experience_id:draft.questId,activity_id:null,city_id:null};
+}
+
+type CommunityPost = { id: string; authorId: string; authorName: string; username: string | null; avatarUrl: string | null; postType: 'completed_experience' | 'upcoming_adventure' | 'discovery' | 'recommendation' | 'travel_story' | 'inspired_by'; title: string | null; body: string; imageUrl: string | null; visibility: 'public' | 'followers' | 'private'; createdAt: string; likesCount: number; likedByMe: boolean; commentsCount: number; linkedActivity: Activity | null; isPersonalQuest?: boolean };
 type LinkedExperienceDraft = { authorId: string; activity: Activity; body: string; postType: CommunityPost['postType']; visibility: CommunityPost['visibility']; photo: ImagePicker.ImagePickerAsset | null };
 type CommunityComment = { id: string; authorId: string; authorName: string; username: string | null; body: string; createdAt: string; updatedAt: string; deletedAt: string | null };
 type PublicProfile = { id: string; display_name: string | null; username: string | null; bio: string | null; avatar_path: string | null; avatarUrl?: string | null; followers: number; followingCount: number; following: boolean };
@@ -363,6 +399,18 @@ export default function App() {
   const [selectedCollectionId,setSelectedCollectionId] = useState<string | null>(null);
   const [collectionReturnTab,setCollectionReturnTab] = useState<'Explore' | 'My Lists'>('Explore');
   const [activityCollectionReturnId,setActivityCollectionReturnId] = useState<string | null>(null);
+  const [questData,setQuestData] = useState<QuestData | null>(null);
+  const [questLoading,setQuestLoading] = useState(false);
+  const [questLoadError,setQuestLoadError] = useState<{userId:string;message:string} | null>(null);
+  const [questRefresh,setQuestRefresh] = useState(0);
+  const questVersion = useRef(0);
+  const [questEditor,setQuestEditor] = useState<QuestEditor | null>(null);
+  const [questShareDraft,setQuestShareDraft] = useState<QuestShareDraft | null>(null);
+  const [questDeleteId,setQuestDeleteId] = useState<string | null>(null);
+  const [questPending,setQuestPending] = useState<{userId:string;questId:string | null;action:QuestAction} | null>(null);
+  const questPendingRef = useRef<typeof questPending>(null);
+  const [questFeedback,setQuestFeedback] = useState<QuestFeedback | null>(null);
+  const [questFilter,setQuestFilter] = useState<'planned' | 'completed'>('planned');
   const [selectedActivity, setSelectedActivity] = useState<Activity | null>(null);
   const [saveMessage, setSaveMessage] = useState('');
   const [savedActivities, setSavedActivities] = useState<Activity[]>([]);
@@ -394,6 +442,13 @@ export default function App() {
   const collectionActionsDisabled = !collectionDataReady || collectionLoading || !!collectionLoadError || !!collectionPending;
   const savedCollectionMap = new Map(savedCollections.map((record) => [record.collection.id,record]));
   const collectionCompletedIds = useMemo(() => new Set(savedListReady ? savedCompletionIds : []), [savedListReady,savedCompletionIds]);
+  const questDataReady = currentUserId !== null && questData?.userId === currentUserId;
+  const personalQuests = questDataReady && questData ? questData.quests : [];
+  const questPosts = questDataReady && questData ? questData.posts : [];
+  const personalQuestError = questLoadError?.userId === currentUserId ? questLoadError?.message || '' : '';
+  const questActionsDisabled = !questDataReady || questLoading || !!personalQuestError || !!questPending || choosingCommunityPhoto;
+  const ownQuestEditor = questEditor?.userId === currentUserId ? questEditor : null;
+  const ownQuestShareDraft = questShareDraft?.userId === currentUserId ? questShareDraft : null;
   const savedIdeaCount = (savedListReady ? savedActivities.length : 0) + savedCities.length + savedCollections.length;
   const savedDestinationCount = new Set([...(savedListReady ? savedActivities.map((activity) => activity.cityId) : []), ...savedCities.map((city) => city.id)]).size;
   const savedContinentCount = new Set([...(savedListReady ? savedActivities.map((activity) => continentForCountry(activity.country)) : []), ...savedCities.map((city) => continentForCountry(city.country))]).size;
@@ -405,6 +460,7 @@ export default function App() {
     setCityIdeasFilter('saved'); setCityActionError(null);
     setCollectionActionError(null); setSelectedCollectionId(null); setActivityCollectionReturnId(null);
     setCollectionReturnTab('Explore');
+    setQuestEditor(null); setQuestShareDraft(null); setQuestDeleteId(null); setQuestFeedback(null); setQuestFilter('planned');
     if (screen === 'collection' || activityCollectionReturnId) setScreen('home');
   }, [currentUserId]);
   const [myListSection, setMyListSection] = useState<'ideas' | 'plans'>('ideas');
@@ -725,6 +781,148 @@ export default function App() {
     return () => {active=false;};
   }, [currentUserId,tab,collectionRefresh]);
 
+  // Personal goals and their owner's shared-post metadata are never part of catalogue queries.
+  useEffect(() => {
+    if (!currentUserId || !supabase) {
+      setQuestData(null);setQuestLoading(false);setQuestLoadError(null);return;
+    }
+    if (tab !== 'My Lists') return;
+    const userId=currentUserId;
+    const client=supabase;
+    const version=questVersion.current;
+    let active=true;
+    const stillCurrent=()=>active && currentUserIdRef.current===userId && questVersion.current===version;
+    setQuestLoading(true);setQuestLoadError(null);
+    void loadQuestData(client,userId).then((data)=>{
+      if(stillCurrent())setQuestData(data);
+    }).catch((error)=>{
+      if(stillCurrent())setQuestLoadError({userId,message:error && typeof error==='object' && 'message' in error && typeof error.message==='string'?error.message:'Could not load your personal side quests.'});
+    }).finally(()=>{if(stillCurrent())setQuestLoading(false);});
+    return ()=>{active=false;};
+  },[currentUserId,tab,questRefresh,communityFeedRefresh]);
+
+  // Serialize writes, validate ownership at every entry point, and reload from the server.
+  async function runQuestAction(questId:string | null,action:QuestAction,successMessage:string,
+    work:(client:NonNullable<typeof supabase>,userId:string,isCurrentUser:()=>boolean)=>Promise<void>):Promise<boolean> {
+    if(!supabase || !currentUserId || currentUserIdRef.current!==currentUserId || !questDataReady || questLoading || personalQuestError || questPendingRef.current || communityPhotoPickerRef.current) return false;
+    const userId=currentUserId;
+    const operation={userId,questId,action};
+    const isCurrentUser=()=>currentUserIdRef.current===userId;
+    const client=supabase;
+    if(questId && !personalQuests.some((quest)=>quest.id===questId && quest.user_id===userId))return false;
+    questPendingRef.current=operation;setQuestPending(operation);setQuestFeedback(null);
+    try{
+      await work(client,userId,isCurrentUser);
+      if(!isCurrentUser())return false;
+      setQuestFeedback({userId,questId,message:successMessage,success:true});
+      if(action==='share' || action==='private' || action==='delete')setCommunityFeedRefresh((value)=>value+1);
+      return true;
+    }catch(error){
+      if(isCurrentUser())setQuestFeedback({userId,questId,message:error && typeof error==='object' && 'message' in error && typeof error.message==='string'?error.message:'Could not update your side quest. Please try again.',success:false});
+      return false;
+    }finally{
+      if(questPendingRef.current===operation){questPendingRef.current=null;setQuestPending(null);}
+      if(isCurrentUser()){questVersion.current+=1;setQuestLoading(true);setQuestRefresh((value)=>value+1);}
+    }
+  }
+
+  function openQuestEditor(quest?:PersonalQuest){
+    if(!currentUserId || questActionsDisabled || (quest && quest.user_id!==currentUserId))return;
+    setQuestFeedback(null);setQuestShareDraft(null);setQuestDeleteId(null);
+    setQuestEditor({userId:currentUserId,questId:quest?.id??null,updatedAt:quest?.updated_at??null,title:quest?.title??'',description:quest?.description??''});
+  }
+
+  async function saveQuest(){
+    const draft=ownQuestEditor;
+    if(!draft || !draft.title.trim() || (draft.questId && !draft.updatedAt))return;
+    const saved=await runQuestAction(draft.questId,'save',draft.questId?'Side quest updated.':'Private side quest created.',async(client,userId)=>{
+      const fields={title:draft.title.trim(),description:draft.description.trim()||null,updated_at:new Date().toISOString()};
+      const result=draft.questId
+        ? await client.from('personal_experiences').update(fields).eq('id',draft.questId).eq('user_id',userId).eq('updated_at',draft.updatedAt ?? '').select('id').maybeSingle()
+        : await client.from('personal_experiences').insert({...fields,user_id:userId,status:'planned',completed_at:null}).select('id').maybeSingle();
+      if(result.error)throw result.error;
+      if(!result.data)throw new Error('This side quest may have changed. Refresh and try again.');
+    });
+    if(saved && currentUserIdRef.current===draft.userId){setQuestEditor(null);if(!draft.questId)setQuestFilter('planned');}
+  }
+
+  async function toggleQuestStatus(quest:PersonalQuest){
+    if(quest.user_id!==currentUserId)return;
+    const next=quest.status==='planned'?'completed':'planned';
+    const changed=await runQuestAction(quest.id,'status',next==='completed'?'Side quest completed!':'Side quest returned to planned.',async(client,userId)=>{
+      const result=await client.from('personal_experiences').update(questStatusUpdate(quest.status,new Date().toISOString()))
+        .eq('id',quest.id).eq('user_id',userId).eq('updated_at',quest.updated_at).select('id').maybeSingle();
+      if(result.error)throw result.error;
+      if(!result.data)throw new Error('This side quest changed. Refresh and try again.');
+    });
+    if(changed && currentUserIdRef.current===quest.user_id){setQuestFilter(next);setQuestEditor(null);setQuestShareDraft(null);}
+  }
+
+  async function deleteQuest(quest:PersonalQuest){
+    if(quest.user_id!==currentUserId || questDeleteId!==quest.id)return;
+    const deleted=await runQuestAction(quest.id,'delete','Side quest removed. Existing Community stories were not deleted.',async(client,userId)=>{
+      const result=await client.from('personal_experiences').delete().eq('id',quest.id).eq('user_id',userId).select('id').maybeSingle();
+      if(result.error)throw result.error;
+      if(!result.data)throw new Error('The side quest was not removed. Refresh and try again.');
+    });
+    if(deleted && currentUserIdRef.current===quest.user_id){setQuestDeleteId(null);setQuestEditor(null);setQuestShareDraft(null);}
+  }
+
+  function openQuestShare(quest:PersonalQuest){
+    if(!currentUserId || questActionsDisabled || quest.user_id!==currentUserId)return;
+    setQuestEditor(null);setQuestDeleteId(null);setQuestFeedback(null);
+    setQuestShareDraft({userId:currentUserId,questId:quest.id,title:quest.title,body:'',visibility:'private',photo:null});
+  }
+
+  async function chooseQuestPhoto(questId:string){
+    const draft=ownQuestShareDraft;
+    if(!draft || draft.questId!==questId || !currentUserId || questActionsDisabled
+        || communityPhotoPickerRef.current || creatingCommunityPostRef.current || linkedSharePendingRef.current)return;
+    const userId=currentUserId;
+    communityPhotoPickerRef.current=true;setChoosingCommunityPhoto(true);setQuestFeedback(null);
+    try{
+      const result=await ImagePicker.launchImageLibraryAsync({mediaTypes:['images'],allowsEditing:false,quality:0.8});
+      if(result.canceled || !result.assets.length || currentUserIdRef.current!==userId)return;
+      const photo=result.assets[0];
+      if(photo.fileSize && photo.fileSize>COMMUNITY_PHOTO_LIMIT)throw new Error('Choose a photo smaller than 10 MB.');
+      if(photo.mimeType && !['image/jpeg','image/png','image/webp'].includes(photo.mimeType.toLowerCase()))throw new Error('Please choose a JPG, PNG or WebP photo.');
+      setQuestShareDraft((current)=>current && current.userId===userId && current.questId===questId?{...current,photo}:current);
+    }catch(error){
+      if(currentUserIdRef.current===userId)setQuestFeedback({userId,questId,message:error instanceof Error?error.message:'Could not open your photo library.',success:false});
+    }finally{communityPhotoPickerRef.current=false;setChoosingCommunityPhoto(false);}
+  }
+
+  async function publishQuestStory(){
+    const draft=ownQuestShareDraft;
+    if(!draft || !draft.body.trim() || (draft.visibility!=='private' && !profilePublic))return;
+    const shared=await runQuestAction(draft.questId,'share',draft.visibility==='private'?'Private story saved.':'Side quest story shared with Community.',async(client,userId,isCurrentUser)=>{
+      // Recheck the quest's owner and existence, without reading or copying its private details.
+      const owned=await client.from('personal_experiences').select('id').eq('id',draft.questId).eq('user_id',userId).maybeSingle();
+      if(owned.error)throw owned.error;
+      if(!owned.data)throw new Error('This side quest no longer exists.');
+      let imagePath:string | null=null;
+      try{
+        if(draft.photo)imagePath=await uploadCommunityPhoto(client,userId,draft.photo,isCurrentUser);
+        if(!isCurrentUser())return;
+        const result=await client.from('community_posts').insert(questPostPayload(draft,imagePath));
+        if(result.error)throw result.error;
+      }catch(error){
+        await cleanupRejectedCommunityPhoto(client,imagePath,error,isCurrentUser);
+        throw error;
+      }
+    });
+    if(shared && currentUserIdRef.current===draft.userId)setQuestShareDraft(null);
+  }
+
+  async function makeQuestStoriesPrivate(quest:PersonalQuest){
+    if(quest.user_id!==currentUserId)return;
+    await runQuestAction(quest.id,'private','Shared stories are now private. Your goal and stories were kept.',async(client,userId)=>{
+      const result=await client.from('community_posts').update({visibility:'private',updated_at:new Date().toISOString()})
+        .eq('author_id',userId).eq('personal_experience_id',quest.id).in('visibility',['public','followers']).select('id');
+      if(result.error)throw result.error;
+    });
+  }
+
   function openCollection(collection:CatalogueCollection, from:'Explore' | 'My Lists') {
     setSelectedCollectionId(collection.id);
     setActivityCollectionReturnId(null);
@@ -1034,6 +1232,115 @@ export default function App() {
           {renderCityError(city)}
         </View>;
       })}
+    </View>;
+  }
+
+  function renderQuestButton(label:string,onPress:()=>void,disabled=false,danger=false){
+    return <TouchableOpacity accessibilityRole="button" accessibilityState={{disabled}} onPress={onPress} disabled={disabled}
+      style={[s.questButton,danger && s.questDangerButton,disabled && s.disabled]}>
+      <Text style={[s.questButtonText,danger && s.questDangerText]}>{label}</Text>
+    </TouchableOpacity>;
+  }
+
+  function renderQuestEditor(draft:QuestEditor){
+    return <View style={s.questComposer}>
+      <Text style={s.activityTitle}>{draft.questId?'Edit side quest':'New private side quest'}</Text>
+      <TextInput accessibilityLabel="Side quest title" style={s.input} value={draft.title} placeholder="What do you want to accomplish?"
+        maxLength={120} editable={!questActionsDisabled} onChangeText={(title)=>setQuestEditor((current)=>current && current.userId===currentUserId?{...current,title}:current)}/>
+      <TextInput accessibilityLabel="Private notes" style={[s.input,s.questNotes]} value={draft.description} placeholder="Private notes (optional)"
+        multiline maxLength={2000} editable={!questActionsDisabled} onChangeText={(description)=>setQuestEditor((current)=>current && current.userId===currentUserId?{...current,description}:current)}/>
+      <Text style={s.sub}>Only you can see your goal and its notes.</Text>
+      <View style={s.questActions}>
+        {renderQuestButton(questPending?.action==='save'?'Saving…':'Save side quest',()=>void saveQuest(),questActionsDisabled || !draft.title.trim())}
+        {renderQuestButton('Cancel',()=>{setQuestEditor(null);setQuestFeedback(null);},!!questPending)}
+      </View>
+    </View>;
+  }
+
+  function renderQuestShareComposer(draft:QuestShareDraft){
+    return <View style={s.questComposer}>
+      <Text style={s.activityTitle}>Share your side quest</Text>
+      <Text style={s.sub}>This is a separate story. Your private notes are not copied, and other members cannot add your goal to their catalogue list.</Text>
+      <TextInput accessibilityLabel="Story title" style={s.input} value={draft.title} placeholder="Story title (optional)" maxLength={120}
+        editable={!questActionsDisabled} onChangeText={(title)=>setQuestShareDraft((current)=>current && current.userId===currentUserId?{...current,title}:current)}/>
+      <TextInput accessibilityLabel="Story text" style={[s.input,s.questNotes]} value={draft.body} placeholder="What would you like others to know?"
+        multiline maxLength={3000} editable={!questActionsDisabled} onChangeText={(body)=>setQuestShareDraft((current)=>current && current.userId===currentUserId?{...current,body}:current)}/>
+      {renderCommunityPhotoPicker(draft.photo,questActionsDisabled,()=>void chooseQuestPhoto(draft.questId),()=>setQuestShareDraft((current)=>current && current.userId===currentUserId?{...current,photo:null}:current))}
+      <Text style={[s.tag,{marginTop:12}]}>WHO CAN SEE THIS STORY?</Text>
+      <View style={s.questActions}>
+        {(['private','followers','public'] as const).map((visibility)=><TouchableOpacity key={visibility} accessibilityRole="button"
+          accessibilityState={{selected:draft.visibility===visibility,disabled:questActionsDisabled || (!profilePublic && visibility!=='private')}}
+          onPress={()=>setQuestShareDraft((current)=>current && current.userId===currentUserId?{...current,visibility}:current)}
+          disabled={questActionsDisabled || (!profilePublic && visibility!=='private')}
+          style={[s.myListChip,draft.visibility===visibility && s.myListChipActive,(!profilePublic && visibility!=='private') && s.disabled]}>
+          <Text style={[s.myListChipText,draft.visibility===visibility && s.myListChipTextActive]}>{visibility==='private'?'Only me':visibility==='followers'?'Followers':'Everyone'}</Text>
+        </TouchableOpacity>)}
+      </View>
+      {!profilePublic && <Text style={s.sub}>Your profile is private. Make it public in Profile settings before sharing a story with other explorers.</Text>}
+      <View style={s.questActions}>
+        {renderQuestButton(questPending?.action==='share'?'Publishing…':draft.visibility==='private'?'Save private story':'Share story',()=>void publishQuestStory(),questActionsDisabled || !draft.body.trim() || (!profilePublic && draft.visibility!=='private'))}
+        {renderQuestButton('Cancel',()=>{setQuestShareDraft(null);setQuestFeedback(null);},!!questPending || choosingCommunityPhoto)}
+      </View>
+    </View>;
+  }
+
+  function renderPersonalQuests(){
+    const planned=personalQuests.filter((quest)=>quest.status==='planned');
+    const completed=personalQuests.filter((quest)=>quest.status==='completed');
+    const visible=questFilter==='planned'?planned:completed;
+    const feedback=questFeedback?.userId===currentUserId?questFeedback:null;
+    return <View style={s.myListCitiesSection}>
+      <View style={s.collectionSectionHeading}><Text style={s.sectionTitle}>Personal side quests</Text>
+        {renderQuestButton('＋ New goal',()=>openQuestEditor(),questActionsDisabled)}
+      </View>
+      <Text style={[s.sub,{marginBottom:10}]}>Your goals are private. Share a separate story only when you choose.</Text>
+      {personalQuestError && !questLoading && <View style={s.catalogueStatus}>
+        <Text style={s.catalogueError} accessibilityRole="alert">{personalQuestError}</Text>
+        <TouchableOpacity accessibilityRole="button" onPress={()=>setQuestRefresh((value)=>value+1)}><Text style={s.seeAll}>Try again</Text></TouchableOpacity>
+      </View>}
+      {!!feedback && <Text style={feedback.success?s.cityStatusText:s.catalogueError} accessibilityRole={feedback.success?undefined:'alert'}>{feedback.message}</Text>}
+      {ownQuestEditor && !ownQuestEditor.questId && renderQuestEditor(ownQuestEditor)}
+      <View style={s.myListChipRow}>
+        {(['planned','completed'] as const).map((value)=><TouchableOpacity key={value} accessibilityRole="button" accessibilityState={{selected:questFilter===value}}
+          style={[s.myListChip,questFilter===value && s.myListChipActive]} disabled={!!questPending || choosingCommunityPhoto}
+          onPress={()=>setQuestFilter(value)}>
+          <Text style={[s.myListChipText,questFilter===value && s.myListChipTextActive]}>{value==='planned'?'Planned ('+planned.length+')':'Completed ('+completed.length+')'}</Text>
+        </TouchableOpacity>)}
+      </View>
+      {!questDataReady && !personalQuestError ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading side quests…</Text></View> :
+        visible.length===0 && !questLoading && !personalQuestError ? <View style={s.myListCityEmpty}><Text style={s.sub}>{questFilter==='planned'?'No planned side quests yet. Create a goal of your own.':'No completed side quests yet.'}</Text></View> :
+        visible.map((quest)=>{
+          const linked=questPosts.filter((post)=>post.personal_experience_id===quest.id);
+          const publicCount=linked.filter((post)=>post.visibility!=='private').length;
+          const edit=ownQuestEditor?.questId===quest.id?ownQuestEditor:null;
+          const draft=ownQuestShareDraft?.questId===quest.id?ownQuestShareDraft:null;
+          return <View key={quest.id} style={s.questCard}>
+            <View style={s.questHeader}>
+              <View style={{flex:1}}>
+                <Text style={s.activityTitle}>{quest.title}</Text>
+                <Text style={quest.status==='completed'?s.collectionEarned:s.sub}>{quest.status==='completed'?'✓ Completed':'Planned'} · Private goal</Text>
+              </View>
+              <View style={s.questIcon}><Text style={{fontSize:22}}>{quest.status==='completed'?'✓':'✦'}</Text></View>
+            </View>
+            {!!quest.description && <Text style={s.questDescription}>{quest.description}</Text>}
+            {!!quest.completed_at && <Text style={s.sub}>Completed {new Date(quest.completed_at).toLocaleDateString()}</Text>}
+            {!!linked.length && <Text style={s.sub}>{publicCount} shared {publicCount===1?'story':'stories'} · {linked.length-publicCount} private</Text>}
+            {edit ? renderQuestEditor(edit) : draft ? renderQuestShareComposer(draft) : questDeleteId===quest.id ? <View style={s.questComposer}>
+              <Text style={s.activityTitle}>Remove this personal goal?</Text>
+              <Text style={s.sub}>This cannot be undone. Any existing Community stories remain separately. Make shared stories private before deleting if you want to hide them.</Text>
+              <View style={s.questActions}>
+                {renderQuestButton('Remove goal',()=>void deleteQuest(quest),questActionsDisabled,true)}
+                {renderQuestButton('Cancel',()=>setQuestDeleteId(null),!!questPending)}
+              </View>
+            </View> : <View style={s.questActions}>
+              {renderQuestButton(quest.status==='planned'?'✓ Mark completed':'Return to planned',()=>void toggleQuestStatus(quest),questActionsDisabled)}
+              {renderQuestButton('Edit',()=>openQuestEditor(quest),questActionsDisabled)}
+              {renderQuestButton('Share story',()=>openQuestShare(quest),questActionsDisabled)}
+              {publicCount>0 && renderQuestButton('Make shared stories private',()=>void makeQuestStoriesPrivate(quest),questActionsDisabled)}
+              {renderQuestButton('Delete',()=>{setQuestFeedback(null);setQuestEditor(null);setQuestShareDraft(null);setQuestDeleteId(quest.id);},questActionsDisabled,true)}
+            </View>}
+          </View>;
+        })}
     </View>;
   }
 
@@ -2350,6 +2657,7 @@ export default function App() {
           likedByMe: likesByPost.get(row.id)?.likedByMe || false,
           commentsCount: commentsByPost.get(row.id) || 0,
           linkedActivity: linkedActivities.get(linkedCatalogueActivityId(row) || '') || null,
+          isPersonalQuest: !!row.personal_experience_id,
         } as CommunityPost;
       }));
       if (active) { setCommunityFeed(posts); setFeedLinkedError(linkLoadFailed); setFeedLoading(false); }
@@ -3310,7 +3618,7 @@ export default function App() {
                 <View style={{flexDirection:'row',gap:12,alignItems:'flex-start'}}>
                   {post.imageUrl ? <Image source={{uri:post.imageUrl}} style={{width:88,height:88,borderRadius:12,backgroundColor:'#EEEAE3'}} /> : <View style={{width:88,height:88,borderRadius:12,backgroundColor:'#EAF0EB',alignItems:'center',justifyContent:'center'}}><Text style={{fontSize:31}}>{post.postType==='upcoming_adventure'?'🧭':post.postType==='completed_experience'?'✦':post.postType==='recommendation'?'📍':post.postType==='discovery'?'🔎':post.postType==='inspired_by'?'✨':'🌍'}</Text><Text style={{fontSize:7,fontWeight:'900',letterSpacing:0.7,color:'#587064',marginTop:4}}>SCRATCH THE CITY</Text></View>}
                   <View style={{flex:1}}>
-                    <Text style={s.tag}>{post.postType==='completed_experience'?"I'VE DONE THIS":post.postType==='upcoming_adventure'?'ON MY LIST':post.postType==='discovery'?'MY DISCOVERY':post.postType==='recommendation'?'RECOMMENDATION':post.postType==='inspired_by'?'INSPIRED BY':'MY ADVENTURE'}</Text>
+                    <Text style={s.tag}>{post.isPersonalQuest?'PERSONAL SIDE QUEST':post.postType==='completed_experience'?"I'VE DONE THIS":post.postType==='upcoming_adventure'?'ON MY LIST':post.postType==='discovery'?'MY DISCOVERY':post.postType==='recommendation'?'RECOMMENDATION':post.postType==='inspired_by'?'INSPIRED BY':'MY ADVENTURE'}</Text>
                     {editingCommunityPostId===post.id ? <>
                       <TextInput value={communityPostEditTitle} onChangeText={setCommunityPostEditTitle} placeholder="Post title (optional)" placeholderTextColor="#969991" maxLength={100} style={[s.input,{marginTop:7,fontSize:11}]} />
                       <TextInput value={communityPostEditBody} onChangeText={setCommunityPostEditBody} placeholder="Share your story…" placeholderTextColor="#969991" multiline maxLength={3000} style={[s.input,{minHeight:105,textAlignVertical:'top',marginTop:7,fontSize:11}]} />
@@ -3445,7 +3753,7 @@ export default function App() {
               {feedLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading your posts…</Text></View> : feedError ? <Text style={s.catalogueError}>{feedError}</Text> : communityFeed.length === 0 ? <View style={s.profileEmptyCard}><Text style={s.profileEmptyIcon}>✦</Text><Text style={s.profileEmptyTitle}>Your posts will live here</Text><Text style={s.profileCopy}>When you share something with the Community, you'll be able to manage it and follow the conversation here.</Text></View> : communityFeed.map((post) => <View key={post.id} style={[s.profileCard,{padding:13,borderWidth:communityTargetPostId===post.id?2:1,borderColor:communityTargetPostId===post.id?'#C96E4F':'#EAE6DE'}]}>
                 <View style={{flexDirection:'row',justifyContent:'flex-end',gap:14,marginBottom:4}}><TouchableOpacity onPress={() => startEditingCommunityPost(post)} style={{paddingVertical:3,paddingHorizontal:5}}><Text style={{fontSize:9,fontWeight:'800',color:'#39758A'}}>Edit post</Text></TouchableOpacity><TouchableOpacity onPress={() => setCommunityDeleteConfirmation({type:'post',post})} style={{paddingVertical:3,paddingHorizontal:5}}><Text style={{fontSize:9,fontWeight:'800',color:'#A45F48'}}>Delete post</Text></TouchableOpacity></View>
                 <View style={{flexDirection:'row',alignItems:'center',gap:9,marginBottom:10}}>{post.avatarUrl ? <Image source={{uri:post.avatarUrl}} style={s.activityIcon} /> : <View style={s.activityIcon}><Text style={{fontSize:22}}>✦</Text></View>}<View style={{flex:1}}><Text style={s.activityTitle}>{post.authorName}</Text><Text style={s.profileEmail}>{new Date(post.createdAt).toLocaleString()} · {post.visibility==='private'?'Only me':post.visibility==='followers'?'Followers':'Public'}</Text></View></View>
-                <View style={{flexDirection:'row',gap:12,alignItems:'flex-start'}}>{post.imageUrl ? <Image source={{uri:post.imageUrl}} style={{width:76,height:76,borderRadius:11,backgroundColor:'#EEEAE3'}} /> : <View style={{width:76,height:76,borderRadius:11,backgroundColor:'#EAF0EB',alignItems:'center',justifyContent:'center'}}><Text style={{fontSize:28}}>{post.postType==='upcoming_adventure'?'🧭':post.postType==='completed_experience'?'✦':post.postType==='recommendation'?'📍':post.postType==='discovery'?'🔎':post.postType==='inspired_by'?'✨':'🌍'}</Text></View>}<View style={{flex:1}}><Text style={s.tag}>{post.postType==='completed_experience'?"I'VE DONE THIS":post.postType==='upcoming_adventure'?'ON MY LIST':post.postType==='discovery'?'MY DISCOVERY':post.postType==='recommendation'?'RECOMMENDATION':post.postType==='inspired_by'?'INSPIRED BY':'MY ADVENTURE'}</Text>
+                <View style={{flexDirection:'row',gap:12,alignItems:'flex-start'}}>{post.imageUrl ? <Image source={{uri:post.imageUrl}} style={{width:76,height:76,borderRadius:11,backgroundColor:'#EEEAE3'}} /> : <View style={{width:76,height:76,borderRadius:11,backgroundColor:'#EAF0EB',alignItems:'center',justifyContent:'center'}}><Text style={{fontSize:28}}>{post.postType==='upcoming_adventure'?'🧭':post.postType==='completed_experience'?'✦':post.postType==='recommendation'?'📍':post.postType==='discovery'?'🔎':post.postType==='inspired_by'?'✨':'🌍'}</Text></View>}<View style={{flex:1}}><Text style={s.tag}>{post.isPersonalQuest?'PERSONAL SIDE QUEST':post.postType==='completed_experience'?"I'VE DONE THIS":post.postType==='upcoming_adventure'?'ON MY LIST':post.postType==='discovery'?'MY DISCOVERY':post.postType==='recommendation'?'RECOMMENDATION':post.postType==='inspired_by'?'INSPIRED BY':'MY ADVENTURE'}</Text>
                   {editingCommunityPostId===post.id ? <><TextInput value={communityPostEditTitle} onChangeText={setCommunityPostEditTitle} placeholder="Post title (optional)" maxLength={100} style={[s.input,{marginTop:7,fontSize:11}]} /><TextInput value={communityPostEditBody} onChangeText={setCommunityPostEditBody} placeholder="Share your story…" multiline maxLength={3000} style={[s.input,{minHeight:90,textAlignVertical:'top',marginTop:7,fontSize:11}]} />{!!communityEditError && <Text style={s.catalogueError}>{communityEditError}</Text>}<View style={{flexDirection:'row',gap:8,marginTop:8}}><TouchableOpacity onPress={() => void saveCommunityPost(post)} disabled={!communityPostEditBody.trim()||communityPostEditBusy} style={{backgroundColor:'#263B35',borderRadius:9,paddingVertical:8,paddingHorizontal:12}}><Text style={{fontSize:9,fontWeight:'900',color:'#FFF9F1'}}>{communityPostEditBusy?'Saving…':'Save'}</Text></TouchableOpacity><TouchableOpacity onPress={() => {setEditingCommunityPostId(null);setCommunityEditError('');}}><Text style={{fontSize:9,fontWeight:'800',color:'#8A7568',padding:8}}>Cancel</Text></TouchableOpacity></View></> : <>{!!post.title && <Text style={s.activityTitle}>{post.title}</Text>}<Text style={{color:'#555A53',fontSize:11,lineHeight:17,marginTop:5}}>{post.body}</Text></>}
                 </View></View>
                 {renderLinkedCatalogueExperience(post)}
@@ -3941,6 +4249,7 @@ export default function App() {
             </View>
             {renderMyCities()}
             {renderCollectionSection('My Lists')}
+            {renderPersonalQuests()}
             <View style={s.heading}><View><Text style={s.sectionTitle}>Saved experiences</Text></View></View>
             <View style={s.myListControls}>
               <Text style={s.myListControlTitle}>ORGANISE YOUR ADVENTURES</Text>
@@ -4005,6 +4314,17 @@ export default function App() {
 }
 
 const s = StyleSheet.create({
+  questCard:{borderTopWidth:1,borderTopColor:'#EAE5DB',paddingVertical:14,gap:7},
+  questHeader:{flexDirection:'row',alignItems:'center',gap:12},
+  questIcon:{width:40,height:40,borderRadius:20,backgroundColor:'#E9F0E8',alignItems:'center',justifyContent:'center'},
+  questDescription:{fontSize:13,lineHeight:20,color:'#555C54'},
+  questActions:{flexDirection:'row',flexWrap:'wrap',gap:8,marginTop:8,alignItems:'center'},
+  questButton:{borderWidth:1,borderColor:'#D9D5C9',backgroundColor:'#F7F5F0',paddingVertical:8,paddingHorizontal:12,borderRadius:14},
+  questButtonText:{fontSize:11,fontWeight:'800',color:'#42584D'},
+  questDangerButton:{backgroundColor:'#FFF6F2',borderColor:'#E8C9BE'},
+  questDangerText:{color:'#A45F48'},
+  questComposer:{backgroundColor:'#F7F6F1',borderRadius:13,padding:12,marginVertical:8,gap:8},
+  questNotes:{minHeight:80,textAlignVertical:'top'},
   collectionSection:{marginTop:28},
   collectionSectionHeading:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',marginBottom:12},
   collectionCard:{backgroundColor:'#FFF',borderRadius:17,borderWidth:1,borderColor:'#EAE5DB',padding:14,marginBottom:10},
