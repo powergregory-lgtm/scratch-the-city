@@ -861,7 +861,11 @@ export default function App() {
       setTravelPlans((current) => [data as TravelPlan, ...current]);
       setNewPlanName(''); setNewPlanDestination(''); setShowCreatePlan(false);
     } catch (error) {
-      setTravelPlansError(error instanceof Error ? error.message : 'Could not create this travel plan.');
+      const databaseError = error as { message?: unknown; details?: unknown; hint?: unknown; code?: unknown };
+      const errorParts = [databaseError?.message, databaseError?.details, databaseError?.hint]
+        .filter((part): part is string => typeof part === 'string' && part.length > 0);
+      setTravelPlansError(errorParts.join(' ') || (error instanceof Error ? error.message : 'Could not create this travel plan.'));
+      console.error('Could not create travel plan:', error);
     } finally { setCreatingPlan(false); }
   }
 
