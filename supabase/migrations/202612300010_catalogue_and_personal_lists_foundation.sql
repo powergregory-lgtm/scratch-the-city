@@ -460,7 +460,12 @@ begin
       where usc.user_id = v_user_id
         and usc.collection_id = p_collection_id
     ),
-    'completed_item_count', v_total
+    'completed_item_count', (
+      select usc.completed_item_count
+      from public.user_saved_collections usc
+      where usc.user_id = v_user_id
+        and usc.collection_id = p_collection_id
+    )
   );
 end;
 $function$;
