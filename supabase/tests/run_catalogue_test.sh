@@ -9,6 +9,7 @@ UNDO="$ROOT/supabase/migrations/202612280008_undo_completion.sql"
 RETURN="$ROOT/supabase/migrations/202612280008_return_memory_to_list.sql"
 MIGRATION="$ROOT/supabase/migrations/202612300010_catalogue_and_personal_lists_foundation.sql"
 TESTS="$ROOT/supabase/tests/catalogue_regression.sql"
+DRAFT="$ROOT/supabase/maintenance/create_first_collection_draft.sql"
 DB="stc_catalogue_fixture"
 
 if ! command -v docker >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; then
@@ -16,7 +17,7 @@ if ! command -v docker >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; then
   echo "Do not substitute your main Supabase database."
   exit 1
 fi
-for file in "$FIXTURE" "$REWARDS" "$UNDO" "$RETURN" "$MIGRATION" "$TESTS"; do
+for file in "$FIXTURE" "$REWARDS" "$UNDO" "$RETURN" "$MIGRATION" "$TESTS" "$DRAFT"; do
   if [[ ! -f "$file" ]]; then
     echo "Missing test input: $file"
     exit 1
@@ -68,5 +69,167 @@ echo "Applying the actual catalogue migration in the disposable database..."
 run_sql "$MIGRATION"
 echo "Running permission and historical-data regression assertions..."
 run_sql "$TESTS"
+echo "Checking guarded first-collection draft with synthetic matches..."
+run_inline() {
+  docker exec -i "$CID" psql -X -v ON_ERROR_STOP=1 -U postgres -d "$DB"
+}
+expect_draft_failure() {
+  local expected="$1" output
+  if output="$(run_sql "$DRAFT" 2>&1)"; then
+    echo "FAIL: draft unexpectedly succeeded." >&2
+    exit 1
+  fi
+  if [[ "$output" != *"$expected"* ]]; then
+    printf '%s\n' "$output" >&2
+    echo "FAIL: unexpected draft error." >&2
+    exit 1
+  fi
+  echo "PASS: draft refused $expected"
+}
+run_inline <<'SQL'
+-- Tests only: supplement the minimal fixture to match the real city columns.
+alter table public.cities add column country text;
+insert into public.cities(name,country) values
+  ('Barcelona','Spain'), ('Paris','France'), ('Rome','Italy'),
+  ('Tokyo','Japan'), ('Sydney','Australia');
+insert into public.activities(city_id,title,publication_status)
+select c.id, v.title, 'published'
+from (values
+  ('Barcelona','Admire the Sagrada Família'),
+  ('Paris','See the Eiffel Tower sparkle'),
+  ('Rome','Explore the Colosseum'),
+  ('Tokyo','Explore Senso-ji Temple')
+) as v(city_name,title)
+join public.cities c on c.name = v.city_name;
+SQL
+
+expect_draft_failure "Expected exactly one published match for Walk across the Sydney Harbour Bridge"
+run_inline <<'SQL'
+do $$
+begin
+  if exists (select 1 from public.catalogue_collections
+             where id = 'a137cf05-f6f1-4ff7-864b-71b042a5bac9') then
+    raise exception 'FAIL: partial draft survived a missing match';
+  end if;
+end;
+$$;
+insert into public.activities(city_id,title,publication_status)
+select id,'Walk across the Sydney Harbour Bridge','published'
+from public.cities where name='Sydney';
+insert into public.activities(id,city_id,title,publication_status)
+select 'c274597f-42d9-4d25-80bf-93eb43dc4786',id,'Explore Senso-ji Temple','published'
+from public.cities where name='Tokyo';
+SQL
+
+expect_draft_failure "Expected exactly one published match for Explore Senso-ji Temple"
+run_inline <<'SQL'
+do $$
+begin
+  if exists (select 1 from public.catalogue_collections
+             where id = 'a137cf05-f6f1-4ff7-864b-71b042a5bac9') then
+    raise exception 'FAIL: partial draft survived an ambiguous match';
+  end if;
+end;
+$$;
+-- Retain the duplicate as archived; only published matches are eligible.
+update public.activities set publication_status='archived'
+where id='c274597f-42d9-4d25-80bf-93eb43dc4786';
+SQL
+
+application_counts() {
+  docker exec -i "$CID" psql -X -Atq -v ON_ERROR_STOP=1 -U postgres -d "$DB" <<'SQL'
+select jsonb_build_object(
+  'cities',(select count(*) from public.cities),
+  'activities',(select count(*) from public.activities),
+  'completions',(select count(*) from public.completions),
+  'list_activities',(select count(*) from public.list_activities),
+  'community_posts',(select count(*) from public.community_posts),
+  'travel_plan_activities',(select count(*) from public.travel_plan_activities),
+  'point_transactions',(select count(*) from public.point_transactions),
+  'user_saved_collections',(select count(*) from public.user_saved_collections)
+)::text;
+SQL
+}
+BEFORE_COUNTS="$(application_counts)"
+run_sql "$DRAFT"
+expect_draft_failure "The first collection already exists"
+if [[ "$(application_counts)" != "$BEFORE_COUNTS" ]]; then
+  echo "FAIL: draft changed existing application row counts." >&2
+  exit 1
+fi
+
+run_inline <<'SQL'
+do $$
+declare
+  v_id uuid := 'a137cf05-f6f1-4ff7-864b-71b042a5bac9';
+  v_titles text[];
+begin
+  if not exists (
+    select 1 from public.catalogue_collections
+    where id=v_id and title='Five Iconic Landmarks'
+      and publication_status='draft' and verification_status='unverified'
+      and verified_at is null and verified_by is null and created_by is null
+  ) then
+    raise exception 'FAIL: collection is not an unverified draft';
+  end if;
+  select array_agg(a.title order by ca.position) into v_titles
+  from public.catalogue_collection_activities ca
+  join public.activities a on a.id=ca.activity_id
+  where ca.collection_id=v_id and a.publication_status='published';
+  if v_titles is distinct from array[
+      'Admire the Sagrada Família','See the Eiffel Tower sparkle',
+      'Explore the Colosseum','Explore Senso-ji Temple',
+      'Walk across the Sydney Harbour Bridge'
+    ]::text[] or (select count(*) from public.catalogue_collection_activities
+      where collection_id=v_id) <> 5 then
+    raise exception 'FAIL: collection does not contain exactly five ordered canonical links';
+  end if;
+end;
+$$;
+
+set role anon;
+do $$
+begin
+  if exists (select 1 from public.catalogue_collections
+             where id='a137cf05-f6f1-4ff7-864b-71b042a5bac9')
+     or exists (select 1 from public.catalogue_collection_activities
+             where collection_id='a137cf05-f6f1-4ff7-864b-71b042a5bac9') then
+    raise exception 'FAIL: anonymous reader saw an unpublished draft';
+  end if;
+end;
+$$;
+reset role;
+set role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',false);
+do $$
+begin
+  if exists (select 1 from public.catalogue_collections
+             where id='a137cf05-f6f1-4ff7-864b-71b042a5bac9')
+     or exists (select 1 from public.catalogue_collection_activities
+             where collection_id='a137cf05-f6f1-4ff7-864b-71b042a5bac9') then
+    raise exception 'FAIL: member saw an unpublished draft';
+  end if;
+  begin
+    insert into public.user_saved_collections(user_id,collection_id)
+    values (auth.uid(),'a137cf05-f6f1-4ff7-864b-71b042a5bac9');
+    raise exception 'FAIL: member saved an unpublished draft';
+  exception when insufficient_privilege then null;
+  end;
+end;
+$$;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000003',false);
+do $$
+begin
+  if not exists (select 1 from public.catalogue_collections
+                 where id='a137cf05-f6f1-4ff7-864b-71b042a5bac9')
+     or (select count(*) from public.catalogue_collection_activities
+         where collection_id='a137cf05-f6f1-4ff7-864b-71b042a5bac9') <> 5 then
+    raise exception 'FAIL: catalogue editor cannot review draft';
+  end if;
+end;
+$$;
+reset role;
+SQL
+echo "PASS: first collection draft safeguards and visibility"
 echo "PASS: disposable catalogue migration test completed."
 echo "No main database connection was made."
