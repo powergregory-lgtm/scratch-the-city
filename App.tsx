@@ -2402,6 +2402,7 @@ export default function App() {
                              <Text style={s.sub}>{area?.name || 'No neighbourhood assigned'} · {activity.cityName}</Text>
                              {item.planned_time && <Text style={{fontSize:11,color:'#39758A',fontWeight:'800',marginTop:3}}>{(() => { const [h,m]=item.planned_time!.slice(0,5).split(':').map(Number); return `${h%12||12}:${String(m).padStart(2,'0')} ${h>=12?'PM':'AM'}`; })()}</Text>}
                            </View>
+                           {activeTravelPlan.owner_id === session?.user?.id && <TouchableOpacity onPress={() => confirmRemoveTravelPlanItem(item.id, activity.title)} style={{padding:8}}><Text style={{fontSize:10,color:'#A45F48',fontWeight:'900'}}>Remove</Text></TouchableOpacity>}
                          </View>;
                          const dayTimeEditor = <View style={{paddingLeft:34,paddingTop:7,paddingBottom:9}}>
                            <View style={{flexDirection:'row',alignItems:'center',gap:8,flexWrap:'wrap'}}>
