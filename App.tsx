@@ -2062,16 +2062,25 @@ export default function App() {
               </View>)}
             </View>
             <View style={{marginTop:24,marginBottom:8}}>
-              <Text style={s.sectionTitle}>A little inspiration</Text>
-              <Text style={s.sub}>Extraordinary experiences already waiting to be discovered.</Text>
-              {featuredActivities.length === 0 ? <View style={s.profileEmptyCard}><Text style={s.profileEmptyIcon}>✦</Text><Text style={s.profileCopy}>Discover inspiring experiences in Explore and save the ones that catch your imagination.</Text></View> : featuredActivities.slice(0,3).map((activity) => <TouchableOpacity key={activity.id} activeOpacity={0.86} style={[s.activity,{marginTop:10}]} onPress={() => { setSelectedActivity(activity); setSaveMessage(''); setScreen('activity'); }}>
-                <View style={s.activityIcon}><Text style={{fontSize:25}}>{activity.category === 'Food & Drink' ? '🍜' : activity.category === 'Culture' ? '🏛️' : activity.category === 'Outdoors' ? '🌳' : activity.category === 'Adventure' ? '🧗' : '🌇'}</Text></View>
-                <View style={s.activityInfo}><Text style={s.tag}>{(activity.category || 'EXPERIENCE').toUpperCase()}</Text><Text style={s.activityTitle}>{activity.title}</Text><Text style={s.activityLocation}>{activity.cityName} · {activity.country}</Text></View>
-                <View style={s.activityArrow}><Text style={s.activityArrowText}>↗</Text></View>
-              </TouchableOpacity>)}
+              <Text style={s.sectionTitle}>Meet the explorers</Text>
+              <Text style={s.sub}>Every great adventure starts with a little inspiration from someone else.</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{gap:11,paddingRight:8,marginTop:14}}>
+                <View style={{width:225,minHeight:176,backgroundColor:'#263B35',borderRadius:18,padding:17,justifyContent:'space-between'}}>
+                  <View><Text style={{fontSize:25}}>🏆</Text><Text style={{color:'#E6B58F',fontSize:8,fontWeight:'900',letterSpacing:1.3,marginTop:12}}>COMMUNITY SPOTLIGHT</Text><Text style={{color:'#FFF9F1',fontSize:19,fontWeight:'900',marginTop:5}}>Top Travellers</Text><Text style={{color:'#E1EBE5',fontSize:10,lineHeight:15,marginTop:6}}>Meet the members whose adventures and stories are inspiring others.</Text></View>
+                  <Text style={{color:'#F2C477',fontSize:9,fontWeight:'900',letterSpacing:0.6,marginTop:12}}>CELEBRATE THE JOURNEY  ↗</Text>
+                </View>
+                <View style={{width:225,minHeight:176,backgroundColor:'#F1E8DE',borderRadius:18,padding:17,justifyContent:'space-between'}}>
+                  <View><Text style={{fontSize:25}}>📍</Text><Text style={{color:'#A16B50',fontSize:8,fontWeight:'900',letterSpacing:1.3,marginTop:12}}>DISCOVER CLOSE TO HOME</Text><Text style={{color:'#263B35',fontSize:19,fontWeight:'900',marginTop:5}}>Local Legends</Text><Text style={{color:'#686C66',fontSize:10,lineHeight:15,marginTop:6}}>Find curious people uncovering remarkable places and experiences in their own backyard.</Text></View>
+                  <Text style={{color:'#A45F48',fontSize:9,fontWeight:'900',letterSpacing:0.6,marginTop:12}}>FIND A NEW PERSPECTIVE  ↗</Text>
+                </View>
+                <View style={{width:225,minHeight:176,backgroundColor:'#E7EEF0',borderRadius:18,padding:17,justifyContent:'space-between'}}>
+                  <View><Text style={{fontSize:25}}>🌍</Text><Text style={{color:'#39758A',fontSize:8,fontWeight:'900',letterSpacing:1.3,marginTop:12}}>FOLLOW YOUR CURIOSITY</Text><Text style={{color:'#263B35',fontSize:19,fontWeight:'900',marginTop:5}}>Globe Trotters</Text><Text style={{color:'#586A70',fontSize:10,lineHeight:15,marginTop:6}}>Connect with adventurous spirits sharing discoveries and journeys near and far.</Text></View>
+                  <Text style={{color:'#39758A',fontSize:9,fontWeight:'900',letterSpacing:0.6,marginTop:12}}>EXPLORE THE WORLD  ↗</Text>
+                </View>
+              </ScrollView>
             </View>
             <View style={{marginTop:24}}>
-              <Text style={s.sectionTitle}>Find your people</Text><Text style={s.sub}>Meet the explorers who inspire you. Search, follow and connect with other members.</Text>
+              <Text style={s.sectionTitle}>Discover the community</Text><Text style={s.sub}>Search public profiles, follow explorers and connect with people who share your curiosity.</Text>
             </View>
             <TextInput style={[s.input, {marginBottom:14}]} value={communitySearch} onChangeText={setCommunitySearch} placeholder="Search by name or username" placeholderTextColor="#969991" autoCapitalize="none" />
             {!!communityError && <Text style={s.catalogueError}>{communityError}</Text>}
