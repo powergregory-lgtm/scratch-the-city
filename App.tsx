@@ -190,6 +190,7 @@ export default function App() {
   const [editingAreaId, setEditingAreaId] = useState<string | null>(null);
   const [editingAreaName, setEditingAreaName] = useState('');
   const [savingAreaName, setSavingAreaName] = useState(false);
+  const [collapsedTravelPlanAreas, setCollapsedTravelPlanAreas] = useState<string[]>([]);
   const [draggingTravelPlanAreaId, setDraggingTravelPlanAreaId] = useState<string | null>(null);
   const draggedTravelPlanAreaId = useRef<string | null>(null);
   const [showPlanIdeas, setShowPlanIdeas] = useState(false);
@@ -1936,8 +1937,10 @@ export default function App() {
                     const areaCardContent = <>
                     <View style={s.travelPlanAreaHeader}>
                       <View style={{flex:1}}>
-                        {editingAreaId === area.id ? <TextInput autoFocus style={[s.input,{marginBottom:7}]} value={editingAreaName} onChangeText={setEditingAreaName} placeholder="Neighbourhood name" /> : <Text style={s.travelPlanAreaName}>{area.name}</Text>}
-                        <Text style={s.travelPlanAreaCount}>{travelPlanItems.filter((item) => item.area_id === area.id).length} experiences</Text>
+                        {editingAreaId === area.id ? <TextInput autoFocus style={[s.input,{marginBottom:7}]} value={editingAreaName} onChangeText={setEditingAreaName} placeholder="Neighbourhood name" /> : <TouchableOpacity onPress={() => setCollapsedTravelPlanAreas((current) => current.includes(area.id) ? current.filter((id) => id !== area.id) : [...current, area.id])} style={{alignSelf:'flex-start'}}>
+                          <Text style={s.travelPlanAreaName}>{area.name}  {collapsedTravelPlanAreas.includes(area.id) ? '＋' : '−'}</Text>
+                        </TouchableOpacity>}
+                        <Text style={s.travelPlanAreaCount}>{travelPlanItems.filter((item) => item.area_id === area.id).length} experiences · {collapsedTravelPlanAreas.includes(area.id) ? 'Tap to expand' : 'Tap name to collapse'}</Text>
                       </View>
                       {editingAreaId === area.id ? <View style={{alignItems:'flex-end',gap:7}}>
                         <TouchableOpacity disabled={!editingAreaName.trim() || savingAreaName} onPress={() => void saveTravelPlanAreaName(area.id)}><Text style={{fontSize:10,color:'#39758A',fontWeight:'900'}}>{savingAreaName ? 'Saving…' : 'Save'}</Text></TouchableOpacity>
@@ -1947,6 +1950,7 @@ export default function App() {
                         <TouchableOpacity onPress={() => {setEditingAreaId(area.id);setEditingAreaName(area.name);setTravelPlansError('');}}><Text style={{fontSize:10,color:'#39758A',fontWeight:'900'}}>Rename</Text></TouchableOpacity>
                       </View>}
                     </View>
+                    {!collapsedTravelPlanAreas.includes(area.id) && <>
                     {travelPlanItems.filter((item) => item.area_id === area.id).map((item) => {
                       const activity = savedActivities.find((saved) => saved.id === item.activity_id);
                       const firstWeekday = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth(), 1).getDay();
@@ -2086,7 +2090,7 @@ export default function App() {
                     })}
                     <TouchableOpacity style={s.travelPlanAddIdeaLink} onPress={() => setShowPlanIdeas(true)}><Text style={s.travelPlanAddIdeaText}>＋ Add an idea to {area.name}</Text></TouchableOpacity>
                     {showPlanIdeas && savedActivities.filter((activity) => !travelPlanItems.some((item) => item.activity_id === activity.id)).length > 0 && savedActivities.filter((activity) => !travelPlanItems.some((item) => item.activity_id === activity.id)).map((activity) => <TouchableOpacity key={activity.id} style={s.travelPlanPickerItem} disabled={addingPlanActivity === activity.id} onPress={() => addActivityToPlan(activity, area.id)}><View style={{flex:1}}><Text style={s.travelPlanLinkedTitle}>{activity.title}</Text><Text style={s.sub}>{activity.cityName} · {activity.country}</Text></View><Text style={s.travelPlanPickerAction}>{addingPlanActivity === activity.id ? 'Adding…' : 'Add ＋'}</Text></TouchableOpacity>)}
-                    </>;
+                    </>}
                     if (Platform.OS === 'web') {
                       return React.createElement('div' as any, {
                         key:area.id,
