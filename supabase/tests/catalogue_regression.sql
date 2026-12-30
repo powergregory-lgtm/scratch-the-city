@@ -130,8 +130,17 @@ begin
   if (v->>'completed_item_count')::integer is distinct from 2 then
     raise exception 'FAIL: accurate collection achievement';
   end if;
+  if (select count(*) from public.point_transactions where reason = 'activity_completed') <> 2 then
+    raise exception 'FAIL: real completion RPC did not award exactly two base point transactions';
+  end if;
+  if not exists (select 1 from public.user_badges where badge_key = 'first_steps') then
+    raise exception 'FAIL: real achievement badge not awarded';
+  end if;
+  if exists (
+    select 1 from public.list_activities where activity_id = '20000000-0000-4000-8000-000000000001'
+  ) then raise exception 'FAIL: real completion RPC did not remove default list entry'; end if;
 end;
-$$;
+$;
 
 \echo Checking voluntary personal-goal sharing
 insert into public.personal_experiences(id,user_id,title)
@@ -207,6 +216,52 @@ end;
 $$;
 update public.completions set story = 'Historical story remains editable'
 where activity_id = '20000000-0000-4000-8000-000000000001' and user_id = auth.uid();
+
+\echo Checking actual rewards and return-to-list compatibility
+do $
+declare v_a uuid; v_b uuid; v jsonb;
+begin
+  select id into v_a from public.completions where activity_id = '20000000-0000-4000-8000-000000000001' and user_id = auth.uid();
+  select id into v_b from public.completions where activity_id = '20000000-0000-4000-8000-000000000002' and user_id = auth.uid();
+
+  -- A member can still scratch an archived experience's existing memory.
+  perform public.reveal_memory_reward('20000000-0000-4000-8000-000000000001');
+  perform public.reveal_memory_reward('20000000-0000-4000-8000-000000000001');
+  if (select count(*) from public.point_transactions where source_id = v_a and reason = 'memory_scratch_reward') <> 1 then
+    raise exception 'FAIL: archived memory reward was missing or duplicated';
+  end if;
+
+  -- Both old routines must roll back completely rather than destroy an
+  -- archived memory if its experience can no longer be newly saved.
+  begin
+    perform public.return_experience_to_list('20000000-0000-4000-8000-000000000001');
+    raise exception using errcode = 'XX000', message = 'FAIL: archived return unexpectedly succeeded';
+  exception when check_violation then null; end;
+  begin
+    perform public.undo_experience_completion('20000000-0000-4000-8000-000000000001');
+    raise exception using errcode = 'XX000', message = 'FAIL: archived undo unexpectedly succeeded';
+  exception when check_violation then null; end;
+  if not exists (select 1 from public.completions where id = v_a)
+     or (select count(*) from public.point_transactions where source_id = v_a) <> 2 then
+    raise exception 'FAIL: denied archived return/undo damaged memory or rewards';
+  end if;
+
+  -- A published experience can still be returned normally. Its earned
+  -- collection achievement remains a snapshot, independent of later edits.
+  v := public.return_experience_to_list('20000000-0000-4000-8000-000000000002');
+  if (v->>'returned_to_list')::boolean is distinct from true
+     or exists (select 1 from public.completions where id = v_b)
+     or exists (select 1 from public.point_transactions where source_id = v_b)
+     or not exists (
+       select 1 from public.list_activities where activity_id = '20000000-0000-4000-8000-000000000002'
+     ) then raise exception 'FAIL: published return-to-list workflow'; end if;
+  v := public.confirm_collection_completion('50000000-0000-4000-8000-000000000001');
+  if (v->>'completed_item_count')::integer is distinct from 2 then
+    raise exception 'FAIL: earned collection snapshot was lost on returning an item';
+  end if;
+end;
+$;
+
 delete from public.community_posts where id = '70000000-0000-4000-8000-000000000001';
 do $$
 begin
