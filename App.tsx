@@ -1612,7 +1612,23 @@ export default function App() {
               <Text style={s.notificationBellText}>🔔</Text>
               {notifications.some((n) => !n.read) && <View style={s.notificationDot} />}
             </TouchableOpacity>
-            <View style={s.avatar}><Text style={s.avatarText}>✦</Text></View>
+            <TouchableOpacity
+              style={s.headerProfileButton}
+              onPress={() => {
+                setMessagesScreen(false); setActiveConversation(null); setDirectMessages([]);
+                setNotificationScreen(false); setViewedProfileId(null); setViewedProfile(null);
+                setViewedProfileMemories([]); setConnectionListType(null); setScreen('home'); setTab('Profile');
+              }}
+              accessibilityRole="button"
+              accessibilityLabel={`Open profile for ${profileUsername ? '@' + profileUsername : profileName}`}
+            >
+              <View style={s.avatar}>
+                {profileAvatarUrl
+                  ? <Image source={{ uri: profileAvatarUrl }} style={s.headerAvatarImage} />
+                  : <Text style={s.avatarText}>✦</Text>}
+              </View>
+              <Text style={s.headerAccountLabel} numberOfLines={1}>{profileUsername ? '@' + profileUsername : profileName}</Text>
+            </TouchableOpacity>
           </View>
         </View>
         <ScrollView contentContainerStyle={s.content} showsVerticalScrollIndicator={false}>
@@ -2453,7 +2469,7 @@ const s = StyleSheet.create({
   notificationRow:{backgroundColor:'#FFF',borderRadius:15,padding:13,marginTop:10,flexDirection:'row',alignItems:'center',gap:11,borderWidth:1,borderColor:'#F0EDE7'},notificationUnread:{backgroundColor:'#FCF6F1',borderColor:'#E8D5C8'},notificationIcon:{width:42,height:42,borderRadius:21,backgroundColor:'#F1E8DE',alignItems:'center',justifyContent:'center'},notificationUnreadDot:{width:8,height:8,borderRadius:4,backgroundColor:'#C96E4F'},
   logo:{fontSize:25,fontWeight:'800',letterSpacing:-1.2,color:'#263238'},accent:{color:'#D88968'},
   kicker:{marginTop:3,fontSize:9,fontWeight:'700',letterSpacing:1.8,color:'#898C85'},
-  avatar:{width:42,height:42,borderRadius:21,backgroundColor:'#F0E7DC',alignItems:'center',justifyContent:'center'},
+  avatar:{width:42,height:42,borderRadius:21,backgroundColor:'#F0E7DC',alignItems:'center',justifyContent:'center',overflow:'hidden'},headerProfileButton:{width:68,alignItems:'center',justifyContent:'center',gap:3},headerAvatarImage:{width:42,height:42,borderRadius:21},headerAccountLabel:{maxWidth:68,color:'#777B74',fontSize:9,fontWeight:'700',textAlign:'center'},
   avatarText:{color:'#C56D4D',fontSize:22},content:{width:'100%',maxWidth:1240,alignSelf:'center',paddingHorizontal:22,paddingBottom:28},
   exploreSectionsRow:{flexDirection:'row',alignItems:'stretch',gap:16},
   hero:{minHeight:270,borderRadius:24,padding:24,backgroundColor:'#174B65',overflow:'hidden',justifyContent:'center'},
