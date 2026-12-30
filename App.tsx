@@ -192,6 +192,7 @@ export default function App() {
   const [openDatePickerItemId, setOpenDatePickerItemId] = useState<string | null>(null);
   const [calendarMonth, setCalendarMonth] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1));
   const [travelPlanTimeDrafts, setTravelPlanTimeDrafts] = useState<Record<string,string>>({});
+  const [timePicker, setTimePicker] = useState<{itemId:string;hour:number;minute:number;period:'AM'|'PM'} | null>(null);
   const [draggingTravelPlanItemId, setDraggingTravelPlanItemId] = useState<string | null>(null);
   const [savedListGrouping, setSavedListGrouping] = useState<SavedListGrouping>('continent');
   const [expandedSavedGroups, setExpandedSavedGroups] = useState<Record<string, boolean>>({});
@@ -539,17 +540,32 @@ export default function App() {
   }
 
   async function saveTravelPlanActivityTime(itemId: string) {
-    if (!supabase || !activeTravelPlan) return;
-    const draft = (travelPlanTimeDrafts[itemId] || '').trim();
-    const normalized = draft || null;
-    if (draft && !/^([01]\d|2[0-3]):[0-5]\d$/.test(draft)) {
-      setTravelPlansError('Please enter a time in 24-hour format, such as 09:30 or 14:00.');
-      return;
-    }
+    if (!supabase || !activeTravelPlan || !timePicker || timePicker.itemId !== itemId) return;
+    const hour24 = (timePicker.hour % 12) + (timePicker.period === 'PM' ? 12 : 0);
+    const normalized = `${String(hour24).padStart(2,'0')}:${String(timePicker.minute).padStart(2,'0')}:00`;
     const { error } = await supabase.from('travel_plan_activities').update({ planned_time: normalized }).eq('id', itemId).eq('plan_id', activeTravelPlan.id);
     if (error) { setTravelPlansError(error.message); return; }
-    setTravelPlanItems((items) => items.map((item) => item.id === itemId ? { ...item, planned_time: normalized } : item));
+    const updatedItems = travelPlanItems.map((item) => item.id === itemId ? { ...item, planned_time: normalized } : item);
+    const changed = updatedItems.find((item) => item.id === itemId);
+    if (changed?.planned_date) {
+      const dayItems = updatedItems.filter((item) => item.planned_date === changed.planned_date).sort((a,b) => a.position - b.position);
+      const timedSlots = dayItems.map((item,index) => item.planned_time ? index : -1).filter((index) => index >= 0);
+      const timedItems = dayItems.filter((item) => item.planned_time).sort((a,b) => (a.planned_time || '').localeCompare(b.planned_time || '') || a.position - b.position);
+      timedSlots.forEach((slot,index) => { dayItems[slot] = timedItems[index]; });
+      const ordered = dayItems.map((item,index) => ({...item,position:index}));
+      for (let index = 0; index < ordered.length; index++) {
+        const { error: positionError } = await supabase.from('travel_plan_activities').update({ position: 100000 + index }).eq('id', ordered[index].id).eq('plan_id', activeTravelPlan.id);
+        if (positionError) { setTravelPlansError(positionError.message); return; }
+      }
+      for (let index = 0; index < ordered.length; index++) {
+        const { error: positionError } = await supabase.from('travel_plan_activities').update({ position: index }).eq('id', ordered[index].id).eq('plan_id', activeTravelPlan.id);
+        if (positionError) { setTravelPlansError(positionError.message); return; }
+      }
+      const positions = new Map(ordered.map((item) => [item.id,item.position]));
+      setTravelPlanItems(updatedItems.map((item) => positions.has(item.id) ? {...item,position:positions.get(item.id)!} : item));
+    } else setTravelPlanItems(updatedItems);
     setTravelPlansError('');
+    setTimePicker(null);
   }
 
   function confirmRemoveTravelPlanItem(itemId: string, title: string) {
@@ -1859,9 +1875,41 @@ export default function App() {
                           <TouchableOpacity onPress={() => confirmRemoveTravelPlanItem(item.id, activity.title)} style={{padding:7}}><Text style={{fontSize:11,color:'#A45F48',fontWeight:'900'}}>Remove</Text></TouchableOpacity><Text style={s.travelPlanLinkedCheck}>✓</Text>
                         </View>
                         <View style={{marginTop:9,flexDirection:'row',alignItems:'center',gap:8,flexWrap:'wrap'}}>
-                          <TextInput value={travelPlanTimeDrafts[item.id] ?? (item.planned_time ? item.planned_time.slice(0,5) : '')} onChangeText={(value) => setTravelPlanTimeDrafts((drafts) => ({...drafts,[item.id]:value}))} placeholder="Time (e.g. 09:30)" keyboardType="numbers-and-punctuation" style={{backgroundColor:'#F7F5ED',borderWidth:1,borderColor:'#E8E1D6',borderRadius:9,paddingVertical:8,paddingHorizontal:10,fontSize:11,width:145,color:'#263238'}} />
-                          <TouchableOpacity onPress={() => saveTravelPlanActivityTime(item.id)} style={{padding:8,backgroundColor:'#E7F0EF',borderRadius:9}}><Text style={{fontSize:10,color:'#39758A',fontWeight:'800'}}>Save time</Text></TouchableOpacity>
-                          {item.planned_time && <TouchableOpacity onPress={() => {setTravelPlanTimeDrafts((drafts)=>({...drafts,[item.id]:''})); void supabase?.from('travel_plan_activities').update({planned_time:null}).eq('id',item.id).eq('plan_id',activeTravelPlan.id).then(({error})=>{if(error)setTravelPlansError(error.message);else setTravelPlanItems((items)=>items.map((entry)=>entry.id===item.id?{...entry,planned_time:null}:entry));});}}><Text style={{fontSize:10,color:'#A45F48',fontWeight:'800'}}>Clear time</Text></TouchableOpacity>}
+                          <TouchableOpacity onPress={() => {
+                            const match = item.planned_time?.match(/^(\\d{2}):(\\d{2})/);
+                            const hour24 = match ? Number(match[1]) : 9;
+                            setTimePicker({itemId:item.id,hour:hour24%12||12,minute:match?Number(match[2]):0,period:hour24>=12?'PM':'AM'});
+                          }} style={{paddingVertical:9,paddingHorizontal:12,backgroundColor:item.planned_time?'#E7F0EF':'#F7F5ED',borderRadius:9,borderWidth:1,borderColor:'#E8E1D6'}}>
+                            <Text style={{fontSize:11,color:'#39758A',fontWeight:'800'}}>{item.planned_time ? (() => { const [h,m]=item.planned_time!.slice(0,5).split(':').map(Number); return `${h%12||12}:${String(m).padStart(2,'0')} ${h>=12?'PM':'AM'}`; })() : '＋ Add time'}</Text>
+                          </TouchableOpacity>
+                          {item.planned_time && <TouchableOpacity onPress={() => {void supabase?.from('travel_plan_activities').update({planned_time:null}).eq('id',item.id).eq('plan_id',activeTravelPlan.id).then(({error})=>{if(error)setTravelPlansError(error.message);else setTravelPlanItems((items)=>items.map((entry)=>entry.id===item.id?{...entry,planned_time:null}:entry));});}}><Text style={{fontSize:10,color:'#A45F48',fontWeight:'800'}}>Clear time</Text></TouchableOpacity>}
+                        </View>
+                        {timePicker?.itemId === item.id && <View style={{marginTop:10,padding:12,backgroundColor:'#F7F5ED',borderRadius:13,borderWidth:1,borderColor:'#E8E1D6'}}>
+                          <Text style={{fontSize:11,fontWeight:'900',color:'#263238',marginBottom:8}}>Choose a time</Text>
+                          <View style={{flexDirection:'row',justifyContent:'center',gap:8}}>
+                            {([
+                              {key:'hour',values:Array.from({length:12},(_,index)=>index+1),value:timePicker.hour},
+                              {key:'minute',values:Array.from({length:12},(_,index)=>index*5),value:timePicker.minute},
+                              {key:'period',values:['AM','PM'],value:timePicker.period}
+                            ] as const).map((column) => <View key={column.key} style={{width:column.key==='period'?74:68,height:116,backgroundColor:'#FFFFFF',borderRadius:10,overflow:'hidden',borderWidth:1,borderColor:'#E8E1D6'}}>
+                              <ScrollView nestedScrollEnabled snapToInterval={34} decelerationRate="fast" showsVerticalScrollIndicator={false} contentContainerStyle={{paddingVertical:41}} onMomentumScrollEnd={(event) => {
+                                const index=Math.max(0,Math.min(column.values.length-1,Math.round(event.nativeEvent.contentOffset.y/34)));
+                                const value=column.values[index];
+                                setTimePicker((current)=>current&&current.itemId===item.id?{...current,[column.key]:value} as typeof current:current);
+                              }} onScrollEndDrag={(event) => {
+                                const index=Math.max(0,Math.min(column.values.length-1,Math.round(event.nativeEvent.contentOffset.y/34)));
+                                const value=column.values[index];
+                                setTimePicker((current)=>current&&current.itemId===item.id?{...current,[column.key]:value} as typeof current:current);
+                              }}>
+                                {column.values.map((value)=><View key={String(value)} style={{height:34,alignItems:'center',justifyContent:'center'}}><Text style={{fontSize:column.key==='period'?17:19,fontWeight:value===column.value?'900':'600',color:value===column.value?'#174B65':'#89938F'}}>{column.key==='minute'?String(value).padStart(2,'0'):value}</Text></View>)}
+                              </ScrollView>
+                              <View pointerEvents="none" style={{position:'absolute',top:41,left:0,right:0,height:34,borderTopWidth:1,borderBottomWidth:1,borderColor:'#B9D3D1',backgroundColor:'rgba(231,240,239,0.35)'}} />
+                            </View>)}
+                          </View>
+                          <View style={{flexDirection:'row',justifyContent:'flex-end',gap:8,marginTop:10}}>
+                            <TouchableOpacity onPress={()=>setTimePicker(null)} style={{padding:9}}><Text style={{fontSize:11,color:'#78817E',fontWeight:'800'}}>Cancel</Text></TouchableOpacity>
+                            <TouchableOpacity onPress={()=>saveTravelPlanActivityTime(item.id)} style={{paddingVertical:9,paddingHorizontal:14,backgroundColor:'#174B65',borderRadius:9}}><Text style={{fontSize:11,color:'#FFFFFF',fontWeight:'900'}}>Save time</Text></TouchableOpacity>
+                          </View>
                         </View>
                         <TouchableOpacity
                           style={{marginTop:9,alignSelf:'flex-start',backgroundColor:item.planned_date ? '#E7F0EF' : '#F7F5ED',borderRadius:10,paddingVertical:9,paddingHorizontal:12,borderWidth:1,borderColor:item.planned_date ? '#B9D3D1' : '#E8E1D6'}}
