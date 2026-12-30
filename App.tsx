@@ -8,6 +8,20 @@ type Tab = 'Explore' | 'My Lists' | 'Community' | 'Profile';
 type Explorer = { id: string; username: string | null; display_name: string | null; bio: string | null; avatar_path: string | null; followers: number; following: boolean; avatarUrl?: string | null };
 type AuthMode = 'signIn' | 'signUp';
 type City = { id: string; name: string; country: string; slug: string; activityCount: number };
+type CityIdentity = Omit<City, 'activityCount'>;
+type CityAction = 'save' | 'visit';
+type CityMembership = { userId: string; saved: CityIdentity[]; visited: CityIdentity[] };
+
+// The same canonical city can independently be saved, visited, or both.
+function cityMembershipFromRows(rows: { city_id: string; cities: CityIdentity | CityIdentity[] | null }[]): CityIdentity[] {
+  const result = new Map<string, CityIdentity>();
+  for (const row of rows) {
+    const city = Array.isArray(row.cities) ? row.cities[0] : row.cities;
+    if (!city || city.id !== row.city_id) throw new Error('A saved city could not be loaded. Please try again.');
+    result.set(city.id, city);
+  }
+  return [...result.values()];
+}
 type Activity = { id: string; cityId: string; title: string; description: string | null; category: string | null; estimated_minutes: number | null; cityName: string; country: string; revealedAt?: string | null; rewardPoints?: number; rewardRevealedAt?: string | null; story?: string | null; photoPath?: string | null; photoUrl?: string | null; rating?: number | null; visitedOn?: string | null; sharedWithFollowers?: boolean; publicationStatus?: 'draft' | 'published' | 'archived' };
 type CommunityPost = { id: string; authorId: string; authorName: string; username: string | null; avatarUrl: string | null; postType: 'completed_experience' | 'upcoming_adventure' | 'discovery' | 'recommendation' | 'travel_story' | 'inspired_by'; title: string | null; body: string; imageUrl: string | null; visibility: 'public' | 'followers' | 'private'; createdAt: string; likesCount: number; likedByMe: boolean; commentsCount: number; linkedActivity: Activity | null };
 type LinkedExperienceDraft = { authorId: string; activity: Activity; body: string; postType: CommunityPost['postType']; visibility: CommunityPost['visibility']; photo: ImagePicker.ImagePickerAsset | null };
@@ -246,6 +260,16 @@ export default function App() {
   const [catalogueError, setCatalogueError] = useState('');
   const [screen, setScreen] = useState<'home' | 'city' | 'activity'>('home');
   const [selectedCity, setSelectedCity] = useState<City | null>(null);
+  const [cityReturnTab, setCityReturnTab] = useState<'Explore' | 'My Lists'>('Explore');
+  const [cityMembership, setCityMembership] = useState<CityMembership | null>(null);
+  const [cityMembershipLoading, setCityMembershipLoading] = useState(false);
+  const [cityMembershipError, setCityMembershipError] = useState<{userId:string;message:string} | null>(null);
+  const [cityMembershipRefresh, setCityMembershipRefresh] = useState(0);
+  const cityMembershipVersion = useRef(0);
+  const [cityPending, setCityPending] = useState<{userId:string;cityId:string;action:CityAction} | null>(null);
+  const cityPendingRef = useRef<typeof cityPending>(null);
+  const [cityActionError, setCityActionError] = useState<{userId:string;cityId:string;message:string} | null>(null);
+  const [cityIdeasFilter, setCityIdeasFilter] = useState<'saved' | 'visited'>('saved');
   const [selectedActivity, setSelectedActivity] = useState<Activity | null>(null);
   const [saveMessage, setSaveMessage] = useState('');
   const [savedActivities, setSavedActivities] = useState<Activity[]>([]);
@@ -262,11 +286,22 @@ export default function App() {
   const generalCommunityPhoto = newCommunityPostPhoto?.ownerId === currentUserId ? newCommunityPostPhoto?.asset ?? null : null;
   const savedListReady = currentUserId !== null && savedListOwner === currentUserId;
   const savedActivityIds = useMemo(() => new Set(savedListReady ? savedActivities.map((activity) => activity.id) : []), [savedActivities, savedListReady]);
+  const cityMembershipReady = currentUserId !== null && cityMembership !== null && cityMembership.userId === currentUserId;
+  const savedCities = cityMembershipReady && cityMembership ? cityMembership.saved : [];
+  const visitedCities = cityMembershipReady && cityMembership ? cityMembership.visited : [];
+  const savedCityIds = new Set(savedCities.map((city) => city.id));
+  const visitedCityIds = new Set(visitedCities.map((city) => city.id));
+  const cityLoadError = cityMembershipError?.userId === currentUserId ? cityMembershipError?.message || '' : '';
+  const cityActionsDisabled = !cityMembershipReady || cityMembershipLoading || !!cityLoadError || !!cityPending;
+  const savedIdeaCount = (savedListReady ? savedActivities.length : 0) + savedCities.length;
+  const savedDestinationCount = new Set([...(savedListReady ? savedActivities.map((activity) => activity.cityId) : []), ...savedCities.map((city) => city.id)]).size;
+  const savedContinentCount = new Set([...(savedListReady ? savedActivities.map((activity) => continentForCountry(activity.country)) : []), ...savedCities.map((city) => continentForCountry(city.country))]).size;
   // Clear unsent drafts on account changes, not ordinary tab navigation.
   useEffect(() => {
     setNewCommunityPostTitle(''); setNewCommunityPostBody(''); setNewCommunityPostType('travel_story');
     setNewCommunityPostVisibility('public'); setNewCommunityPostPhoto(null); setCommunityComposerError('');
     setLinkedExperienceDraft(null); setLinkedShareMessage(null);
+    setCityIdeasFilter('saved'); setCityActionError(null);
   }, [currentUserId]);
   const [myListSection, setMyListSection] = useState<'ideas' | 'plans'>('ideas');
   const [travelPlans, setTravelPlans] = useState<TravelPlan[]>([]);
@@ -519,6 +554,112 @@ export default function App() {
     finally { setBusy(false); }
   }
   // A single mutation path is shared by the Explore cards and the experience detail.
+  // City membership is separate from experience saves/completions and is scoped to the signed-in owner.
+  useEffect(() => {
+    if (!currentUserId || !supabase) {
+      setCityMembership(null); setCityMembershipError(null); setCityMembershipLoading(false);
+      return;
+    }
+    // If a mutation was finishing on another tab, reload the next time city membership is visible.
+    if (tab !== 'Explore' && tab !== 'My Lists') return;
+    const userId = currentUserId;
+    const client = supabase;
+    const version = cityMembershipVersion.current;
+    let active = true;
+    const stillCurrent = () => active && currentUserIdRef.current === userId && cityMembershipVersion.current === version;
+    async function loadCityMembership() {
+      setCityMembershipLoading(true);
+      setCityMembershipError(null);
+      try {
+        const [saved,visited] = await Promise.all([
+          client.from('user_saved_cities').select('city_id,cities(id,name,country,slug)').eq('user_id',userId).order('saved_at',{ascending:false}),
+          client.from('user_city_visits').select('city_id,cities(id,name,country,slug)').eq('user_id',userId).order('visited_at',{ascending:false}),
+        ]);
+        if (saved.error) throw saved.error;
+        if (visited.error) throw visited.error;
+        if (!stillCurrent()) return;
+        setCityMembership({
+          userId,
+          saved: cityMembershipFromRows((saved.data || []) as unknown as Parameters<typeof cityMembershipFromRows>[0]),
+          visited: cityMembershipFromRows((visited.data || []) as unknown as Parameters<typeof cityMembershipFromRows>[0]),
+        });
+      } catch (error) {
+        if (stillCurrent()) setCityMembershipError({
+          userId,
+          message: error && typeof error === 'object' && 'message' in error && typeof error.message === 'string'
+            ? error.message : 'Could not load your saved and visited cities.',
+        });
+      } finally {
+        if (stillCurrent()) setCityMembershipLoading(false);
+      }
+    }
+    void loadCityMembership();
+    return () => { active = false; };
+  }, [tab,currentUserId,cityMembershipRefresh]);
+
+  function openCity(city: CityIdentity, from: 'Explore' | 'My Lists') {
+    const canonical = cities.find((item) => item.id === city.id);
+    setSelectedCity(canonical || {...city,activityCount:publishedActivities.filter((activity) => activity.cityId === city.id).length});
+    setCityReturnTab(from);
+    setSaveMessage('');
+    setTab('Explore');
+    setScreen('city');
+  }
+
+  async function toggleCityMembership(city: CityIdentity, action: CityAction) {
+    if (!supabase || !currentUserId || !cityMembershipReady || cityMembershipLoading || cityLoadError || cityPendingRef.current) return;
+    const userId = currentUserId;
+    const client = supabase;
+    const table = action === 'save' ? 'user_saved_cities' : 'user_city_visits';
+    const key = action === 'save' ? 'saved' : 'visited';
+    const alreadySet = (action === 'save' ? savedCityIds : visitedCityIds).has(city.id);
+    const operation = {userId,cityId:city.id,action};
+    cityPendingRef.current = operation;
+    setCityPending(operation);
+    setCityActionError(null);
+    try {
+      // ON CONFLICT DO NOTHING prevents duplicate records and preserves existing visit timestamps.
+      const result = alreadySet
+        ? await client.from(table).delete().eq('user_id',userId).eq('city_id',city.id)
+        : await client.from(table).upsert({user_id:userId,city_id:city.id},{onConflict:'user_id,city_id',ignoreDuplicates:true});
+      if (result.error) throw result.error;
+      if (currentUserIdRef.current !== userId) return;
+      setCityMembership((current) => {
+        if (!current || current.userId !== userId) return current;
+        const records = current[key];
+        return {...current,[key]:alreadySet ? records.filter((item) => item.id !== city.id)
+          : records.some((item) => item.id === city.id) ? records : [city,...records]};
+      });
+    } catch (error) {
+      if (currentUserIdRef.current !== userId) return;
+      const message = error && typeof error === 'object' && 'message' in error && typeof error.message === 'string'
+        ? error.message : 'Could not update your city. Please try again.';
+      setCityActionError({userId,cityId:city.id,message});
+    } finally {
+      if (cityPendingRef.current === operation) {
+        cityPendingRef.current = null;
+        setCityPending(null);
+      }
+      if (currentUserIdRef.current === userId) {
+        cityMembershipVersion.current += 1;
+        setCityMembershipLoading(true);
+        setCityMembershipRefresh((value) => value + 1);
+      }
+    }
+  }
+
+  function renderCityLoadError() {
+    return cityLoadError && !cityMembershipLoading ? <View style={s.catalogueStatus}>
+      <Text style={s.catalogueError}>Could not load your saved and visited cities.</Text>
+      <TouchableOpacity onPress={() => setCityMembershipRefresh((value) => value + 1)}><Text style={s.seeAll}>Try again</Text></TouchableOpacity>
+    </View> : null;
+  }
+
+  function renderCityError(city: CityIdentity) {
+    return cityActionError?.userId === currentUserId && cityActionError?.cityId === city.id
+      ? <Text style={s.catalogueError} accessibilityRole="alert">{cityActionError.message}</Text> : null;
+  }
+
   // Serialize taps, use the member's existing default list, and only update the UI after the write succeeds.
   async function toggleSavedActivity(activity: Activity, fromDetail = false) {
     if (!supabase || !currentUserId || !savedListReady || listsLoading || listsError || bucketPendingRef.current || completingActivity) return;
@@ -592,12 +733,101 @@ export default function App() {
       disabled={disabled}
       style={[s.bucketButton, saved && s.bucketButtonSaved, disabled && !saved && s.bucketButtonDisabled]}
     >
-      {pending ? <ActivityIndicator size="small" color="#A97919" /> : completed ? <Text style={s.bucketCompleted}>✓</Text> :
-        <View style={s.bucketIcon}>
-          <View style={[s.bucketHandle, saved && s.bucketHandleSaved]} />
-          <View style={[s.bucketBody, saved && s.bucketBodySaved]} />
-        </View>}
+      {pending ? <ActivityIndicator size="small" color="#A97919" /> : completed ? <Text style={s.bucketCompleted}>✓</Text> : renderBucketGlyph(saved)}
     </TouchableOpacity>;
+  }
+
+  function renderBucketGlyph(saved: boolean) {
+    return <View style={s.bucketIcon}>
+      <View style={[s.bucketHandle,saved && s.bucketHandleSaved]} />
+      <View style={[s.bucketBody,saved && s.bucketBodySaved]} />
+    </View>;
+  }
+
+  function renderCityBucket(city: CityIdentity) {
+    const saved = savedCityIds.has(city.id);
+    const pending = cityPending?.userId === currentUserId && cityPending?.cityId === city.id && cityPending?.action === 'save';
+    return <TouchableOpacity
+      accessibilityRole="button"
+      accessibilityLabel={saved ? `Remove city ${city.name} from My Ideas` : `Save city ${city.name} to My Ideas`}
+      accessibilityState={{selected:saved,disabled:cityActionsDisabled,busy:pending}}
+      disabled={cityActionsDisabled}
+      onPress={() => void toggleCityMembership(city,'save')}
+      style={[s.bucketButton,saved && s.bucketButtonSaved,cityActionsDisabled && !saved && s.bucketButtonDisabled]}
+    >
+      {pending ? <ActivityIndicator size="small" color="#A97919" /> : renderBucketGlyph(saved)}
+    </TouchableOpacity>;
+  }
+
+  function renderCityActions(city: CityIdentity) {
+    const saved = savedCityIds.has(city.id);
+    const visited = visitedCityIds.has(city.id);
+    const saving = cityPending?.userId === currentUserId && cityPending?.cityId === city.id && cityPending?.action === 'save';
+    const visiting = cityPending?.userId === currentUserId && cityPending?.cityId === city.id && cityPending?.action === 'visit';
+    return <>
+      {renderCityLoadError()}
+      <View style={[s.cityActionsRow,windowWidth<400 && {flexDirection:'column'}]}>
+        <TouchableOpacity
+          style={[s.cityAction,saved && s.citySaveSelected,cityActionsDisabled && s.cityActionDisabled]}
+          accessibilityRole="button" accessibilityState={{selected:saved,disabled:cityActionsDisabled,busy:saving}}
+          accessibilityLabel={saved ? `Remove ${city.name} from saved cities` : `Save ${city.name} to My Ideas`}
+          disabled={cityActionsDisabled} onPress={() => void toggleCityMembership(city,'save')}>
+          {saving ? <ActivityIndicator size="small" color="#A97919" /> : renderBucketGlyph(saved)}
+          <View style={{flex:1,minWidth:0}}>
+            <Text style={s.cityActionTitle}>{saved ? 'City saved' : 'Save city'}</Text>
+            <Text style={s.cityActionHint}>{saved ? 'Tap to remove' : 'Add to My Ideas'}</Text>
+          </View>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={[s.cityAction,visited && s.cityVisitSelected,cityActionsDisabled && s.cityActionDisabled]}
+          accessibilityRole="button" accessibilityState={{selected:visited,disabled:cityActionsDisabled,busy:visiting}}
+          accessibilityLabel={visited ? `Undo visited status for ${city.name}` : `Mark ${city.name} as visited`}
+          disabled={cityActionsDisabled} onPress={() => void toggleCityMembership(city,'visit')}>
+          {visiting ? <ActivityIndicator size="small" color="#397454" /> : <View style={[s.cityVisitIcon,visited&&s.cityVisitIconSelected]}><Text style={[s.cityVisitIconText,visited&&s.cityVisitIconTextSelected]}>{visited ? '✓' : '⌖'}</Text></View>}
+          <View style={{flex:1,minWidth:0}}>
+            <Text style={s.cityActionTitle}>{visited ? 'Visited' : 'Mark as visited'}</Text>
+            <Text style={s.cityActionHint}>{visited ? 'Tap to undo' : 'Record your visit'}</Text>
+          </View>
+        </TouchableOpacity>
+      </View>
+      {!cityMembershipReady && !cityLoadError && <Text style={s.sub}>Loading your city status…</Text>}
+      {renderCityError(city)}
+    </>;
+  }
+
+  function renderMyCities() {
+    const items = cityIdeasFilter === 'saved' ? savedCities : visitedCities;
+    return <View style={s.myListCitiesSection}>
+      <Text style={[s.sectionTitle,{marginBottom:10}]}>Your cities</Text>
+      <View style={s.myListChipRow}>
+        {(['saved','visited'] as const).map((value) => <TouchableOpacity key={value} accessibilityRole="button" accessibilityState={{selected:cityIdeasFilter===value}}
+          style={[s.myListChip,cityIdeasFilter===value && s.myListChipActive]} onPress={() => setCityIdeasFilter(value)}>
+          <Text style={[s.myListChipText,cityIdeasFilter===value && s.myListChipTextActive]}>{value==='saved' ? `Saved (${savedCities.length})` : `Visited (${visitedCities.length})`}</Text>
+        </TouchableOpacity>)}
+      </View>
+      {renderCityLoadError()}
+      {!cityMembershipReady && !cityLoadError ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading your cities…</Text></View> : cityLoadError && !cityMembershipReady ? null : items.length === 0 ? <View style={s.myListCityEmpty}>
+        <Text style={s.sub}>{cityIdeasFilter==='saved' ? 'Save an entire city to keep it on your list.' : 'Mark cities as visited on their city pages.'}</Text>
+        <TouchableOpacity accessibilityRole="button" onPress={() => {setTab('Explore');setScreen('home');}}><Text style={s.seeAll}>Explore cities →</Text></TouchableOpacity>
+      </View> : items.map((city) => {
+        const visual = cityVisuals[city.slug] || {icon:'📍',color:'#EEEAE3'};
+        const visited = visitedCityIds.has(city.id);
+        const saved = savedCityIds.has(city.id);
+        return <View key={city.id}>
+          <View style={s.myListCityRow}>
+            <TouchableOpacity style={s.activityDetailLink} onPress={() => openCity(city,'My Lists')} accessibilityRole="button" accessibilityLabel={`Open ${city.name}`}>
+              <View style={[s.activityIcon,{backgroundColor:visual.color}]}><Text style={{fontSize:25}}>{visual.icon}</Text></View>
+              <View style={{flex:1,paddingHorizontal:12}}><Text style={s.activityTitle}>{city.name}</Text><Text style={s.sub}>{city.country}</Text>
+                {visited && <Text style={s.cityStatusText}>✓ Visited{saved ? ' · Saved' : ''}</Text>}
+              </View>
+              <Text style={s.plus}>›</Text>
+            </TouchableOpacity>
+            {renderCityBucket(city)}
+          </View>
+          {renderCityError(city)}
+        </View>;
+      })}
+    </View>;
   }
 
   function renderBucketError(activity: Activity) {
@@ -2224,7 +2454,7 @@ export default function App() {
     if (!supabase) return;
     const { error } = await supabase.auth.signOut();
     if (error) Alert.alert('Could not sign out', error.message);
-    else { setTab('Explore'); setScreen('home'); setSelectedActivity(null); setSelectedCity(null); setSaveMessage(''); setBucketError(null); setLinkedExperienceDraft(null); setLinkedShareMessage(null); }
+    else { setTab('Explore'); setScreen('home'); setSelectedActivity(null); setSelectedCity(null); setCityReturnTab('Explore'); setCityActionError(null); setSaveMessage(''); setBucketError(null); setLinkedExperienceDraft(null); setLinkedShareMessage(null); }
   }
 
   if (!authReady) {
@@ -2406,16 +2636,17 @@ export default function App() {
               </View>
             </> : null}
           </View> : tab === 'Explore' ? screen === 'city' && selectedCity ? <>
-            <TouchableOpacity onPress={() => setScreen('home')} style={s.backLink}><Text style={s.backText}>← Back to Explore</Text></TouchableOpacity>
+            <TouchableOpacity onPress={() => {setScreen('home');if(cityReturnTab==='My Lists')setTab('My Lists');}} style={s.backLink}><Text style={s.backText}>← Back to {cityReturnTab==='My Lists'?'My Ideas':'Explore'}</Text></TouchableOpacity>
             <View style={s.cityHero}>
               <Text style={s.cityHeroIcon}>{cityVisuals[selectedCity.slug]?.icon || '📍'}</Text>
               <Text style={s.cityHeroTitle}>{selectedCity.name}</Text>
-              <Text style={s.sub}>{selectedCity.country} · {selectedCity.activityCount} experiences</Text>
+              <Text style={s.sub}>{selectedCity.country}{catalogueLoading || catalogueError ? '' : ` · ${cities.find((city) => city.id===selectedCity.id)?.activityCount ?? publishedActivities.filter((activity) => activity.cityId===selectedCity.id).length} experiences`}</Text>
               <Text style={s.cityDescription}>Find experiences worth adding to your story.</Text>
+              {renderCityActions(selectedCity)}
             </View>
             <View style={s.heading}><View><Text style={s.sectionTitle}>Explore {selectedCity.name}</Text><Text style={s.sub}>Choose your next experience</Text></View></View>
             {renderSavedListError()}
-            {publishedActivities.filter((activity) => activity.cityId === selectedCity.id).map((activity) =>
+            {catalogueLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading experiences…</Text></View> : catalogueError ? <Text style={s.catalogueError}>{catalogueError}</Text> : publishedActivities.filter((activity) => activity.cityId === selectedCity.id).length===0 ? <Text style={s.sub}>No published experiences in this city yet.</Text> : publishedActivities.filter((activity) => activity.cityId === selectedCity.id).map((activity) =>
               <View key={activity.id}>
                 <View style={s.activity}>
                   <TouchableOpacity style={s.activityDetailLink} onPress={() => { setSelectedActivity(activity); setSaveMessage(''); setScreen('activity'); }}>
@@ -2630,21 +2861,27 @@ export default function App() {
                   </TouchableOpacity>)}
                 </ScrollView>
                 <View style={s.heading}><View><Text style={s.sectionTitle}>Where to next?</Text><Text style={s.sub}>Cities worth adding to your story</Text></View><Text style={s.seeAll}>{cities.length} destinations</Text></View>
+                {renderCityLoadError()}
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.cityRow}>
                   {catalogueLoading && cities.length === 0 ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading cities…</Text></View> : cities.length === 0 ? <Text style={s.catalogueError}>{catalogueError || 'No cities have been added yet.'}</Text> : cities.map((city) => {
                     const visual = cityVisuals[city.slug] || { icon: '📍', color: '#EEEAE3' };
-                    return <TouchableOpacity key={city.id} activeOpacity={0.88} style={[s.city, { backgroundColor: visual.color }]} onPress={() => { setSelectedCity(city); setScreen('city'); }}>
-                      <View style={s.cityArtwork}>
-                        <View style={s.cityArtworkOrb} />
-                        <Text style={s.cityIcon}>{visual.icon}</Text>
-                        <View style={s.cityExplorePill}><Text style={s.cityExplorePillText}>EXPLORE</Text></View>
-                      </View>
-                      <View style={s.cityInfo}>
-                        <Text style={s.cityName} numberOfLines={1}>{city.name}</Text>
-                        <Text style={s.cityCountry} numberOfLines={1}>{city.country}</Text>
-                        <View style={s.cityMeta}><Text style={s.cityCount}>{city.activityCount} experiences</Text><Text style={s.cityArrow}>↗</Text></View>
-                      </View>
-                    </TouchableOpacity>;
+                    const visited = visitedCityIds.has(city.id);
+                    return <View key={city.id} style={[s.city,{backgroundColor:visual.color}]}>
+                      <TouchableOpacity activeOpacity={0.88} onPress={() => openCity(city,'Explore')} accessibilityRole="button" accessibilityLabel={`Explore ${city.name}`}>
+                        <View style={s.cityArtwork}>
+                          <View style={s.cityArtworkOrb} />
+                          <Text style={s.cityIcon}>{visual.icon}</Text>
+                          <View style={[s.cityExplorePill,visited && s.cityVisitedPill]}><Text style={[s.cityExplorePillText,visited && s.cityVisitedPillText]}>{visited?'✓ VISITED':'EXPLORE'}</Text></View>
+                        </View>
+                        <View style={s.cityInfo}>
+                          <Text style={s.cityName} numberOfLines={1}>{city.name}</Text>
+                          <Text style={s.cityCountry} numberOfLines={1}>{city.country}</Text>
+                          <View style={s.cityMeta}><Text style={s.cityCount}>{city.activityCount} experiences</Text><Text style={s.cityArrow}>↗</Text></View>
+                        </View>
+                      </TouchableOpacity>
+                      <View style={s.cityBucketOverlay}>{renderCityBucket(city)}</View>
+                      {renderCityError(city)}
+                    </View>;
                   })}
                 </ScrollView>
                 <View style={s.heading}><View><Text style={s.sectionTitle}>{exploreCategory === 'All' ? 'Worth the detour' : exploreCategory}</Text><Text style={s.sub}>{exploreCategory === 'All' ? 'Handpicked ideas for your next adventure' : 'Experiences in this category'}</Text></View></View>
@@ -3351,13 +3588,15 @@ export default function App() {
               <Text style={s.myListTitle}>My List</Text>
               <Text style={s.myListIntro}>Everywhere you want to go, all in one place.</Text>
               <View style={s.myListStats}>
-                <View style={s.myListStat}><Text style={s.myListStatValue}>{savedActivities.length}</Text><Text style={s.myListStatLabel}>SAVED</Text></View>
+                <View style={s.myListStat}><Text style={s.myListStatValue}>{savedIdeaCount}</Text><Text style={s.myListStatLabel}>SAVED IDEAS</Text></View>
                 <View style={s.myListStatDivider} />
-                <View style={s.myListStat}><Text style={s.myListStatValue}>{new Set(savedActivities.map((item) => item.cityId)).size}</Text><Text style={s.myListStatLabel}>DESTINATIONS</Text></View>
+                <View style={s.myListStat}><Text style={s.myListStatValue}>{savedDestinationCount}</Text><Text style={s.myListStatLabel}>DESTINATIONS</Text></View>
                 <View style={s.myListStatDivider} />
-                <View style={s.myListStat}><Text style={s.myListStatValue}>{new Set(savedActivities.map((item) => continentForCountry(item.country))).size}</Text><Text style={s.myListStatLabel}>CONTINENTS</Text></View>
+                <View style={s.myListStat}><Text style={s.myListStatValue}>{savedContinentCount}</Text><Text style={s.myListStatLabel}>CONTINENTS</Text></View>
               </View>
             </View>
+            {renderMyCities()}
+            <View style={s.heading}><View><Text style={s.sectionTitle}>Saved experiences</Text></View></View>
             <View style={s.myListControls}>
               <Text style={s.myListControlTitle}>ORGANISE YOUR ADVENTURES</Text>
               <View style={s.myListChipRow}>
@@ -3368,7 +3607,7 @@ export default function App() {
             </View>
             {(!savedListReady && !listsError) || listsLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading your list…</Text></View> : listsError ? <Text style={s.catalogueError}>{listsError}</Text> : savedActivities.length === 0 ? <View style={s.empty}>
               <Text style={{fontSize:52, marginBottom:16}}>🧳</Text>
-              <Text style={s.emptyText}>Your list is waiting for its first adventure. Explore a city and save an experience.</Text>
+              <Text style={s.emptyText}>No individual experiences saved yet. Explore a city and save an experience.</Text>
               <TouchableOpacity style={s.cta} onPress={() => { setTab('Explore'); setScreen('home'); }}><Text style={s.ctaText}>Discover experiences  →</Text></TouchableOpacity>
             </View> : savedListGroups.map((group) => <View key={group.key} style={s.myListGroup}>
               <TouchableOpacity style={s.myListGroupHeader} onPress={() => setExpandedSavedGroups((current) => ({ ...current, [group.key]: current[group.key] === false ? true : false }))}>
@@ -3527,6 +3766,24 @@ const s = StyleSheet.create({
   activityArrow:{width:32,height:32,borderRadius:16,backgroundColor:'#F7F1E6',alignItems:'center',justifyContent:'center'},
   activityArrowText:{color:'#174B65',fontSize:17,fontWeight:'800'},
   backLink:{marginBottom:16,paddingVertical:6},backText:{color:'#B56549',fontSize:12,fontWeight:'800'},
+  cityBucketOverlay:{position:'absolute',right:6,top:6},
+  cityVisitedPill:{backgroundColor:'#E4F0E5'},
+  cityVisitedPillText:{color:'#397454'},
+  cityActionsRow:{flexDirection:'row',gap:9,marginTop:15},
+  cityAction:{flex:1,minWidth:0,flexDirection:'row',alignItems:'center',gap:9,padding:11,minHeight:68,backgroundColor:'#FFFEFC',borderWidth:1,borderColor:'#D9CFC3',borderRadius:13},
+  citySaveSelected:{backgroundColor:'#FFF2C7',borderColor:'#D1A039'},
+  cityVisitSelected:{backgroundColor:'#E7F0E7',borderColor:'#98BB9D'},
+  cityActionDisabled:{opacity:0.65},
+  cityActionTitle:{fontSize:12,fontWeight:'800',color:'#282B27'},
+  cityActionHint:{fontSize:10,color:'#686C66',marginTop:3},
+  cityVisitIcon:{width:30,height:30,borderRadius:15,borderWidth:1.5,borderColor:'#8E9F93',alignItems:'center',justifyContent:'center',backgroundColor:'#F5F7F1'},
+  cityVisitIconSelected:{backgroundColor:'#397454',borderColor:'#397454'},
+  cityVisitIconText:{fontSize:19,fontWeight:'800',color:'#587064'},
+  cityVisitIconTextSelected:{color:'#FFF'},
+  cityStatusText:{fontSize:10,fontWeight:'800',color:'#397454',marginTop:3},
+  myListCitiesSection:{backgroundColor:'#FFF',padding:13,borderRadius:17,borderWidth:1,borderColor:'#EEEAE3',marginBottom:15},
+  myListCityEmpty:{paddingVertical:14,gap:8},
+  myListCityRow:{flexDirection:'row',alignItems:'center',paddingVertical:11,borderTopWidth:1,borderTopColor:'#F0EDE7'},
   cityHero:{backgroundColor:'#F1E8DE',borderRadius:22,padding:22,marginBottom:8},cityHeroIcon:{fontSize:42},cityHeroTitle:{fontSize:32,fontWeight:'800',color:'#282B27',marginTop:8},
   cityDescription:{color:'#686C66',fontSize:13,lineHeight:19,marginTop:12},detailHero:{backgroundColor:'#F1E8DE',borderRadius:22,padding:22,marginBottom:18},
   detailEmoji:{fontSize:52,marginBottom:16},detailTitle:{fontSize:28,lineHeight:34,fontWeight:'800',color:'#282B27',marginTop:8},
