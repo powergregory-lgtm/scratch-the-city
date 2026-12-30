@@ -22,7 +22,9 @@ returns trigger
 language plpgsql
 security definer
 set search_path = public
-as $$
+as $
+declare
+  invited_plan_name text;
 begin
   select p.name into invited_plan_name
   from public.travel_plans p
