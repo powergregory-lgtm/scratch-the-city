@@ -9,7 +9,7 @@ type Explorer = { id: string; username: string | null; display_name: string | nu
 type AuthMode = 'signIn' | 'signUp';
 type City = { id: string; name: string; country: string; slug: string; activityCount: number };
 type Activity = { id: string; cityId: string; title: string; description: string | null; category: string | null; estimated_minutes: number | null; cityName: string; country: string; revealedAt?: string | null; rewardPoints?: number; rewardRevealedAt?: string | null; story?: string | null; photoPath?: string | null; photoUrl?: string | null; rating?: number | null; visitedOn?: string | null; sharedWithFollowers?: boolean };
-type CommunityPost = Activity & { ownerId: string; ownerName: string; ownerAvatarUrl?: string | null; completedAt: string };
+type CommunityPost = { id: string; authorId: string; authorName: string; username: string | null; avatarUrl: string | null; postType: 'completed_experience' | 'upcoming_adventure' | 'discovery' | 'recommendation' | 'travel_story' | 'inspired_by'; title: string | null; body: string; imageUrl: string | null; visibility: 'public' | 'followers' | 'private'; createdAt: string };
 type PublicProfile = { id: string; display_name: string | null; username: string | null; bio: string | null; avatar_path: string | null; avatarUrl?: string | null; followers: number; followingCount: number; following: boolean };
 type ProfileConnection = { id: string; display_name: string | null; username: string | null; bio: string | null };
 type Badge = { badge_key: string; name: string; description: string; icon: string; earned_at: string };
@@ -135,6 +135,12 @@ export default function App() {
   const [messageDraft, setMessageDraft] = useState('');
   const [sendingMessage, setSendingMessage] = useState(false);
   const [communityFeed, setCommunityFeed] = useState<CommunityPost[]>([]);
+  const [communityFeedRefresh, setCommunityFeedRefresh] = useState(0);
+  const [newCommunityPostType, setNewCommunityPostType] = useState<CommunityPost['postType']>('travel_story');
+  const [newCommunityPostTitle, setNewCommunityPostTitle] = useState('');
+  const [newCommunityPostBody, setNewCommunityPostBody] = useState('');
+  const [newCommunityPostVisibility, setNewCommunityPostVisibility] = useState<'public' | 'followers' | 'private'>('public');
+  const [creatingCommunityPost, setCreatingCommunityPost] = useState(false);
   const [feedLoading, setFeedLoading] = useState(false);
   const [feedError, setFeedError] = useState('');
   const [sharingMemoryId, setSharingMemoryId] = useState<string | null>(null);
@@ -1082,6 +1088,31 @@ export default function App() {
     return () => { active = false; };
   }, [tab, session, communitySearch]);
 
+  async function createCommunityPost() {
+    if (!supabase || !session?.user || !newCommunityPostBody.trim() || creatingCommunityPost) return;
+    setCreatingCommunityPost(true);
+    setFeedError('');
+    try {
+      const { error } = await supabase.from('community_posts').insert({
+        author_id: session.user.id,
+        post_type: newCommunityPostType,
+        title: newCommunityPostTitle.trim() || null,
+        body: newCommunityPostBody.trim(),
+        visibility: newCommunityPostVisibility,
+      });
+      if (error) throw error;
+      setNewCommunityPostTitle('');
+      setNewCommunityPostBody('');
+      setNewCommunityPostType('travel_story');
+      setNewCommunityPostVisibility('public');
+      setCommunityFeedRefresh((value) => value + 1);
+    } catch (error) {
+      setFeedError(error instanceof Error ? error.message : 'Could not publish your post. Please try again.');
+    } finally {
+      setCreatingCommunityPost(false);
+    }
+  }
+
   useEffect(() => {
     if (tab !== 'Community' || !session?.user || !supabase) return;
     let active = true;
@@ -1089,201 +1120,56 @@ export default function App() {
       setFeedLoading(true);
       setFeedError('');
       const result = await supabase!
-        .from('completions')
-        .select('user_id, activity_id, completed_at, story, photo_path, rating, visited_on, activities(id, city_id, title, description, category, estimated_minutes, cities(name, country))')
-        .order('completed_at', { ascending: false })
+        .from('community_posts')
+        .select('id, author_id, post_type, title, body, image_path, visibility, created_at')
+        .order('created_at', { ascending: false })
         .limit(50);
       if (result.error) throw result.error;
       const rows = result.data || [];
-      const ownerIds = [...new Set(rows.map((row: any) => row.user_id))];
-      if (!ownerIds.length) {
+      const authorIds = [...new Set(rows.map((row: any) => row.author_id))];
+      if (!authorIds.length) {
         if (active) { setCommunityFeed([]); setFeedLoading(false); }
         return;
       }
       const profilesResult = await supabase!
         .from('profiles')
         .select('id, display_name, username, avatar_path')
-        .in('id', ownerIds);
+        .in('id', authorIds);
       if (profilesResult.error) throw profilesResult.error;
       const profiles = new Map((profilesResult.data || []).map((profile: any) => [profile.id, profile]));
       const posts = await Promise.all(rows.map(async (row: any) => {
-        const activity = Array.isArray(row.activities) ? row.activities[0] : row.activities;
-        if (!activity) return null;
-        const city = Array.isArray(activity.cities) ? activity.cities[0] : activity.cities;
-        const profile: any = profiles.get(row.user_id);
-        let photoUrl: string | null = null;
-        let ownerAvatarUrl: string | null = null;
-        if (row.photo_path) {
-          const signed = await supabase!.storage.from('memory-photos').createSignedUrl(row.photo_path, 3600);
-          photoUrl = signed.data?.signedUrl || null;
+        const profile: any = profiles.get(row.author_id);
+        let imageUrl: string | null = null;
+        let avatarUrl: string | null = null;
+        if (row.image_path) {
+          const signed = await supabase!.storage.from('memory-photos').createSignedUrl(row.image_path, 3600);
+          imageUrl = signed.data?.signedUrl || null;
         }
         if (profile?.avatar_path) {
           const signedAvatar = await supabase!.storage.from('memory-photos').createSignedUrl(profile.avatar_path, 3600);
-          ownerAvatarUrl = signedAvatar.data?.signedUrl || null;
+          avatarUrl = signedAvatar.data?.signedUrl || null;
         }
         return {
-          id: activity.id, cityId: activity.city_id, title: activity.title,
-          description: activity.description, category: activity.category,
-          estimated_minutes: activity.estimated_minutes, cityName: city?.name || 'Unknown city',
-          country: city?.country || '', story: row.story, photoPath: row.photo_path,
-          photoUrl, rating: row.rating, visitedOn: row.visited_on,
-          ownerId: row.user_id,
-          ownerName: profile?.display_name || profile?.username || 'Explorer',
-          ownerAvatarUrl, completedAt: row.completed_at,
+          id: row.id,
+          authorId: row.author_id,
+          authorName: profile?.display_name || profile?.username || 'Explorer',
+          username: profile?.username || null,
+          avatarUrl,
+          postType: row.post_type,
+          title: row.title,
+          body: row.body,
+          imageUrl,
+          visibility: row.visibility,
+          createdAt: row.created_at,
         } as CommunityPost;
       }));
-      if (active) { setCommunityFeed(posts.filter(Boolean) as CommunityPost[]); setFeedLoading(false); }
+      if (active) { setCommunityFeed(posts); setFeedLoading(false); }
     }
     loadCommunityFeed().catch((error) => {
       if (active) { setFeedError(error instanceof Error ? error.message : 'Could not load the community feed.'); setFeedLoading(false); }
     });
     return () => { active = false; };
-  }, [tab, session]);
-
-  useEffect(() => {
-    if (!viewedProfileId || !session?.user || !supabase) return;
-    let active = true;
-    async function loadViewedProfile() {
-      setViewedProfileLoading(true); setViewedProfileError(''); setViewedProfile(null); setViewedProfileMemories([]);
-      const [profileResult, followerResult, followingCountResult, followingResult, memoriesResult] = await Promise.all([
-        supabase!.from('profiles').select('id, display_name, username, bio, avatar_path, is_public').eq('id', viewedProfileId).eq('is_public', true).maybeSingle(),
-        supabase!.from('profile_follows').select('follower_id', { count: 'exact', head: true }).eq('followed_id', viewedProfileId),
-        supabase!.from('profile_follows').select('followed_id', { count: 'exact', head: true }).eq('follower_id', viewedProfileId),
-        supabase!.from('profile_follows').select('followed_id').eq('follower_id', session!.user.id).eq('followed_id', viewedProfileId).maybeSingle(),
-        supabase!.from('completions').select('activity_id, completed_at, story, photo_path, rating, visited_on, activities(id, city_id, title, description, category, estimated_minutes, cities(name, country))').eq('user_id', viewedProfileId).eq('shared_with_followers', true).order('completed_at', { ascending: false }).limit(30),
-      ]);
-      if (profileResult.error) throw profileResult.error;
-      if (!profileResult.data) throw new Error('This profile is private or no longer available.');
-      if (followerResult.error) throw followerResult.error;
-      if (followingCountResult.error) throw followingCountResult.error;
-      if (followingResult.error) throw followingResult.error;
-      if (memoriesResult.error) throw memoriesResult.error;
-      const profile = profileResult.data;
-      const avatar = profile.avatar_path ? await supabase!.storage.from('memory-photos').createSignedUrl(profile.avatar_path, 3600) : null;
-      const memories = await Promise.all((memoriesResult.data || []).map(async (row: any) => {
-        const activity = Array.isArray(row.activities) ? row.activities[0] : row.activities;
-        if (!activity) return null;
-        const city = Array.isArray(activity.cities) ? activity.cities[0] : activity.cities;
-        const photo = row.photo_path ? await supabase!.storage.from('memory-photos').createSignedUrl(row.photo_path, 3600) : null;
-        return { id: activity.id, cityId: activity.city_id, title: activity.title, description: activity.description, category: activity.category, estimated_minutes: activity.estimated_minutes, cityName: city?.name || 'Unknown city', country: city?.country || '', story: row.story, photoPath: row.photo_path, photoUrl: photo?.data?.signedUrl || null, rating: row.rating, visitedOn: row.visited_on } as Activity;
-      }));
-      if (!active) return;
-      setViewedProfile({ ...profile, avatarUrl: avatar?.data?.signedUrl || null, followers: followerResult.count || 0, followingCount: followingCountResult.count || 0, following: !!followingResult.data });
-      setViewedProfileFollowingCount(followingCountResult.count || 0);
-      setConnectionListType(null); setConnectionProfiles([]); setConnectionError('');
-      setViewedProfileMemories(memories.filter(Boolean) as Activity[]); setViewedProfileLoading(false);
-    }
-    loadViewedProfile().catch((error) => { if (active) { setViewedProfileError(error instanceof Error ? error.message : 'Could not load this profile.'); setViewedProfileLoading(false); } });
-    return () => { active = false; };
-  }, [viewedProfileId, session]);
-
-  async function loadViewedConnections(type: 'followers' | 'following') {
-    if (!supabase || !viewedProfile) return;
-    setConnectionListType(type); setConnectionLoading(true); setConnectionError(''); setConnectionProfiles([]);
-    try {
-      const relationship = type === 'followers'
-        ? await supabase.from('profile_follows').select('follower_id').eq('followed_id', viewedProfile.id).order('created_at', { ascending: false })
-        : await supabase.from('profile_follows').select('followed_id').eq('follower_id', viewedProfile.id).order('created_at', { ascending: false });
-      if (relationship.error) throw relationship.error;
-      const ids = (relationship.data || []).map((row: any) => type === 'followers' ? row.follower_id : row.followed_id);
-      if (!ids.length) { setConnectionProfiles([]); return; }
-      const profiles = await supabase.from('profiles').select('id, display_name, username, bio').in('id', ids).eq('is_public', true);
-      if (profiles.error) throw profiles.error;
-      const byId = new Map((profiles.data || []).map((profile) => [profile.id, profile]));
-      setConnectionProfiles(ids.map((id: string) => byId.get(id)).filter(Boolean) as ProfileConnection[]);
-    } catch (error) { setConnectionError(error instanceof Error ? error.message : 'Could not load this list.'); }
-    finally { setConnectionLoading(false); }
-  }
-
-  async function toggleViewedProfileFollow() {
-    if (!supabase || !session?.user || !viewedProfile) return;
-    const wasFollowing = viewedProfile.following; setCommunityBusyId(viewedProfile.id);
-    try {
-      const result = wasFollowing ? await supabase.from('profile_follows').delete().eq('follower_id', session.user.id).eq('followed_id', viewedProfile.id) : await supabase.from('profile_follows').insert({ follower_id: session.user.id, followed_id: viewedProfile.id });
-      if (result.error) throw result.error;
-      setViewedProfile((current) => current ? { ...current, following: !wasFollowing, followers: Math.max(0, current.followers + (wasFollowing ? -1 : 1)) } : current);
-      setExplorers((current) => current.map((item) => item.id === viewedProfile.id ? { ...item, following: !wasFollowing, followers: Math.max(0, item.followers + (wasFollowing ? -1 : 1)) } : item));
-    } catch (error) { setViewedProfileError(error instanceof Error ? error.message : 'Could not update this follow.'); }
-    finally { setCommunityBusyId(null); }
-  }
-
-  async function toggleMemorySharing(memory: Activity) {
-    if (!supabase || !session?.user) return;
-    const next = !memory.sharedWithFollowers;
-    setSharingMemoryId(memory.id);
-    setCompletionMessage('');
-    try {
-      const { error } = await supabase.from('completions')
-        .update({ shared_with_followers: next })
-        .eq('user_id', session.user.id)
-        .eq('activity_id', memory.id);
-      if (error) throw error;
-      setCompletedActivities((current) => current.map((item) => item.id === memory.id ? { ...item, sharedWithFollowers: next } : item));
-      setCompletionMessage(next ? 'Shared with your followers. You can make it private again anytime.' : 'This memory is private again.');
-    } catch (error) {
-      setCompletionMessage(error instanceof Error ? error.message : 'Could not update memory sharing.');
-    } finally {
-      setSharingMemoryId(null);
-    }
-  }
-
-  async function toggleFollow(explorer: Explorer) {
-    if (!supabase || !session?.user) return;
-    setCommunityBusyId(explorer.id);
-    setCommunityError('');
-    try {
-      const result = explorer.following
-        ? await supabase.from('profile_follows').delete().eq('follower_id', session.user.id).eq('followed_id', explorer.id)
-        : await supabase.from('profile_follows').insert({ follower_id: session.user.id, followed_id: explorer.id });
-      if (result.error) throw result.error;
-      setExplorers((current) => current.map((item) => item.id === explorer.id ? { ...item, following: !explorer.following, followers: Math.max(0, item.followers + (explorer.following ? -1 : 1)) } : item));
-    } catch (error) { setCommunityError(error instanceof Error ? error.message : 'Could not update this follow.'); }
-    finally { setCommunityBusyId(null); }
-  }
-
-  async function toggleProfileVisibility() {
-    if (!supabase || !session?.user) return;
-    const next = !profilePublic;
-    setProfileMessage('');
-    const { error } = await supabase.from('profiles').update({ is_public: next, updated_at: new Date().toISOString() }).eq('id', session.user.id);
-    if (error) setProfileMessage(error.message);
-    else { setProfilePublic(next); setProfileMessage(next ? 'Your profile is now visible in Community.' : 'Your profile is now private and hidden from Community.'); }
-  }
-
-  async function chooseMemoryPhoto() {
-    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: true, quality: 0.8 });
-    if (!result.canceled && result.assets.length > 0) setMemoryPhoto(result.assets[0]);
-  }
-
-  async function completeSelectedActivity() {
-    if (!supabase || !session?.user || !selectedActivity) return;
-    setCompletingActivity(true);
-    setCompletionMessage('');
-    try {
-      let photoPath: string | null = null;
-      if (memoryPhoto) {
-        const extension = (memoryPhoto.fileName?.split('.').pop() || 'jpg').toLowerCase();
-        photoPath = `${session.user.id}/${selectedActivity.id}/${Date.now()}.${extension}`;
-        const photoBytes = await fetch(memoryPhoto.uri).then((response) => response.arrayBuffer());
-        const upload = await supabase.storage.from('memory-photos').upload(photoPath, photoBytes, { contentType: memoryPhoto.mimeType || 'image/jpeg', upsert: true });
-        if (upload.error) throw upload.error;
-      }
-      const completed = await supabase.rpc('complete_experience', { p_activity_id: selectedActivity.id });
-      if (completed.error) throw completed.error;
-      const result = completed.data as { already_completed?: boolean; points_earned?: number; reward_points?: number };
-      if (result.already_completed) { setCompletionMessage('This experience is already in your Memories.'); return; }
-      const journalUpdate = await supabase.from('completions').update({ story: memoryStory.trim() || null, photo_path: photoPath, rating: memoryRating, visited_on: memoryVisitedOn, shared_with_followers: false }).eq('user_id', session.user.id).eq('activity_id', selectedActivity.id);
-      if (journalUpdate.error) throw journalUpdate.error;
-      let photoUrl: string | null = null;
-      if (photoPath) { const signed = await supabase.storage.from('memory-photos').createSignedUrl(photoPath, 3600); photoUrl = signed.data?.signedUrl || null; }
-      setSavedActivities((current) => current.filter((item) => item.id !== selectedActivity.id));
-      setCompletedActivities((current) => current.some((item) => item.id === selectedActivity.id) ? current : [{ ...selectedActivity, rewardPoints: result.reward_points || 10, story: memoryStory.trim(), photoPath, photoUrl, rating: memoryRating, visitedOn: memoryVisitedOn, sharedWithFollowers: false }, ...current]);
-      setShowMemoryComposer(false);
-      setCompletionMessage('Memory saved! +50 points earned. Your scratch reward is waiting in Memories.');
-    } catch (error) { setCompletionMessage(error instanceof Error ? error.message : 'Could not save your memory. Please try again.'); }
-    finally { setCompletingActivity(false); }
-  }
-
+  }, [tab, session, communityFeedRefresh]);
   useEffect(() => {
     if ((tab !== 'Profile' && screen !== 'activity') || !session?.user || !supabase) return;
     let active = true;
@@ -1994,19 +1880,54 @@ export default function App() {
               </View>
             </View>
             <View style={s.profileSection}>
+              <Text style={s.sectionTitle}>Share an adventure</Text>
+              <Text style={s.sub}>A moment, a discovery or an idea worth passing along.</Text>
+              <View style={{backgroundColor:'#FFF',borderRadius:18,padding:15,marginTop:14,borderWidth:1,borderColor:'#EAE6DE'}}>
+                <Text style={{color:'#898C85',fontSize:9,fontWeight:'900',letterSpacing:1.2}}>WHAT ARE YOU SHARING?</Text>
+                <View style={{flexDirection:'row',flexWrap:'wrap',gap:7,marginTop:10}}>
+                  {([
+                    ['travel_story','My adventure'],
+                    ['completed_experience',"I've done this"],
+                    ['upcoming_adventure','On my list'],
+                    ['discovery','My discovery'],
+                    ['recommendation','A recommendation'],
+                    ['inspired_by','Inspired by'],
+                  ] as [CommunityPost['postType'],string][]).map(([value,label]) => <TouchableOpacity key={value} onPress={() => setNewCommunityPostType(value)} style={{paddingHorizontal:10,paddingVertical:8,borderRadius:18,backgroundColor:newCommunityPostType===value?'#263B35':'#F4F1EB',borderWidth:1,borderColor:newCommunityPostType===value?'#263B35':'#EAE6DE'}}>
+                    <Text style={{fontSize:10,fontWeight:'700',color:newCommunityPostType===value?'#FFF9F1':'#656A62'}}>{label}</Text>
+                  </TouchableOpacity>)}
+                </View>
+                <TextInput style={[s.input,{marginTop:13}]} value={newCommunityPostTitle} onChangeText={setNewCommunityPostTitle} placeholder="Give your post a title (optional)" placeholderTextColor="#969991" maxLength={100} />
+                <TextInput style={[s.input,{minHeight:104,textAlignVertical:'top',marginTop:9}]} value={newCommunityPostBody} onChangeText={setNewCommunityPostBody} placeholder="What's the story? Share the experience, the feeling or the tip…" placeholderTextColor="#969991" multiline maxLength={3000} />
+                <Text style={{color:'#898C85',fontSize:9,marginTop:7}}>WHO CAN SEE THIS?</Text>
+                <View style={{flexDirection:'row',gap:7,marginTop:8}}>
+                  {(['public','followers','private'] as const).map((value) => <TouchableOpacity key={value} onPress={() => setNewCommunityPostVisibility(value)} style={{flex:1,alignItems:'center',paddingVertical:9,borderRadius:10,backgroundColor:newCommunityPostVisibility===value?'#E8F0EC':'#F7F5F0',borderWidth:1,borderColor:newCommunityPostVisibility===value?'#9BB7A8':'#EAE6DE'}}>
+                    <Text style={{fontSize:10,fontWeight:'800',color:'#42584D'}}>{value==='public'?'Everyone':value==='followers'?'Followers':'Only me'}</Text>
+                  </TouchableOpacity>)}
+                </View>
+                <TouchableOpacity onPress={() => void createCommunityPost()} disabled={!newCommunityPostBody.trim() || creatingCommunityPost} style={{backgroundColor:'#C96E4F',borderRadius:12,paddingVertical:13,alignItems:'center',marginTop:13,opacity:!newCommunityPostBody.trim()||creatingCommunityPost?0.55:1}}>
+                  <Text style={{color:'#FFF9F1',fontSize:12,fontWeight:'900'}}>{creatingCommunityPost?'Publishing…':'Share with the community'}</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+            <View style={s.profileSection}>
               <Text style={s.sectionTitle}>From your community</Text>
               <Text style={s.sub}>Real adventures. Real people. Real inspiration.</Text>
-              {feedLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading community posts…</Text></View> : feedError ? <Text style={s.catalogueError}>{feedError}</Text> : communityFeed.length === 0 ? <View style={s.profileEmptyCard}><Text style={s.profileEmptyIcon}>✈</Text><Text style={s.profileEmptyTitle}>Your feed is ready for its first story</Text><Text style={s.profileCopy}>When people you follow share a completed experience, it will appear here. Their private memories stay private.</Text></View> : communityFeed.map((post) => <View key={post.ownerId + post.id + post.completedAt} style={s.profileCard}>
-                <View style={{flexDirection:'row',alignItems:'center',gap:10,marginBottom:10}}>
-                  {post.ownerAvatarUrl ? <Image source={{uri:post.ownerAvatarUrl}} style={s.activityIcon} /> : <View style={s.activityIcon}><Text style={{fontSize:22}}>✦</Text></View>}
-                  <TouchableOpacity style={{flex:1}} onPress={() => { setViewedProfileId(post.ownerId); setTab('Community'); }}><Text style={s.activityTitle}>{post.ownerName}  ›</Text><Text style={s.profileEmail}>{new Date(post.completedAt).toLocaleDateString()}</Text></TouchableOpacity>
+              {feedLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading community posts…</Text></View> : feedError ? <Text style={s.catalogueError}>{feedError}</Text> : communityFeed.length === 0 ? <View style={s.profileEmptyCard}><Text style={s.profileEmptyIcon}>✈</Text><Text style={s.profileEmptyTitle}>Your feed is ready for its first story</Text><Text style={s.profileCopy}>Share your first adventure above, or follow other explorers to see what inspires them.</Text></View> : communityFeed.map((post) => <View key={post.id} style={[s.profileCard,{padding:13}]}>
+                <View style={{flexDirection:'row',alignItems:'center',gap:9,marginBottom:11}}>
+                  {post.avatarUrl ? <Image source={{uri:post.avatarUrl}} style={s.activityIcon} /> : <View style={s.activityIcon}><Text style={{fontSize:22}}>✦</Text></View>}
+                  <TouchableOpacity style={{flex:1}} onPress={() => { if (post.authorId !== session?.user?.id) { setViewedProfileId(post.authorId); setTab('Community'); } }}>
+                    <Text style={s.activityTitle}>{post.authorName}{post.username?'  @'+post.username:''}</Text>
+                    <Text style={s.profileEmail}>{new Date(post.createdAt).toLocaleDateString()} · {post.visibility==='private'?'Only me':post.visibility==='followers'?'Followers':'Public'}</Text>
+                  </TouchableOpacity>
                 </View>
-                {!!post.photoUrl && <Image source={{uri:post.photoUrl}} style={s.memoryPhoto} />}
-                <Text style={s.tag}>COMPLETED EXPERIENCE</Text>
-                <Text style={s.activityTitle}>{post.title}</Text>
-                <Text style={s.sub}>⌖ {post.cityName} · {post.country}</Text>
-                {!!post.rating && <Text style={s.memoryMeta}>{'★'.repeat(post.rating)}{'☆'.repeat(5-post.rating)}</Text>}
-                {!!post.story?.trim() && <Text style={s.memoryStory}>{post.story.trim()}</Text>}
+                <View style={{flexDirection:'row',gap:12,alignItems:'flex-start'}}>
+                  {post.imageUrl ? <Image source={{uri:post.imageUrl}} style={{width:88,height:88,borderRadius:12,backgroundColor:'#EEEAE3'}} /> : <View style={{width:88,height:88,borderRadius:12,backgroundColor:'#EAF0EB',alignItems:'center',justifyContent:'center'}}><Text style={{fontSize:31}}>{post.postType==='upcoming_adventure'?'🧭':post.postType==='completed_experience'?'✦':post.postType==='recommendation'?'📍':post.postType==='discovery'?'🔎':post.postType==='inspired_by'?'✨':'🌍'}</Text><Text style={{fontSize:7,fontWeight:'900',letterSpacing:0.7,color:'#587064',marginTop:4}}>SCRATCH THE CITY</Text></View>}
+                  <View style={{flex:1}}>
+                    <Text style={s.tag}>{post.postType==='completed_experience'?"I'VE DONE THIS":post.postType==='upcoming_adventure'?'ON MY LIST':post.postType==='discovery'?'MY DISCOVERY':post.postType==='recommendation'?'RECOMMENDATION':post.postType==='inspired_by'?'INSPIRED BY':'MY ADVENTURE'}</Text>
+                    {!!post.title && <Text style={s.activityTitle}>{post.title}</Text>}
+                    <Text style={{color:'#555A53',fontSize:11,lineHeight:17,marginTop:5}} numberOfLines={5}>{post.body}</Text>
+                  </View>
+                </View>
               </View>)}
             </View>
             <View style={{marginTop:24,marginBottom:8}}>
