@@ -180,6 +180,7 @@ export default function App() {
   const [travelPlanRefresh, setTravelPlanRefresh] = useState(0);
   const [pendingPlanInvitations, setPendingPlanInvitations] = useState<{id:string;plan_id:string;plan_name:string;destination_name:string;invited_by:string;created_at:string}[]>([]);
   const [focusedPlanInvitationId, setFocusedPlanInvitationId] = useState<string | null>(null);
+  const [travelPlanInvitationMessage, setTravelPlanInvitationMessage] = useState('');
   const [acceptingPlanInvitation, setAcceptingPlanInvitation] = useState<string | null>(null);
   const [showManageTravelGroup, setShowManageTravelGroup] = useState(false);
   const [travelPlanInviteUsername, setTravelPlanInviteUsername] = useState('');
@@ -823,12 +824,14 @@ export default function App() {
 
   async function declineTravelPlanInvitation(invitationId: string) {
     if (!supabase) return;
-    setAcceptingPlanInvitation(invitationId); setTravelPlansError('');
+    const invitation = pendingPlanInvitations.find((item) => item.id === invitationId);
+    setAcceptingPlanInvitation(invitationId); setTravelPlansError(''); setTravelPlanInvitationMessage('');
     try {
       const { error } = await supabase.from('travel_plan_members').delete().eq('id', invitationId).eq('status', 'pending');
       if (error) throw error;
       setPendingPlanInvitations((current) => current.filter((invitation) => invitation.id !== invitationId));
       setFocusedPlanInvitationId(null);
+      setTravelPlanInvitationMessage('Invitation to ' + (invitation?.plan_name || 'this Travel Plan') + ' declined.');
       setTravelPlanRefresh((value) => value + 1);
     } catch (error) { setTravelPlansError(error instanceof Error ? error.message : 'Could not decline this invitation. Please try again.'); }
     finally { setAcceptingPlanInvitation(null); }
@@ -836,12 +839,14 @@ export default function App() {
 
   async function acceptTravelPlanInvitation(invitationId: string) {
     if (!supabase) return;
-    setAcceptingPlanInvitation(invitationId); setTravelPlansError('');
+    const invitation = pendingPlanInvitations.find((item) => item.id === invitationId);
+    setAcceptingPlanInvitation(invitationId); setTravelPlansError(''); setTravelPlanInvitationMessage('');
     try {
       const { error } = await supabase.from('travel_plan_members').update({ status: 'accepted', accepted_at: new Date().toISOString() }).eq('id', invitationId).eq('status', 'pending');
       if (error) throw error;
       setPendingPlanInvitations((current) => current.filter((invitation) => invitation.id !== invitationId));
       setFocusedPlanInvitationId(null);
+      setTravelPlanInvitationMessage('You’re in! ' + (invitation?.plan_name || 'The Travel Plan') + ' has been added to your plans.');
       setTravelPlanRefresh((value) => value + 1);
     } catch (error) { setTravelPlansError(error instanceof Error ? error.message : 'Could not accept this invitation. Please try again.'); }
     finally { setAcceptingPlanInvitation(null); }
@@ -2166,6 +2171,7 @@ export default function App() {
                 <Text style={s.sub}>We'll fill in the country automatically when the destination matches a city in our catalogue.</Text>
                 <TouchableOpacity style={[s.profileSaveButton, (!newPlanName.trim() || !newPlanDestination.trim() || creatingPlan) && s.disabled]} disabled={!newPlanName.trim() || !newPlanDestination.trim() || creatingPlan} onPress={createTravelPlan}><Text style={s.profileSaveText}>{creatingPlan ? 'Creating…' : 'Create plan'}</Text></TouchableOpacity>
               </View>}
+              {!!travelPlanInvitationMessage && <Text style={[s.profileMessage,{marginBottom:14,textAlign:'left'}]}>{travelPlanInvitationMessage}</Text>}
               {pendingPlanInvitations.length > 0 && <View style={[s.travelPlanForm,{marginBottom:16}]}>
                 <Text style={s.sectionTitle}>Travel Plan invitations</Text><Text style={s.sub}>You’ve been invited to collaborate on these trips.</Text>
                 {pendingPlanInvitations.map((invitation) => <View key={invitation.id} style={{padding:12,marginTop:8,borderRadius:12,borderWidth:focusedPlanInvitationId===invitation.id?2:1,borderColor:focusedPlanInvitationId===invitation.id?'#39758A':'#EEEAE2',backgroundColor:focusedPlanInvitationId===invitation.id?'#F0F6F5':'transparent'}}><Text style={s.travelPlanCardTitle}>{invitation.plan_name}</Text><Text style={s.travelPlanCardDestination}>⌖ {invitation.destination_name}</Text><View style={{flexDirection:'row',alignItems:'center',gap:10,marginTop:10,flexWrap:'wrap'}}><TouchableOpacity style={[s.profileSaveButton,{alignSelf:'flex-start',marginTop:0}]} onPress={() => acceptTravelPlanInvitation(invitation.id)} disabled={acceptingPlanInvitation===invitation.id}><Text style={s.profileSaveText}>{acceptingPlanInvitation===invitation.id?'Working…':'Accept invitation'}</Text></TouchableOpacity><TouchableOpacity onPress={() => declineTravelPlanInvitation(invitation.id)} disabled={acceptingPlanInvitation===invitation.id} style={{paddingVertical:9,paddingHorizontal:12}}><Text style={{fontSize:11,color:'#A45F48',fontWeight:'800'}}>Decline</Text></TouchableOpacity></View></View>)}
