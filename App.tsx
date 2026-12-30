@@ -139,6 +139,7 @@ export default function App() {
   const [messageDraft, setMessageDraft] = useState('');
   const [sendingMessage, setSendingMessage] = useState(false);
   const [communityFeed, setCommunityFeed] = useState<CommunityPost[]>([]);
+  const [communityTargetPostId, setCommunityTargetPostId] = useState<string | null>(null);
   const [communityLikeBusyId, setCommunityLikeBusyId] = useState<string | null>(null);
   const [expandedCommentsPostId, setExpandedCommentsPostId] = useState<string | null>(null);
   const [communityComments, setCommunityComments] = useState<Record<string, CommunityComment[]>>({});
@@ -1351,7 +1352,20 @@ export default function App() {
         .order('created_at', { ascending: false })
         .limit(50);
       if (result.error) throw result.error;
-      const rows = result.data || [];
+      let rows = result.data || [];
+      if (communityTargetPostId) {
+        let targetPost = rows.find((row: any) => row.id === communityTargetPostId);
+        if (!targetPost) {
+          const targetResult = await supabase!
+            .from('community_posts')
+            .select('id, author_id, post_type, title, body, image_path, visibility, created_at')
+            .eq('id', communityTargetPostId)
+            .maybeSingle();
+          if (targetResult.error) throw targetResult.error;
+          targetPost = targetResult.data;
+        }
+        if (targetPost) rows = [targetPost, ...rows.filter((row: any) => row.id !== communityTargetPostId)];
+      }
       const authorIds = [...new Set(rows.map((row: any) => row.author_id))];
       const likesResult = rows.length
         ? await supabase!.from('community_post_likes').select('post_id, user_id').in('post_id', rows.map((row: any) => row.id))
@@ -1417,7 +1431,7 @@ export default function App() {
       if (active) { setFeedError(error instanceof Error ? error.message : 'Could not load the community feed.'); setFeedLoading(false); }
     });
     return () => { active = false; };
-  }, [tab, session, communityFeedRefresh]);
+  }, [tab, session, communityFeedRefresh, communityTargetPostId]);
   useEffect(() => {
     if ((tab !== 'Profile' && screen !== 'activity') || !session?.user || !supabase) return;
     let active = true;
@@ -1981,7 +1995,10 @@ export default function App() {
                 setActiveTravelPlan(null); setMyListSection('plans'); setFocusedPlanInvitationId(notice.travelPlanMemberId); setTravelPlanRefresh((value) => value + 1); setTab('My Lists');
               } else if (notice.notificationType === 'community_comment' || notice.notificationType === 'community_like') {
                 setNotificationScreen(false); setViewedProfileId(null); setViewedProfile(null); setTab('Community');
-                if (notice.notificationType === 'community_comment' && notice.postId) { setExpandedCommentsPostId(notice.postId); void loadCommunityComments(notice.postId); }
+                if (notice.postId) {
+                  setCommunityTargetPostId(notice.postId);
+                  if (notice.notificationType === 'community_comment') { setExpandedCommentsPostId(notice.postId); void loadCommunityComments(notice.postId); }
+                }
               } else {
                 setNotificationScreen(false); setViewedProfileId(notice.actorId); setViewedProfile(null); setTab('Community');
               }
