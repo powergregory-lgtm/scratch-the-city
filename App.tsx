@@ -1133,7 +1133,12 @@ export default function App() {
     }
   }
 
-  useEffect(() => {\n    setExpandedCommentsPostId(null);\n    setCommunityCommentDraft('');\n  }, [session?.user?.id]);\n\n  async function toggleCommunityComments(postId: string) {
+  useEffect(() => {
+    setExpandedCommentsPostId(null);
+    setCommunityCommentDraft('');
+  }, [session?.user?.id]);
+
+  async function toggleCommunityComments(postId: string) {
     if (expandedCommentsPostId === postId) {
       setExpandedCommentsPostId(null);
       return;
