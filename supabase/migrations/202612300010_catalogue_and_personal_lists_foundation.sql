@@ -75,8 +75,8 @@ as $function$
   );
 $function$;
 
-revoke all on function public.is_catalogue_admin() from public;
-revoke all on function public.is_catalogue_contributor() from public;
+revoke all on function public.is_catalogue_admin() from public, anon, authenticated;
+revoke all on function public.is_catalogue_contributor() from public, anon, authenticated;
 -- The admin-check helper is also used by read policies evaluated for anonymous
 -- visitors. It safely returns false when auth.uid() is null.
 grant execute on function public.is_catalogue_admin() to anon, authenticated;
@@ -108,7 +108,10 @@ create policy "Catalogue administrators can remove contributors"
   on public.catalogue_contributors for delete
   using (public.is_catalogue_admin());
 
-grant insert, update, delete on public.activities to authenticated;
+-- The catalogue is archive-first. Remove destructive client privileges even if
+-- these older tables inherited broad grants from database defaults.
+revoke delete, truncate on public.cities, public.activities from public, anon, authenticated;
+grant insert, update on public.activities to authenticated;
 create policy "Catalogue administrators can create activities"
   on public.activities for insert
   with check (public.is_catalogue_admin());
@@ -116,9 +119,15 @@ create policy "Catalogue administrators can update activities"
   on public.activities for update
   using (public.is_catalogue_admin())
   with check (public.is_catalogue_admin());
-create policy "Catalogue administrators can delete activities"
-  on public.activities for delete
-  using (public.is_catalogue_admin());
+-- No normal client role (including a catalogue administrator) may hard-delete
+-- a city or activity. A future explicitly reviewed removal workflow must check
+-- every dependent record; it is deliberately not included in this migration.
+create policy "Clients cannot hard delete catalogue activities"
+  on public.activities as restrictive for delete to anon, authenticated
+  using (false);
+create policy "Clients cannot hard delete catalogue cities"
+  on public.cities as restrictive for delete to anon, authenticated
+  using (false);
 
 -- ---------------------------------------------------------------------------
 -- 3. Member submissions and review queue
@@ -260,7 +269,8 @@ create index catalogue_collection_activities_activity_idx
 alter table public.catalogue_collections enable row level security;
 alter table public.catalogue_collection_activities enable row level security;
 
-grant select, insert, update, delete on public.catalogue_collections to authenticated;
+revoke delete, truncate on public.catalogue_collections from public, anon, authenticated;
+grant select, insert, update on public.catalogue_collections to authenticated;
 grant select, insert, update, delete on public.catalogue_collection_activities to authenticated;
 
 create policy "Published collections are publicly readable"
@@ -273,9 +283,49 @@ create policy "Catalogue administrators can update collections"
   on public.catalogue_collections for update
   using (public.is_catalogue_admin())
   with check (public.is_catalogue_admin());
-create policy "Catalogue administrators can delete collections"
-  on public.catalogue_collections for delete
-  using (public.is_catalogue_admin());
+create policy "Clients cannot hard delete catalogue collections"
+  on public.catalogue_collections as restrictive for delete to anon, authenticated
+  using (false);
+
+-- Protect against destructive SQL and legacy cascading foreign keys as well.
+-- Ordinary catalogue maintenance uses publication_status = 'archived' (cities
+-- remain intact; city archival is a separate future design). These guards
+-- deliberately block even privileged DELETE/TRUNCATE until an explicit
+-- dependency-aware maintenance workflow has been designed and reviewed.
+create or replace function public.prevent_catalogue_hard_removal()
+returns trigger
+language plpgsql
+set search_path = ''
+as $function$
+begin
+  raise exception using
+    errcode = '55000',
+    message = 'Permanent catalogue removal is disabled. Use archival where available.';
+  return null;
+end;
+$function$;
+
+revoke all on function public.prevent_catalogue_hard_removal()
+  from public, anon, authenticated;
+
+create trigger prevent_city_hard_delete
+  before delete on public.cities
+  for each row execute function public.prevent_catalogue_hard_removal();
+create trigger prevent_city_truncate
+  before truncate on public.cities
+  for each statement execute function public.prevent_catalogue_hard_removal();
+create trigger prevent_activity_hard_delete
+  before delete on public.activities
+  for each row execute function public.prevent_catalogue_hard_removal();
+create trigger prevent_activity_truncate
+  before truncate on public.activities
+  for each statement execute function public.prevent_catalogue_hard_removal();
+create trigger prevent_collection_hard_delete
+  before delete on public.catalogue_collections
+  for each row execute function public.prevent_catalogue_hard_removal();
+create trigger prevent_collection_truncate
+  before truncate on public.catalogue_collections
+  for each statement execute function public.prevent_catalogue_hard_removal();
 
 create policy "Activities in published collections are publicly readable"
   on public.catalogue_collection_activities for select
@@ -363,7 +413,8 @@ create table public.user_saved_collections (
   primary key (user_id, collection_id),
   constraint saved_collection_completion_snapshot_valid check (
     (completed_at is null and completed_item_count is null)
-    or (completed_at is not null and completed_item_count > 0)
+    or (completed_at is not null and completed_item_count is not null
+        and completed_item_count > 0)
   )
 );
 
@@ -371,14 +422,20 @@ create index user_saved_collections_collection_idx
   on public.user_saved_collections (collection_id);
 
 alter table public.user_saved_collections enable row level security;
-grant select, insert, delete on public.user_saved_collections to authenticated;
+-- Completion fields must never be supplied by the client, including via upsert.
+-- Remove default table-level grants before granting only the save columns.
+revoke all on public.user_saved_collections from public, anon, authenticated;
+grant select, delete on public.user_saved_collections to authenticated;
+grant insert (user_id, collection_id) on public.user_saved_collections to authenticated;
 
 create policy "Members can view their saved collections"
   on public.user_saved_collections for select using (auth.uid() = user_id);
 create policy "Members can save published collections"
-  on public.user_saved_collections for insert
+  on public.user_saved_collections for insert to authenticated
   with check (
     auth.uid() = user_id
+    and completed_at is null
+    and completed_item_count is null
     and exists (
       select 1 from public.catalogue_collections c
       where c.id = collection_id
@@ -402,79 +459,84 @@ declare
   v_user_id uuid := auth.uid();
   v_total integer;
   v_completed integer;
+  v_snapshot_at timestamptz;
+  v_snapshot_count integer;
 begin
   if v_user_id is null then
     raise exception 'You must be signed in to complete a collection.';
   end if;
 
-  if not exists (
-    select 1
-    from public.user_saved_collections usc
-    where usc.user_id = v_user_id
-      and usc.collection_id = p_collection_id
-  ) then
+  -- Serialize confirmation with another confirmation or removal of this save.
+  select usc.completed_at, usc.completed_item_count
+    into v_snapshot_at, v_snapshot_count
+  from public.user_saved_collections usc
+  where usc.user_id = v_user_id
+    and usc.collection_id = p_collection_id
+  for update;
+
+  if not found then
     raise exception 'Save this collection to My List before completing it.';
   end if;
 
-  if not exists (
-    select 1
-    from public.catalogue_collections c
-    where c.id = p_collection_id
-      and c.publication_status = 'published'
-  ) then
+  -- A previously earned achievement survives editorial changes, including
+  -- later archival; do not require the member to earn the same snapshot again.
+  if v_snapshot_at is not null then
+    return jsonb_build_object(
+      'success', true,
+      'completed_at', v_snapshot_at,
+      'completed_item_count', v_snapshot_count
+    );
+  end if;
+
+  -- Hold the collection row stable while confirming its current publication.
+  perform 1
+  from public.catalogue_collections c
+  where c.id = p_collection_id
+    and c.publication_status = 'published'
+  for share;
+
+  if not found then
     raise exception 'This collection is not currently available.';
   end if;
 
-  select count(*)::integer
-    into v_total
+  -- Measure both counts in a single statement, using the same database
+  -- snapshot. Only published activities are counted in this draft rule;
+  -- confirm the archival/seasonal eligibility rule before launch.
+  select count(*)::integer,
+         (count(*) filter (where co.activity_id is not null))::integer
+    into v_total, v_completed
   from public.catalogue_collection_activities cca
   join public.activities a on a.id = cca.activity_id
+  left join public.completions co
+    on co.activity_id = a.id
+   and co.user_id = v_user_id
   where cca.collection_id = p_collection_id
     and a.publication_status = 'published';
 
   if v_total = 0 then
     raise exception 'This collection does not have any published experiences yet.';
   end if;
-
-  select count(*)::integer
-    into v_completed
-  from public.catalogue_collection_activities cca
-  join public.activities a on a.id = cca.activity_id
-  join public.completions co
-    on co.activity_id = a.id
-   and co.user_id = v_user_id
-  where cca.collection_id = p_collection_id
-    and a.publication_status = 'published';
-
   if v_completed <> v_total then
     raise exception 'Complete every experience in this collection before confirming it.';
   end if;
 
   update public.user_saved_collections
-  set completed_at = coalesce(completed_at, now()),
-      completed_item_count = coalesce(completed_item_count, v_total)
+  set completed_at = now(),
+      completed_item_count = v_total
   where user_id = v_user_id
-    and collection_id = p_collection_id;
+    and collection_id = p_collection_id
+  returning completed_at, completed_item_count
+    into v_snapshot_at, v_snapshot_count;
 
   return jsonb_build_object(
     'success', true,
-    'completed_at', (
-      select usc.completed_at
-      from public.user_saved_collections usc
-      where usc.user_id = v_user_id
-        and usc.collection_id = p_collection_id
-    ),
-    'completed_item_count', (
-      select usc.completed_item_count
-      from public.user_saved_collections usc
-      where usc.user_id = v_user_id
-        and usc.collection_id = p_collection_id
-    )
+    'completed_at', v_snapshot_at,
+    'completed_item_count', v_snapshot_count
   );
 end;
 $function$;
 
-revoke all on function public.confirm_collection_completion(uuid) from public;
+revoke all on function public.confirm_collection_completion(uuid) from public, anon, authenticated;
 grant execute on function public.confirm_collection_completion(uuid) to authenticated;
 
 -- ---------------------------------------------------------------------------
