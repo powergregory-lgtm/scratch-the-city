@@ -28,7 +28,7 @@ create index activities_verification_status_idx
 drop policy if exists "Activities are publicly readable" on public.activities;
 create policy "Published activities are publicly readable"
   on public.activities for select
-  using (publication_status = 'published');
+  using (publication_status = 'published' or public.is_catalogue_admin());
 
 -- ---------------------------------------------------------------------------
 -- 2. Secure catalogue roles
@@ -542,7 +542,7 @@ end;
 $function$;
 
 create trigger community_posts_personal_experience_owner_check
-  before insert or update of personal_experience_id, author_id
+  before insert or update of personal_experience_id, author_id, activity_id
   on public.community_posts
   for each row
   execute function public.validate_community_personal_experience_owner();
