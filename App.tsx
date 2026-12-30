@@ -1979,14 +1979,15 @@ export default function App() {
             <Text style={s.footer}>Your journey. Your list. Your stories.</Text>
           </> : tab === 'Community' ? <View style={s.listPage}>
             <Text style={s.sectionTitle}>Community</Text>
+            <Text style={s.sub}>A place to catch up on the adventures, discoveries and stories of fellow explorers.</Text>
             <View style={{flexDirection:'row', gap:10, marginVertical:12}}>
               <View style={[s.profileStatTile, {flex:1}]}><Text style={s.profileStatNumber}>{followerCount}</Text><Text style={s.profileStatLabel}>FOLLOWERS</Text></View>
               <View style={[s.profileStatTile, {flex:1}]}><Text style={s.profileStatNumber}>{followingCount}</Text><Text style={s.profileStatLabel}>FOLLOWING</Text></View>
             </View>
             <View style={s.profileSection}>
-              <Text style={s.sectionTitle}>From your community</Text>
-              <Text style={s.sub}>Recent experiences shared by explorers you follow.</Text>
-              {feedLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading shared memories…</Text></View> : feedError ? <Text style={s.catalogueError}>{feedError}</Text> : communityFeed.length === 0 ? <View style={s.profileEmptyCard}><Text style={s.profileEmptyIcon}>✈</Text><Text style={s.profileEmptyTitle}>Your feed is ready for its first story</Text><Text style={s.profileCopy}>When people you follow share a completed experience, it will appear here. Their private memories stay private.</Text></View> : communityFeed.map((post) => <View key={post.ownerId + post.id + post.completedAt} style={s.profileCard}>
+              <Text style={s.sectionTitle}>The latest from your community</Text>
+              <Text style={s.sub}>See what the people you follow have been discovering and experiencing.</Text>
+              {feedLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading community posts…</Text></View> : feedError ? <Text style={s.catalogueError}>{feedError}</Text> : communityFeed.length === 0 ? <View style={s.profileEmptyCard}><Text style={s.profileEmptyIcon}>✈</Text><Text style={s.profileEmptyTitle}>Your feed is ready for its first story</Text><Text style={s.profileCopy}>When people you follow share a completed experience, it will appear here. Their private memories stay private.</Text></View> : communityFeed.map((post) => <View key={post.ownerId + post.id + post.completedAt} style={s.profileCard}>
                 <View style={{flexDirection:'row',alignItems:'center',gap:10,marginBottom:10}}>
                   {post.ownerAvatarUrl ? <Image source={{uri:post.ownerAvatarUrl}} style={s.activityIcon} /> : <View style={s.activityIcon}><Text style={{fontSize:22}}>✦</Text></View>}
                   <TouchableOpacity style={{flex:1}} onPress={() => { setViewedProfileId(post.ownerId); setTab('Community'); }}><Text style={s.activityTitle}>{post.ownerName}  ›</Text><Text style={s.profileEmail}>{new Date(post.completedAt).toLocaleDateString()}</Text></TouchableOpacity>
@@ -1999,7 +2000,7 @@ export default function App() {
                 {!!post.story?.trim() && <Text style={s.memoryStory}>{post.story.trim()}</Text>}
               </View>)}
             </View>
-            <Text style={s.sub}>Meet explorers and follow their journeys.</Text>
+            <Text style={s.sectionTitle}>Find your people</Text><Text style={s.sub}>Discover explorers to follow and bring more adventures into your feed.</Text>
             <TextInput style={[s.input, {marginBottom:14}]} value={communitySearch} onChangeText={setCommunitySearch} placeholder="Search by name or username" placeholderTextColor="#969991" autoCapitalize="none" />
             {!!communityError && <Text style={s.catalogueError}>{communityError}</Text>}
             {communityLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Finding explorers…</Text></View> : explorers.length === 0 ? <View style={s.empty}><Text style={{fontSize:48, marginBottom:16}}>🌍</Text><Text style={s.emptyText}>{communitySearch.trim() ? 'No public explorers matched that search.' : 'No public explorers to show just yet. Invite a friend to make their profile public and find them here.'}</Text></View> : explorers.map((explorer) => <View key={explorer.id} style={s.activity}>
@@ -2575,7 +2576,7 @@ export default function App() {
           </View>}
         </ScrollView>
         <View style={s.tabs}>
-          {([['Explore','⌕'],['My Lists','♡'],['Community','◎'],['Memories','▧'],['Profile','◯']] as [Tab,string][]).map(([name,icon]) =>
+          {([['Explore','⌕'],['My Lists','♡'],['Community','◎'],['Profile','◯']] as [Tab,string][]).map(([name,icon]) =>
             <TouchableOpacity key={name} style={s.tab} onPress={() => { if (name === 'Profile') { setMessagesScreen(false); setActiveConversation(null); setDirectMessages([]); setNotificationScreen(false); setViewedProfileId(null); setViewedProfile(null); setViewedProfileMemories([]); setConnectionListType(null); setScreen('home'); } setTab(name); }}>
               <Text style={[s.tabIcon, tab === name && s.active]}>{icon}</Text>
               <Text style={[s.tabLabel, tab === name && s.active]}>{name}</Text>
