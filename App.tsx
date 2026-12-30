@@ -175,6 +175,13 @@ export default function App() {
   const [savedActivities, setSavedActivities] = useState<Activity[]>([]);
   const [myListSection, setMyListSection] = useState<'ideas' | 'plans'>('ideas');
   const [travelPlans, setTravelPlans] = useState<TravelPlan[]>([]);
+  const [travelPlanRefresh, setTravelPlanRefresh] = useState(0);
+  const [pendingPlanInvitations, setPendingPlanInvitations] = useState<{id:string;plan_id:string;plan_name:string;destination_name:string;invited_by:string;created_at:string}[]>([]);
+  const [acceptingPlanInvitation, setAcceptingPlanInvitation] = useState<string | null>(null);
+  const [showManageTravelGroup, setShowManageTravelGroup] = useState(false);
+  const [travelPlanInviteUsername, setTravelPlanInviteUsername] = useState('');
+  const [sendingPlanInvitation, setSendingPlanInvitation] = useState(false);
+  const [travelPlanInviteMessage, setTravelPlanInviteMessage] = useState('');
   const [travelPlansLoading, setTravelPlansLoading] = useState(false);
   const [travelPlansError, setTravelPlansError] = useState('');
   const [showCreatePlan, setShowCreatePlan] = useState(false);
@@ -463,7 +470,28 @@ export default function App() {
     };
     void loadPlans();
     return () => { active = false; };
-  }, [tab, myListSection, session]);
+  }, [tab, myListSection, session, travelPlanRefresh]);
+
+  useEffect(() => {
+    if (tab !== 'My Lists' || myListSection !== 'plans' || !session?.user || !supabase) return;
+    let active = true;
+    const loadInvitations = async () => {
+      try {
+        const { data, error } = await supabase.from('travel_plan_members').select('id, plan_id, invited_by, created_at').eq('user_id', session.user.id).eq('status', 'pending').order('created_at', { ascending: false });
+        if (error) throw error;
+        const invitations = data || [];
+        if (!active) return;
+        if (!invitations.length) { setPendingPlanInvitations([]); return; }
+        const { data: plans, error: plansError } = await supabase.from('travel_plans').select('id, name, destination_name').in('id', invitations.map((item) => item.plan_id));
+        if (plansError) throw plansError;
+        if (!active) return;
+        const planById = new Map((plans || []).map((plan) => [plan.id, plan]));
+        setPendingPlanInvitations(invitations.map((item) => ({ ...item, plan_name: planById.get(item.plan_id)?.name || 'Shared Travel Plan', destination_name: planById.get(item.plan_id)?.destination_name || 'Destination to be confirmed' })));
+      } catch (error) { if (active) setTravelPlansError(error instanceof Error ? error.message : 'Could not load travel plan invitations.'); }
+    };
+    void loadInvitations();
+    return () => { active = false; };
+  }, [tab, myListSection, session, travelPlanRefresh]);
 
   useEffect(() => {
     if (!activeTravelPlan || !supabase) return;
@@ -763,6 +791,36 @@ export default function App() {
       { text: 'Cancel', style: 'cancel' },
       { text: 'Remove', style: 'destructive', onPress: () => { void removeTravelPlanItem(itemId); } }
     ]);
+  }
+
+  async function sendTravelPlanInvitation() {
+    if (!supabase || !session?.user || !activeTravelPlan || activeTravelPlan.owner_id !== session.user.id) return;
+    const username = travelPlanInviteUsername.trim().replace(/^@/, '').toLowerCase();
+    if (!username) { setTravelPlanInviteMessage('Enter the explorer’s username first.'); return; }
+    setSendingPlanInvitation(true); setTravelPlanInviteMessage('');
+    try {
+      const { data: profile, error: profileError } = await supabase.from('profiles').select('id, username, display_name').eq('is_public', true).ilike('username', username).maybeSingle();
+      if (profileError) throw profileError;
+      if (!profile) throw new Error('We couldn’t find a public profile with that username. Check the spelling and try again.');
+      if (profile.id === session.user.id) throw new Error('You can’t invite yourself to your own Travel Plan.');
+      const { error: inviteError } = await supabase.from('travel_plan_members').insert({ plan_id: activeTravelPlan.id, user_id: profile.id, invited_by: session.user.id, status: 'pending' });
+      if (inviteError) { if (inviteError.code === '23505') throw new Error('This explorer has already been invited to this plan.'); throw inviteError; }
+      setTravelPlanInviteUsername('');
+      setTravelPlanInviteMessage('Invitation sent to @' + (profile.username || username) + '. They can accept it from Travel Plans.');
+    } catch (error) { setTravelPlanInviteMessage(error instanceof Error ? error.message : 'Could not send this invitation. Please try again.'); }
+    finally { setSendingPlanInvitation(false); }
+  }
+
+  async function acceptTravelPlanInvitation(invitationId: string) {
+    if (!supabase) return;
+    setAcceptingPlanInvitation(invitationId); setTravelPlansError('');
+    try {
+      const { error } = await supabase.from('travel_plan_members').update({ status: 'accepted', accepted_at: new Date().toISOString() }).eq('id', invitationId).eq('status', 'pending');
+      if (error) throw error;
+      setPendingPlanInvitations((current) => current.filter((invitation) => invitation.id !== invitationId));
+      setTravelPlanRefresh((value) => value + 1);
+    } catch (error) { setTravelPlansError(error instanceof Error ? error.message : 'Could not accept this invitation. Please try again.'); }
+    finally { setAcceptingPlanInvitation(null); }
   }
 
   async function createTravelPlan() {
@@ -2032,6 +2090,10 @@ export default function App() {
                 <Text style={s.sub}>We'll fill in the country automatically when the destination matches a city in our catalogue.</Text>
                 <TouchableOpacity style={[s.profileSaveButton, (!newPlanName.trim() || !newPlanDestination.trim() || creatingPlan) && s.disabled]} disabled={!newPlanName.trim() || !newPlanDestination.trim() || creatingPlan} onPress={createTravelPlan}><Text style={s.profileSaveText}>{creatingPlan ? 'Creating…' : 'Create plan'}</Text></TouchableOpacity>
               </View>}
+              {pendingPlanInvitations.length > 0 && <View style={[s.travelPlanForm,{marginBottom:16}]}>
+                <Text style={s.sectionTitle}>Travel Plan invitations</Text><Text style={s.sub}>You’ve been invited to collaborate on these trips.</Text>
+                {pendingPlanInvitations.map((invitation) => <View key={invitation.id} style={{paddingVertical:11,borderTopWidth:1,borderTopColor:'#EEEAE2'}}><Text style={s.travelPlanCardTitle}>{invitation.plan_name}</Text><Text style={s.travelPlanCardDestination}>⌖ {invitation.destination_name}</Text><TouchableOpacity style={[s.profileSaveButton,{alignSelf:'flex-start',marginTop:10}]} onPress={() => acceptTravelPlanInvitation(invitation.id)} disabled={acceptingPlanInvitation===invitation.id}><Text style={s.profileSaveText}>{acceptingPlanInvitation===invitation.id?'Accepting…':'Accept invitation'}</Text></TouchableOpacity></View>)}
+              </View>}
               {activeTravelPlan ? <View>
                 <TouchableOpacity style={s.travelPlanBack} onPress={() => { setActiveTravelPlan(null); setShowPlanIdeas(false); setTravelPlansError(''); }}><Text style={s.travelPlanBackText}>‹  All travel plans</Text></TouchableOpacity>
                 <View style={s.travelPlanDetailHero}>
@@ -2039,6 +2101,13 @@ export default function App() {
                   <Text style={s.travelPlanDetailTitle}>{activeTravelPlan.name}</Text>
                   <Text style={s.travelPlanCardDestination}>⌖  {activeTravelPlan.destination_name}{activeTravelPlan.destination_country ? ', ' + activeTravelPlan.destination_country : ''}</Text>
                   <Text style={s.travelPlanDetailSub}>{travelPlanAreas.length} neighbourhoods · {travelPlanItems.length} experiences</Text>
+                  {activeTravelPlan.owner_id === session?.user?.id && <TouchableOpacity onPress={() => { setShowManageTravelGroup((value) => !value); setTravelPlanInviteMessage(''); }} style={{alignSelf:'flex-start',marginTop:14,paddingVertical:9,paddingHorizontal:12,backgroundColor:'#E8F0EF',borderRadius:9}}><Text style={{fontSize:11,color:'#174B65',fontWeight:'900'}}>{showManageTravelGroup ? 'Close travel group' : '＋ Manage Travel Group'}</Text></TouchableOpacity>}
+                  {showManageTravelGroup && activeTravelPlan.owner_id === session?.user?.id && <View style={{marginTop:12,padding:13,backgroundColor:'#FFFFFF',borderRadius:13,borderWidth:1,borderColor:'#E8E1D6'}}>
+                    <Text style={{fontSize:13,fontWeight:'900',color:'#263238'}}>Invite an explorer</Text><Text style={s.sub}>Enter their Scratch the City username. They’ll receive an invitation in their Travel Plans. For now, invitations are available to explorers with a public profile.</Text>
+                    <TextInput style={[s.input,{marginTop:10}]} value={travelPlanInviteUsername} onChangeText={setTravelPlanInviteUsername} placeholder="Username (without @)" autoCapitalize="none" autoCorrect={false} />
+                    <TouchableOpacity style={[s.profileSaveButton,{alignSelf:'flex-start'},sendingPlanInvitation&&s.disabled]} onPress={sendTravelPlanInvitation} disabled={sendingPlanInvitation||!travelPlanInviteUsername.trim()}><Text style={s.profileSaveText}>{sendingPlanInvitation?'Sending…':'Send invitation'}</Text></TouchableOpacity>
+                    {!!travelPlanInviteMessage && <Text style={travelPlanInviteMessage.startsWith('Invitation sent')?s.profileMessage:s.catalogueError}>{travelPlanInviteMessage}</Text>}
+                  </View>}
                   {activeTravelPlan.owner_id === session?.user?.id && <TouchableOpacity disabled={deletingTravelPlan} onPress={confirmDeleteTravelPlan} style={{alignSelf:'flex-start',marginTop:16,paddingVertical:9,paddingHorizontal:12,borderWidth:1,borderColor:'#D9B8AA',borderRadius:9,opacity:deletingTravelPlan?0.55:1}}>
                     <Text style={{fontSize:11,color:'#A45F48',fontWeight:'900'}}>{deletingTravelPlan ? 'Deleting…' : 'Delete Travel Plan'}</Text>
                   </TouchableOpacity>}
@@ -2066,7 +2135,7 @@ export default function App() {
                     </View>
                     {!collapsedTravelPlanAreas.includes(area.id) && <>
                     {travelPlanItems.filter((item) => item.area_id === area.id).map((item) => {
-                      const activity = savedActivities.find((saved) => saved.id === item.activity_id);
+                      const activity = savedActivities.find((saved) => saved.id === item.activity_id) || allActivities.find((catalogueItem) => catalogueItem.id === item.activity_id);
                       const firstWeekday = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth(), 1).getDay();
                       const daysInMonth = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() + 1, 0).getDate();
                       const calendarCells = [...Array(firstWeekday).fill(null), ...Array.from({ length: daysInMonth }, (_, index) => index + 1)];
@@ -2272,9 +2341,9 @@ export default function App() {
                 <Text style={{fontSize:52, marginBottom:16}}>🧭</Text><Text style={s.emptyText}>Your next great trip starts here. Create a plan and start gathering the experiences you want to share.</Text>
                 {!showCreatePlan && <TouchableOpacity style={s.cta} onPress={() => setShowCreatePlan(true)}><Text style={s.ctaText}>Create your first plan →</Text></TouchableOpacity>}
               </View> : travelPlans.map((plan) => <TouchableOpacity key={plan.id} style={s.travelPlanCard} onPress={() => { setActiveTravelPlan(plan); setTravelPlansError(''); }}>
-                <View style={s.travelPlanCardTop}><Text style={s.travelPlanCardEyebrow}>YOUR TRAVEL PLAN</Text><Text style={s.travelPlanCardIcon}>✈</Text></View>
+                <View style={s.travelPlanCardTop}><Text style={s.travelPlanCardEyebrow}>{plan.owner_id === session?.user?.id ? 'YOUR TRAVEL PLAN' : 'SHARED WITH YOU'}</Text><Text style={s.travelPlanCardIcon}>✈</Text></View>
                 <Text style={s.travelPlanCardTitle}>{plan.name}</Text><Text style={s.travelPlanCardDestination}>⌖  {plan.destination_name}{plan.destination_country ? ', ' + plan.destination_country : ''}</Text>
-                <Text style={s.travelPlanCardHint}>A place for your ideas, neighbourhoods and next adventures.</Text><View style={s.travelPlanCardFooter}><Text style={s.travelPlanCardStatus}>PERSONAL PLAN · READY TO ORGANISE</Text></View>
+                <Text style={s.travelPlanCardHint}>A place for your ideas, neighbourhoods and next adventures.</Text><View style={s.travelPlanCardFooter}><Text style={s.travelPlanCardStatus}>{plan.owner_id === session?.user?.id ? 'PERSONAL PLAN · READY TO ORGANISE' : 'SHARED PLAN · READY TO EXPLORE'}</Text></View>
               </TouchableOpacity>)}
               </>}
             </View> : <>
