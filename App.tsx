@@ -191,7 +191,6 @@ export default function App() {
   const [addingPlanActivity, setAddingPlanActivity] = useState<string | null>(null);
   const [openDatePickerItemId, setOpenDatePickerItemId] = useState<string | null>(null);
   const [calendarMonth, setCalendarMonth] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1));
-  const [travelPlanTimeDrafts, setTravelPlanTimeDrafts] = useState<Record<string,string>>({});
   const [timePicker, setTimePicker] = useState<{itemId:string;hour:number;minute:number;period:'AM'|'PM'} | null>(null);
   const [draggingTravelPlanItemId, setDraggingTravelPlanItemId] = useState<string | null>(null);
   const [savedListGrouping, setSavedListGrouping] = useState<SavedListGrouping>('continent');
@@ -526,6 +525,9 @@ export default function App() {
     const reordered = [...dayItems];
     const [moved] = reordered.splice(fromIndex, 1);
     reordered.splice(toIndex, 0, moved);
+    const timedSlots = reordered.map((item,index) => item.planned_time ? index : -1).filter((index) => index >= 0);
+    const timedItems = reordered.filter((item) => item.planned_time).sort((a,b) => (a.planned_time || '').localeCompare(b.planned_time || '') || a.position - b.position);
+    timedSlots.forEach((slot,index) => { reordered[slot] = timedItems[index]; });
     setTravelPlansError('');
     for (let index = 0; index < reordered.length; index++) {
       const { error } = await supabase.from('travel_plan_activities').update({ position: 100000 + index }).eq('id', reordered[index].id).eq('plan_id', activeTravelPlan.id);
@@ -1876,7 +1878,7 @@ export default function App() {
                         </View>
                         <View style={{marginTop:9,flexDirection:'row',alignItems:'center',gap:8,flexWrap:'wrap'}}>
                           <TouchableOpacity onPress={() => {
-                            const match = item.planned_time?.match(/^(\\d{2}):(\\d{2})/);
+                            const match = item.planned_time?.match(/^(\d{2}):(\d{2})/);
                             const hour24 = match ? Number(match[1]) : 9;
                             setTimePicker({itemId:item.id,hour:hour24%12||12,minute:match?Number(match[2]):0,period:hour24>=12?'PM':'AM'});
                           }} style={{paddingVertical:9,paddingHorizontal:12,backgroundColor:item.planned_time?'#E7F0EF':'#F7F5ED',borderRadius:9,borderWidth:1,borderColor:'#E8E1D6'}}>
