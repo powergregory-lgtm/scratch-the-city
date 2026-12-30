@@ -2321,7 +2321,7 @@ export default function App() {
                          <Text style={s.travelPlanAreaCount}>{travelPlanItems.filter((item) => item.planned_date === date).length} experiences · {collapsedTravelPlanDays.includes(date) ? 'Tap to expand' : 'Tap date to collapse'}</Text>
                        </TouchableOpacity>
                        {!collapsedTravelPlanDays.includes(date) && travelPlanItems.filter((item) => item.planned_date === date).sort((a, b) => a.position - b.position).map((item) => {
-                         const activity = savedActivities.find((saved) => saved.id === item.activity_id);
+                         const activity = savedActivities.find((saved) => saved.id === item.activity_id) || allActivities.find((catalogueItem) => catalogueItem.id === item.activity_id);
                          if (!activity) return null;
                          const area = travelPlanAreas.find((entry) => entry.id === item.area_id);
                          const dragResponder = PanResponder.create({
