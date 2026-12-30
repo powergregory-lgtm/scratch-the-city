@@ -1911,7 +1911,11 @@ export default function App() {
                               {key:'minute',values:Array.from({length:60},(_,index)=>index),value:timePicker.minute},
                               {key:'period',values:['AM','PM'],value:timePicker.period}
                             ] as const).map((column) => <View key={column.key} style={{width:column.key==='period'?74:68,height:116,backgroundColor:'#FFFFFF',borderRadius:10,overflow:'hidden',borderWidth:1,borderColor:'#E8E1D6'}}>
-                              <ScrollView nestedScrollEnabled snapToInterval={34} decelerationRate="fast" showsVerticalScrollIndicator={false} contentContainerStyle={{paddingVertical:41}} onMomentumScrollEnd={(event) => {
+                              <ScrollView nestedScrollEnabled snapToInterval={34} decelerationRate="fast" showsVerticalScrollIndicator={false} contentOffset={{x:0,y:Math.max(0,column.values.findIndex((value)=>value===column.value))*34}} scrollEventThrottle={16} contentContainerStyle={{paddingVertical:41}} onScroll={(event) => {
+                                const index=Math.max(0,Math.min(column.values.length-1,Math.round(event.nativeEvent.contentOffset.y/34)));
+                                const value=column.values[index];
+                                setTimePicker((current)=>current&&current.itemId===item.id?{...current,[column.key]:value} as typeof current:current);
+                              }} onMomentumScrollEnd={(event) => {
                                 const index=Math.max(0,Math.min(column.values.length-1,Math.round(event.nativeEvent.contentOffset.y/34)));
                                 const value=column.values[index];
                                 setTimePicker((current)=>current&&current.itemId===item.id?{...current,[column.key]:value} as typeof current:current);
