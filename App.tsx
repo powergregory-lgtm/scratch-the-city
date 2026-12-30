@@ -18,7 +18,7 @@ type DirectConversation = { id: string; peerId: string; peerName: string; peerUs
 type DirectMessage = { id: string; sender_id: string; body: string; created_at: string; read_at: string | null };
 type SavedListGrouping = 'continent' | 'country' | 'interest' | 'all';
 type SavedListGroup = { key: string; label: string; items: Activity[] };
-type TravelPlan = { id: string; name: string; destination_name: string; destination_country: string | null; destination_city_id?: string | null; description: string | null; start_date: string | null; end_date: string | null; created_at: string };
+type TravelPlan = { id: string; owner_id: string; name: string; destination_name: string; destination_country: string | null; destination_city_id?: string | null; description: string | null; start_date: string | null; end_date: string | null; created_at: string };
 function continentForCountry(country: string) {
   const normalized = country.trim().toLowerCase();
   const continents: Record<string, string> = {
@@ -181,6 +181,7 @@ export default function App() {
   const [newPlanName, setNewPlanName] = useState('');
   const [newPlanDestination, setNewPlanDestination] = useState('');
   const [creatingPlan, setCreatingPlan] = useState(false);
+  const [deletingTravelPlan, setDeletingTravelPlan] = useState(false);
   const [activeTravelPlan, setActiveTravelPlan] = useState<TravelPlan | null>(null);
   const [travelPlanAreas, setTravelPlanAreas] = useState<{id:string;name:string;position:number}[]>([]);
   const [travelPlanItems, setTravelPlanItems] = useState<{id:string;activity_id:string;area_id:string|null;planned_date:string|null;planned_time:string|null;position:number}[]>([]);
@@ -449,7 +450,7 @@ export default function App() {
     setTravelPlansError('');
     const loadPlans = async () => {
       try {
-        const { data, error } = await client.from('travel_plans').select('id, name, destination_name, destination_country, description, start_date, end_date, created_at').order('created_at', { ascending: false });
+        const { data, error } = await client.from('travel_plans').select('id, owner_id, name, destination_name, destination_country, description, start_date, end_date, created_at').order('created_at', { ascending: false });
         if (error) throw error;
         if (!active) return;
         setTravelPlans((data || []) as TravelPlan[]);
@@ -667,6 +668,44 @@ export default function App() {
     } else setTravelPlanItems(updatedItems);
     setTravelPlansError('');
     setTimePicker(null);
+  }
+
+  async function deleteTravelPlan() {
+    if (!supabase || !activeTravelPlan || !session?.user || activeTravelPlan.owner_id !== session.user.id || deletingTravelPlan) return;
+    setDeletingTravelPlan(true);
+    setTravelPlansError('');
+    try {
+      const { error } = await supabase.from('travel_plans').delete().eq('id', activeTravelPlan.id).eq('owner_id', session.user.id);
+      if (error) throw error;
+      setTravelPlans((plans) => plans.filter((plan) => plan.id !== activeTravelPlan.id));
+      setActiveTravelPlan(null);
+      setTravelPlanAreas([]);
+      setTravelPlanItems([]);
+      setCollapsedTravelPlanAreas([]);
+      setCollapsedTravelPlanDays([]);
+      setEditingAreaId(null);
+      setEditingAreaName('');
+      setShowPlanIdeas(false);
+      setTimePicker(null);
+      setOpenDatePickerItemId(null);
+    } catch (error) {
+      setTravelPlansError(error instanceof Error ? error.message : 'Could not delete this Travel Plan.');
+    } finally {
+      setDeletingTravelPlan(false);
+    }
+  }
+
+  function confirmDeleteTravelPlan() {
+    if (!activeTravelPlan || !session?.user || activeTravelPlan.owner_id !== session.user.id || deletingTravelPlan) return;
+    const message = `“${activeTravelPlan.name}” and all its neighbourhoods and planned experiences will be permanently deleted. Saved ideas will remain in My Ideas.`;
+    if (Platform.OS === 'web') {
+      if (typeof window !== 'undefined' && window.confirm(`Delete this Travel Plan?\\n\\nThis cannot be undone.\\n\\n${message}`)) void deleteTravelPlan();
+      return;
+    }
+    Alert.alert('Delete this Travel Plan?', `This cannot be undone. ${message}`, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Delete Travel Plan', style: 'destructive', onPress: () => { void deleteTravelPlan(); } }
+    ]);
   }
 
   async function removeTravelPlanItem(itemId: string) {
@@ -1965,6 +2004,9 @@ export default function App() {
                   <Text style={s.travelPlanDetailTitle}>{activeTravelPlan.name}</Text>
                   <Text style={s.travelPlanCardDestination}>⌖  {activeTravelPlan.destination_name}{activeTravelPlan.destination_country ? ', ' + activeTravelPlan.destination_country : ''}</Text>
                   <Text style={s.travelPlanDetailSub}>{travelPlanAreas.length} neighbourhoods · {travelPlanItems.length} experiences</Text>
+                  {activeTravelPlan.owner_id === session?.user?.id && <TouchableOpacity disabled={deletingTravelPlan} onPress={confirmDeleteTravelPlan} style={{alignSelf:'flex-start',marginTop:16,paddingVertical:9,paddingHorizontal:12,borderWidth:1,borderColor:'#D9B8AA',borderRadius:9,opacity:deletingTravelPlan?0.55:1}}>
+                    <Text style={{fontSize:11,color:'#A45F48',fontWeight:'900'}}>{deletingTravelPlan ? 'Deleting…' : 'Delete Travel Plan'}</Text>
+                  </TouchableOpacity>}
                 </View>
                 {travelPlanDetailLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Opening your plan…</Text></View> : <>
                   <Text style={s.travelPlanSectionTitle}>Your neighbourhoods</Text>
