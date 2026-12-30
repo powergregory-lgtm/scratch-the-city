@@ -129,6 +129,7 @@ export default function App() {
   const [showAccountMenu, setShowAccountMenu] = useState(false);
   const [settingsScreen, setSettingsScreen] = useState(false);
   const [notificationError, setNotificationError] = useState('');
+  const [markingAllNotificationsRead, setMarkingAllNotificationsRead] = useState(false);
   const [messagesScreen, setMessagesScreen] = useState(false);
   const [conversations, setConversations] = useState<DirectConversation[]>([]);
   const [messagesLoading, setMessagesLoading] = useState(false);
@@ -1066,13 +1067,24 @@ export default function App() {
   }
 
   async function markNotificationsRead() {
-    if (!supabase || !session?.user) return;
-    const unreadIds = notifications.filter((n) => !n.read).map((n) => n.id);
-    if (!unreadIds.length) return;
-    const now = new Date().toISOString();
-    const { error } = await supabase.from('notifications').update({ read_at: now }).in('id', unreadIds);
-    if (error) { setNotificationError(error.message); return; }
-    setNotifications((current) => current.map((n) => ({ ...n, read: true })));
+    if (!supabase || !session?.user || markingAllNotificationsRead) return;
+    if (!notifications.some((notification) => !notification.read)) return;
+    setMarkingAllNotificationsRead(true);
+    setNotificationError('');
+    try {
+      const now = new Date().toISOString();
+      const { error } = await supabase
+        .from('notifications')
+        .update({ read_at: now })
+        .eq('recipient_id', session.user.id)
+        .is('read_at', null);
+      if (error) throw error;
+      setNotifications((current) => current.map((notification) => ({ ...notification, read: true })));
+    } catch (error) {
+      setNotificationError(error instanceof Error ? error.message : 'Could not mark notifications as read.');
+    } finally {
+      setMarkingAllNotificationsRead(false);
+    }
   }
 
   useEffect(() => {
@@ -1883,7 +1895,7 @@ export default function App() {
             <TouchableOpacity onPress={() => setNotificationScreen(false)} style={s.backLink}><Text style={s.backText}>← Back</Text></TouchableOpacity>
             <View style={{flexDirection:'row',alignItems:'center',justifyContent:'space-between'}}>
               <View><Text style={s.sectionTitle}>Notifications</Text><Text style={s.sub}>Updates from your Scratch the City community.</Text></View>
-              {notifications.some((n) => !n.read) && <TouchableOpacity onPress={markNotificationsRead}><Text style={s.seeAll}>Mark all read</Text></TouchableOpacity>}
+              {notifications.some((n) => !n.read) && <TouchableOpacity disabled={markingAllNotificationsRead} onPress={markNotificationsRead}><Text style={s.seeAll}>{markingAllNotificationsRead ? 'Marking…' : 'Mark all as read'}</Text></TouchableOpacity>}
             </View>
             {!!notificationError && <Text style={s.catalogueError}>{notificationError}</Text>}
             {notifications.length === 0 ? <View style={s.profileEmptyCard}><Text style={s.profileEmptyIcon}>✦</Text><Text style={s.profileEmptyTitle}>You're all caught up</Text><Text style={s.profileCopy}>When someone follows you, invites you to a Travel Plan, comments on or likes your post, you'll see it here.</Text></View> : notifications.map((notice) => <TouchableOpacity key={notice.id} style={[s.notificationRow, !notice.read && s.notificationUnread]} onPress={async () => {
