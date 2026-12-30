@@ -1197,6 +1197,113 @@ export default function App() {
     return () => { active = false; };
   }, [tab, screen, session]);
 
+  async function loadViewedConnections(type: 'followers' | 'following') {
+    if (!supabase || !viewedProfile) return;
+    setConnectionListType(type); setConnectionLoading(true); setConnectionError(''); setConnectionProfiles([]);
+    try {
+      const relationship = type === 'followers'
+        ? await supabase.from('profile_follows').select('follower_id').eq('followed_id', viewedProfile.id).order('created_at', { ascending: false })
+        : await supabase.from('profile_follows').select('followed_id').eq('follower_id', viewedProfile.id).order('created_at', { ascending: false });
+      if (relationship.error) throw relationship.error;
+      const ids = (relationship.data || []).map((row: any) => type === 'followers' ? row.follower_id : row.followed_id);
+      if (!ids.length) { setConnectionProfiles([]); return; }
+      const profiles = await supabase.from('profiles').select('id, display_name, username, bio').in('id', ids).eq('is_public', true);
+      if (profiles.error) throw profiles.error;
+      const byId = new Map((profiles.data || []).map((profile) => [profile.id, profile]));
+      setConnectionProfiles(ids.map((id: string) => byId.get(id)).filter(Boolean) as ProfileConnection[]);
+    } catch (error) { setConnectionError(error instanceof Error ? error.message : 'Could not load this list.'); }
+    finally { setConnectionLoading(false); }
+  }
+
+  async function toggleViewedProfileFollow() {
+    if (!supabase || !session?.user || !viewedProfile) return;
+    const wasFollowing = viewedProfile.following; setCommunityBusyId(viewedProfile.id);
+    try {
+      const result = wasFollowing ? await supabase.from('profile_follows').delete().eq('follower_id', session.user.id).eq('followed_id', viewedProfile.id) : await supabase.from('profile_follows').insert({ follower_id: session.user.id, followed_id: viewedProfile.id });
+      if (result.error) throw result.error;
+      setViewedProfile((current) => current ? { ...current, following: !wasFollowing, followers: Math.max(0, current.followers + (wasFollowing ? -1 : 1)) } : current);
+      setExplorers((current) => current.map((item) => item.id === viewedProfile.id ? { ...item, following: !wasFollowing, followers: Math.max(0, item.followers + (wasFollowing ? -1 : 1)) } : item));
+    } catch (error) { setViewedProfileError(error instanceof Error ? error.message : 'Could not update this follow.'); }
+    finally { setCommunityBusyId(null); }
+  }
+
+  async function toggleMemorySharing(memory: Activity) {
+    if (!supabase || !session?.user) return;
+    const next = !memory.sharedWithFollowers;
+    setSharingMemoryId(memory.id);
+    setCompletionMessage('');
+    try {
+      const { error } = await supabase.from('completions')
+        .update({ shared_with_followers: next })
+        .eq('user_id', session.user.id)
+        .eq('activity_id', memory.id);
+      if (error) throw error;
+      setCompletedActivities((current) => current.map((item) => item.id === memory.id ? { ...item, sharedWithFollowers: next } : item));
+      setCompletionMessage(next ? 'Shared with your followers. You can make it private again anytime.' : 'This memory is private again.');
+    } catch (error) {
+      setCompletionMessage(error instanceof Error ? error.message : 'Could not update memory sharing.');
+    } finally {
+      setSharingMemoryId(null);
+    }
+  }
+
+  async function toggleFollow(explorer: Explorer) {
+    if (!supabase || !session?.user) return;
+    setCommunityBusyId(explorer.id);
+    setCommunityError('');
+    try {
+      const result = explorer.following
+        ? await supabase.from('profile_follows').delete().eq('follower_id', session.user.id).eq('followed_id', explorer.id)
+        : await supabase.from('profile_follows').insert({ follower_id: session.user.id, followed_id: explorer.id });
+      if (result.error) throw result.error;
+      setExplorers((current) => current.map((item) => item.id === explorer.id ? { ...item, following: !explorer.following, followers: Math.max(0, item.followers + (explorer.following ? -1 : 1)) } : item));
+    } catch (error) { setCommunityError(error instanceof Error ? error.message : 'Could not update this follow.'); }
+    finally { setCommunityBusyId(null); }
+  }
+
+  async function toggleProfileVisibility() {
+    if (!supabase || !session?.user) return;
+    const next = !profilePublic;
+    setProfileMessage('');
+    const { error } = await supabase.from('profiles').update({ is_public: next, updated_at: new Date().toISOString() }).eq('id', session.user.id);
+    if (error) setProfileMessage(error.message);
+    else { setProfilePublic(next); setProfileMessage(next ? 'Your profile is now visible in Community.' : 'Your profile is now private and hidden from Community.'); }
+  }
+
+  async function chooseMemoryPhoto() {
+    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: true, quality: 0.8 });
+    if (!result.canceled && result.assets.length > 0) setMemoryPhoto(result.assets[0]);
+  }
+
+  async function completeSelectedActivity() {
+    if (!supabase || !session?.user || !selectedActivity) return;
+    setCompletingActivity(true);
+    setCompletionMessage('');
+    try {
+      let photoPath: string | null = null;
+      if (memoryPhoto) {
+        const extension = (memoryPhoto.fileName?.split('.').pop() || 'jpg').toLowerCase();
+        photoPath = `${session.user.id}/${selectedActivity.id}/${Date.now()}.${extension}`;
+        const photoBytes = await fetch(memoryPhoto.uri).then((response) => response.arrayBuffer());
+        const upload = await supabase.storage.from('memory-photos').upload(photoPath, photoBytes, { contentType: memoryPhoto.mimeType || 'image/jpeg', upsert: true });
+        if (upload.error) throw upload.error;
+      }
+      const completed = await supabase.rpc('complete_experience', { p_activity_id: selectedActivity.id });
+      if (completed.error) throw completed.error;
+      const result = completed.data as { already_completed?: boolean; points_earned?: number; reward_points?: number };
+      if (result.already_completed) { setCompletionMessage('This experience is already in your Memories.'); return; }
+      const journalUpdate = await supabase.from('completions').update({ story: memoryStory.trim() || null, photo_path: photoPath, rating: memoryRating, visited_on: memoryVisitedOn, shared_with_followers: false }).eq('user_id', session.user.id).eq('activity_id', selectedActivity.id);
+      if (journalUpdate.error) throw journalUpdate.error;
+      let photoUrl: string | null = null;
+      if (photoPath) { const signed = await supabase.storage.from('memory-photos').createSignedUrl(photoPath, 3600); photoUrl = signed.data?.signedUrl || null; }
+      setSavedActivities((current) => current.filter((item) => item.id !== selectedActivity.id));
+      setCompletedActivities((current) => current.some((item) => item.id === selectedActivity.id) ? current : [{ ...selectedActivity, rewardPoints: result.reward_points || 10, story: memoryStory.trim(), photoPath, photoUrl, rating: memoryRating, visitedOn: memoryVisitedOn, sharedWithFollowers: false }, ...current]);
+      setShowMemoryComposer(false);
+      setCompletionMessage('Memory saved! +50 points earned. Your scratch reward is waiting in Memories.');
+    } catch (error) { setCompletionMessage(error instanceof Error ? error.message : 'Could not save your memory. Please try again.'); }
+    finally { setCompletingActivity(false); }
+  }
+
   async function returnSelectedMemoryToList() {
     if (!supabase || !selectedActivity) return;
     setCompletingActivity(true);
