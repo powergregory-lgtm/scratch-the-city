@@ -249,6 +249,7 @@ export default function App() {
   const [memoryRating, setMemoryRating] = useState<number | null>(null);
   const [memoryVisitedOn, setMemoryVisitedOn] = useState(new Date().toISOString().slice(0, 10));
   const [memoryPhoto, setMemoryPhoto] = useState<ImagePicker.ImagePickerAsset | null>(null);
+  const [shareCompletionToCommunity, setShareCompletionToCommunity] = useState(false);
   const [totalPoints, setTotalPoints] = useState(0);
   const [pointHistory, setPointHistory] = useState<PointTransaction[]>([]);
   const [completedCount, setCompletedCount] = useState(0);
@@ -1294,12 +1295,26 @@ export default function App() {
       if (result.already_completed) { setCompletionMessage('This experience is already in your Memories.'); return; }
       const journalUpdate = await supabase.from('completions').update({ story: memoryStory.trim() || null, photo_path: photoPath, rating: memoryRating, visited_on: memoryVisitedOn, shared_with_followers: false }).eq('user_id', session.user.id).eq('activity_id', selectedActivity.id);
       if (journalUpdate.error) throw journalUpdate.error;
+      if (shareCompletionToCommunity) {
+        const { error: postError } = await supabase.from('community_posts').insert({
+          author_id: session.user.id,
+          post_type: 'completed_experience',
+          title: selectedActivity.title,
+          body: memoryStory.trim() || `I completed ${selectedActivity.title} in ${selectedActivity.cityName}, ${selectedActivity.country}.`,
+          image_path: photoPath,
+          activity_id: selectedActivity.id,
+          city_id: selectedActivity.cityId,
+          visibility: 'public',
+        });
+        if (postError) throw new Error(`Your memory was saved, but the Community post could not be published: ${postError.message}`);
+      }
       let photoUrl: string | null = null;
       if (photoPath) { const signed = await supabase.storage.from('memory-photos').createSignedUrl(photoPath, 3600); photoUrl = signed.data?.signedUrl || null; }
       setSavedActivities((current) => current.filter((item) => item.id !== selectedActivity.id));
       setCompletedActivities((current) => current.some((item) => item.id === selectedActivity.id) ? current : [{ ...selectedActivity, rewardPoints: result.reward_points || 10, story: memoryStory.trim(), photoPath, photoUrl, rating: memoryRating, visitedOn: memoryVisitedOn, sharedWithFollowers: false }, ...current]);
       setShowMemoryComposer(false);
-      setCompletionMessage('Memory saved! +50 points earned. Your scratch reward is waiting in Memories.');
+      setShareCompletionToCommunity(false);
+      setCompletionMessage(shareCompletionToCommunity ? 'Memory saved and shared with the Community! +50 points earned. Your scratch reward is waiting in Memories.' : 'Memory saved! +50 points earned. Your scratch reward is waiting in Memories.');
     } catch (error) { setCompletionMessage(error instanceof Error ? error.message : 'Could not save your memory. Please try again.'); }
     finally { setCompletingActivity(false); }
   }
@@ -1815,12 +1830,16 @@ export default function App() {
               <TouchableOpacity style={[s.cta, s.saveButton, savingActivity && s.disabled]} onPress={saveSelectedActivity} disabled={savingActivity || saveMessage === 'Saved to My Lists!'}>
                 {savingActivity ? <ActivityIndicator color="#241F1B" /> : <Text style={s.ctaText}>{saveMessage === 'Saved to My Lists!' ? '✓ Saved to My Lists' : '♡  Save to My Lists'}</Text>}
               </TouchableOpacity>
-              {!showMemoryComposer ? <TouchableOpacity style={[s.cta, s.saveButton]} onPress={() => { setMemoryStory(''); setMemoryRating(null); setMemoryVisitedOn(new Date().toISOString().slice(0, 10)); setMemoryPhoto(null); setShowMemoryComposer(true); }}><Text style={s.ctaText}>✓  I've completed this · Create memory</Text></TouchableOpacity> : <View style={s.memoryComposer}>
+              {!showMemoryComposer ? <TouchableOpacity style={[s.cta, s.saveButton]} onPress={() => { setMemoryStory(''); setMemoryRating(null); setMemoryVisitedOn(new Date().toISOString().slice(0, 10)); setMemoryPhoto(null); setShareCompletionToCommunity(false); setShowMemoryComposer(true); }}><Text style={s.ctaText}>✓  I've completed this · Create memory</Text></TouchableOpacity> : <View style={s.memoryComposer}>
                 <Text style={s.sectionTitle}>Capture the moment</Text><Text style={s.sub}>Add a photo and a few words to remember this experience.</Text>
                 <TouchableOpacity style={s.photoPicker} onPress={chooseMemoryPhoto}>{memoryPhoto ? <Image source={{ uri: memoryPhoto.uri }} style={s.photoPreview} /> : <Text style={s.photoPickerText}>＋  Add a photo</Text>}</TouchableOpacity>
                 <TextInput style={[s.input, s.storyInput]} multiline value={memoryStory} onChangeText={setMemoryStory} placeholder="What made this experience special?" placeholderTextColor="#999" />
                 <Text style={s.memoryFieldLabel}>Rate this experience</Text><View style={s.ratingRow}>{[1,2,3,4,5].map((rating) => <TouchableOpacity key={rating} onPress={() => setMemoryRating(rating)}><Text style={[s.ratingStar, memoryRating === rating && s.ratingStarSelected]}>★</Text></TouchableOpacity>)}</View>
                 <Text style={s.memoryFieldLabel}>Date visited (YYYY-MM-DD)</Text><TextInput style={s.input} value={memoryVisitedOn} onChangeText={setMemoryVisitedOn} placeholder="2026-12-28" />
+                <TouchableOpacity style={{flexDirection:'row',alignItems:'center',gap:10,marginTop:18,padding:12,backgroundColor:'#F3F7F2',borderRadius:12,borderWidth:1,borderColor:'#DCE8DC'}} onPress={() => setShareCompletionToCommunity((value) => !value)}>
+                  <View style={{width:22,height:22,borderRadius:6,borderWidth:1.5,borderColor:shareCompletionToCommunity ? '#397454' : '#B9B7AD',backgroundColor:shareCompletionToCommunity ? '#397454' : '#FFF',alignItems:'center',justifyContent:'center'}}><Text style={{color:'#FFF',fontWeight:'900'}}>{shareCompletionToCommunity ? '✓' : ''}</Text></View>
+                  <View style={{flex:1}}><Text style={s.activityTitle}>Share with the Community</Text><Text style={s.sub}>Use this photo and story to create an “I've done this” post. Optional — your memory stays private unless you choose to share.</Text></View>
+                </TouchableOpacity>
                 <TouchableOpacity style={[s.cta, s.saveButton, completingActivity && s.disabled]} onPress={completeSelectedActivity} disabled={completingActivity}>{completingActivity ? <ActivityIndicator color="#241F1B" /> : <Text style={s.ctaText}>Save memory · Earn 50 points</Text>}</TouchableOpacity>
                 <TouchableOpacity style={s.cancelComposer} onPress={() => setShowMemoryComposer(false)}><Text style={s.secondaryButtonText}>Cancel</Text></TouchableOpacity>
               </View>}
