@@ -54,7 +54,9 @@ revoke all on function public.is_travel_plan_member(uuid) from public;
 grant execute on function public.is_travel_plan_owner(uuid) to authenticated;
 grant execute on function public.is_travel_plan_member(uuid) to authenticated;
 
-grant select, insert, update, delete on public.travel_plan_members to authenticated;
+grant select, insert, delete on public.travel_plan_members to authenticated;
+revoke update on public.travel_plan_members from authenticated;
+grant update (status, accepted_at) on public.travel_plan_members to authenticated;
 
 create policy "Plan owners and invited users can view memberships"
   on public.travel_plan_members for select to authenticated
