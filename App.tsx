@@ -743,7 +743,7 @@ export default function App() {
   }
 
   async function removeTravelPlanItem(itemId: string) {
-    if (!supabase || !activeTravelPlan) return;
+    if (!supabase || !activeTravelPlan || activeTravelPlan.owner_id !== session?.user?.id) return;
     const { error } = await supabase.from('travel_plan_activities').delete().eq('id', itemId).eq('plan_id', activeTravelPlan.id);
     if (error) { setTravelPlansError(error.message); return; }
     setTravelPlanItems((items) => items.filter((item) => item.id !== itemId));
@@ -751,6 +751,7 @@ export default function App() {
   }
 
   function confirmRemoveTravelPlanItem(itemId: string, title: string) {
+    if (!activeTravelPlan || activeTravelPlan.owner_id !== session?.user?.id) return;
     const message = `“${title}” will be removed from this Travel Plan, but it will remain in My Ideas.`;
     if (Platform.OS === 'web') {
       if (typeof window !== 'undefined' && window.confirm(`Remove from this trip?\\n\\n${message}`)) {
@@ -2075,7 +2076,7 @@ export default function App() {
                             <Text style={s.travelPlanLinkedTitle}>{activity.title}</Text>
                             <Text style={s.sub}>{activity.cityName} · {activity.country}</Text>
                           </View>
-                          <TouchableOpacity onPress={() => confirmRemoveTravelPlanItem(item.id, activity.title)} style={{padding:7}}><Text style={{fontSize:11,color:'#A45F48',fontWeight:'900'}}>Remove</Text></TouchableOpacity><Text style={s.travelPlanLinkedCheck}>✓</Text>
+                          {activeTravelPlan.owner_id === session?.user?.id && <TouchableOpacity onPress={() => confirmRemoveTravelPlanItem(item.id, activity.title)} style={{padding:7}}><Text style={{fontSize:11,color:'#A45F48',fontWeight:'900'}}>Remove</Text></TouchableOpacity>}<Text style={s.travelPlanLinkedCheck}>✓</Text>
                         </View>
                         <View style={{marginTop:9,flexDirection:'row',alignItems:'center',gap:8,flexWrap:'wrap'}}>
                           <TouchableOpacity onPress={() => {
