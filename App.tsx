@@ -1915,9 +1915,12 @@ export default function App() {
                          const area = travelPlanAreas.find((entry) => entry.id === item.area_id);
                          const dragResponder = PanResponder.create({
                            onStartShouldSetPanResponder: () => false,
+                           onPanResponderGrant: () => setDraggingTravelPlanItemId(item.id),
+                           onPanResponderTerminate: () => setDraggingTravelPlanItemId(null),
                            onMoveShouldSetPanResponder: (_event, gesture) => Math.abs(gesture.dy) > 8 && Math.abs(gesture.dy) > Math.abs(gesture.dx),
                            onPanResponderRelease: (_event, gesture) => {
                              const offset = Math.round(gesture.dy / 76);
+                             setDraggingTravelPlanItemId(null);
                              if (offset !== 0) void moveTravelPlanItem(item.id, offset);
                            }
                          });
