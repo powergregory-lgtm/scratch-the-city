@@ -23,7 +23,8 @@ fi
 
 # Check the CLI before requesting a password.
 npx --yes supabase@latest --version
-echo "In Supabase, open Connect and copy the Session pooler URI (port 5432)."
+echo "In Supabase, open Connect and copy a database URI (shared pooler or direct)."
+echo "A shared pooler Transaction mode URI will use the same host in Session mode on port 5432."
 echo "Leave its [YOUR-PASSWORD] or [YOUR-DATABASE-PASSWORD] placeholder intact."
 read -r -s -p "Paste the connection URI template (hidden): " URI_TEMPLATE
 printf '\n'
@@ -43,19 +44,38 @@ template, password = sys.stdin.read().split("\n", 1)
 markers = ("[YOUR-PASSWORD]", "[YOUR-DATABASE-PASSWORD]")
 marker = next((m for m in markers if m in template), None)
 if marker is None:
-    sys.exit("Use the Session pooler URI with its database password placeholder intact.")
+    sys.exit("Use a Supabase database URI with its database password placeholder intact.")
 uri = template.replace(marker, quote(password, safe=""), 1)
 try:
     parts = urlsplit(uri)
-    if (parts.scheme not in ("postgresql", "postgres") or
-        not (parts.hostname or "").endswith(".pooler.supabase.com") or
-        parts.port != 5432 or not parts.username or parts.password is None):
-        sys.exit("Please use the Supabase Session pooler URI on port 5432.")
-    params = [(k,v) for k,v in parse_qsl(parts.query, keep_blank_values=True) if k != "sslmode"]
+    host = parts.hostname or ""
+    port = parts.port or 5432
+    if parts.scheme not in ("postgresql", "postgres") or not parts.username or parts.password is None:
+        sys.exit("Please use a Supabase PostgreSQL database URI.")
+    shared_pooler = host.endswith(".pooler.supabase.com")
+    direct = host.startswith("db.") and host.endswith(".supabase.co")
+    netloc = parts.netloc
+    if shared_pooler and port in (5432, 6543):
+        if port == 6543:
+            # Supabase shared pooler transaction and session modes use the
+            # same host and credentials, distinguished by port. Backups use
+            # session mode; never run this dump through transaction mode.
+            userinfo, separator, _hostport = parts.netloc.rpartition("@")
+            if not separator:
+                sys.exit("The shared pooler URI must contain database credentials.")
+            netloc = f"{userinfo}@{host}:5432"
+            print("Using shared pooler session mode on port 5432 for the backup.", file=sys.stderr)
+    elif direct and port == 5432:
+        print("Using a direct connection; it may need IPv6 from Codespaces.", file=sys.stderr)
+    else:
+        sys.exit("Use a Supabase shared pooler URI (5432/6543) or direct connection (5432).")
+    # The transaction-pooler setting must not be retained when using session
+    # mode. Require SSL and preserve other supplied connection parameters.
+    params = [(k,v) for k,v in parse_qsl(parts.query, keep_blank_values=True) if k.lower() not in ("sslmode", "pgbouncer")]
     params.append(("sslmode", "require"))
-    sys.stdout.write(urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(params), parts.fragment)))
+    sys.stdout.write(urlunsplit((parts.scheme, netloc, parts.path, urlencode(params), parts.fragment)))
 except ValueError:
-    sys.exit("The connection URI is invalid; copy a new Session pooler template.")
+    sys.exit("The connection URI is invalid; copy a new database URI template.")
 ')"
 unset URI_TEMPLATE DB_PASSWORD
 trap 'unset DB_URL' EXIT
