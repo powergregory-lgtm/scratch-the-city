@@ -10,7 +10,7 @@ type AuthMode = 'signIn' | 'signUp';
 type City = { id: string; name: string; country: string; slug: string; activityCount: number };
 type Activity = { id: string; cityId: string; title: string; description: string | null; category: string | null; estimated_minutes: number | null; cityName: string; country: string; revealedAt?: string | null; rewardPoints?: number; rewardRevealedAt?: string | null; story?: string | null; photoPath?: string | null; photoUrl?: string | null; rating?: number | null; visitedOn?: string | null; sharedWithFollowers?: boolean; publicationStatus?: 'draft' | 'published' | 'archived' };
 type CommunityPost = { id: string; authorId: string; authorName: string; username: string | null; avatarUrl: string | null; postType: 'completed_experience' | 'upcoming_adventure' | 'discovery' | 'recommendation' | 'travel_story' | 'inspired_by'; title: string | null; body: string; imageUrl: string | null; visibility: 'public' | 'followers' | 'private'; createdAt: string; likesCount: number; likedByMe: boolean; commentsCount: number; linkedActivity: Activity | null };
-type LinkedExperienceDraft = { authorId: string; activity: Activity; body: string; postType: CommunityPost['postType']; visibility: CommunityPost['visibility'] };
+type LinkedExperienceDraft = { authorId: string; activity: Activity; body: string; postType: CommunityPost['postType']; visibility: CommunityPost['visibility']; photo: ImagePicker.ImagePickerAsset | null };
 type CommunityComment = { id: string; authorId: string; authorName: string; username: string | null; body: string; createdAt: string; updatedAt: string; deletedAt: string | null };
 type PublicProfile = { id: string; display_name: string | null; username: string | null; bio: string | null; avatar_path: string | null; avatarUrl?: string | null; followers: number; followingCount: number; following: boolean };
 type ProfileConnection = { id: string; display_name: string | null; username: string | null; bio: string | null };
@@ -43,6 +43,37 @@ const cityVisuals: Record<string, { icon: string; color: string }> = {
   marrakech: { icon: '🕌', color: '#F4E4D7' }, 'rio-de-janeiro': { icon: '🌴', color: '#E6EFE1' },
 };
 const exploreCategories = ['All', 'Food & Drink', 'Culture', 'Outdoors', 'Adventure', 'Views', 'Neighbourhoods'];
+const COMMUNITY_PHOTO_LIMIT = 10 * 1024 * 1024;
+
+// Match the existing private bucket's allowed formats and limit against the actual bytes.
+function communityPhotoFormat(bytes: Uint8Array): { extension: string; contentType: string } {
+  if (bytes.length > COMMUNITY_PHOTO_LIMIT) throw new Error('Choose a photo smaller than 10 MB.');
+  if (bytes.length >= 3 && bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) return { extension: 'jpg', contentType: 'image/jpeg' };
+  if (bytes.length >= 8 && [137,80,78,71,13,10,26,10].every((value,index) => bytes[index] === value)) return { extension: 'png', contentType: 'image/png' };
+  if (bytes.length >= 12 && [82,73,70,70].every((value,index) => bytes[index] === value) && [87,69,66,80].every((value,index) => bytes[index + 8] === value)) return { extension: 'webp', contentType: 'image/webp' };
+  throw new Error('Please choose a JPG, PNG or WebP photo.');
+}
+
+async function uploadCommunityPhoto(client: NonNullable<typeof supabase>, userId: string, photo: ImagePicker.ImagePickerAsset, isCurrentUser: () => boolean) {
+  if (photo.fileSize && photo.fileSize > COMMUNITY_PHOTO_LIMIT) throw new Error('Choose a photo smaller than 10 MB.');
+  const buffer = await fetch(photo.uri).then((response) => response.arrayBuffer());
+  const format = communityPhotoFormat(new Uint8Array(buffer));
+  if (!isCurrentUser()) throw new Error('Your account changed. Please choose the photo again.');
+  // A distinct owner-scoped folder prevents the Community read rule from exposing journal photos.
+  const path = `${userId}/community/${Date.now()}-${Math.random().toString(36).slice(2,12)}.${format.extension}`;
+  const { error } = await client.storage.from('memory-photos').upload(path, buffer, { contentType: format.contentType, upsert: false });
+  if (error) throw error;
+  return path;
+}
+
+// Clean up after a definitive database rejection, not an ambiguous network error.
+async function cleanupRejectedCommunityPhoto(client: NonNullable<typeof supabase>, path: string | null, error: unknown, isCurrentUser: () => boolean) {
+  if (!path || !isCurrentUser() || !error || typeof error !== 'object' || !('code' in error) || typeof error.code !== 'string' || !/^(22|23|42)[0-9A-Z]{3}$/.test(error.code)) return;
+  try {
+    const result = await client.storage.from('memory-photos').remove([path]);
+    if (result.error) console.warn('Could not remove rejected Community photo:', result.error.message);
+  } catch (cleanupError) { console.warn('Could not remove rejected Community photo:', cleanupError); }
+}
 
 // Publication is the availability gate. Never infer links from story titles or personal side quests.
 function linkedCatalogueActivityId(row: { activity_id?: string | null; personal_experience_id?: string | null }): string | null {
@@ -170,6 +201,11 @@ export default function App() {
   const [newCommunityPostBody, setNewCommunityPostBody] = useState('');
   const [newCommunityPostVisibility, setNewCommunityPostVisibility] = useState<'public' | 'followers' | 'private'>('public');
   const [creatingCommunityPost, setCreatingCommunityPost] = useState(false);
+  const creatingCommunityPostRef = useRef(false);
+  const [newCommunityPostPhoto, setNewCommunityPostPhoto] = useState<{ ownerId: string; asset: ImagePicker.ImagePickerAsset } | null>(null);
+  const [communityComposerError, setCommunityComposerError] = useState('');
+  const [choosingCommunityPhoto, setChoosingCommunityPhoto] = useState(false);
+  const communityPhotoPickerRef = useRef(false);
   const [linkedExperienceDraft, setLinkedExperienceDraft] = useState<LinkedExperienceDraft | null>(null);
   const [linkedShareMessage, setLinkedShareMessage] = useState<{ authorId: string; activityId: string; message: string; success: boolean } | null>(null);
   const [sharingLinkedExperience, setSharingLinkedExperience] = useState(false);
@@ -223,8 +259,15 @@ export default function App() {
   const currentUserId = session?.user.id ?? null;
   const currentUserIdRef = useRef(currentUserId);
   currentUserIdRef.current = currentUserId;
+  const generalCommunityPhoto = newCommunityPostPhoto?.ownerId === currentUserId ? newCommunityPostPhoto?.asset ?? null : null;
   const savedListReady = currentUserId !== null && savedListOwner === currentUserId;
   const savedActivityIds = useMemo(() => new Set(savedListReady ? savedActivities.map((activity) => activity.id) : []), [savedActivities, savedListReady]);
+  // Clear unsent drafts on account changes, not ordinary tab navigation.
+  useEffect(() => {
+    setNewCommunityPostTitle(''); setNewCommunityPostBody(''); setNewCommunityPostType('travel_story');
+    setNewCommunityPostVisibility('public'); setNewCommunityPostPhoto(null); setCommunityComposerError('');
+    setLinkedExperienceDraft(null); setLinkedShareMessage(null);
+  }, [currentUserId]);
   const [myListSection, setMyListSection] = useState<'ideas' | 'plans'>('ideas');
   const [travelPlans, setTravelPlans] = useState<TravelPlan[]>([]);
   const [travelPlanRefresh, setTravelPlanRefresh] = useState(0);
@@ -1440,30 +1483,92 @@ export default function App() {
     }
   }
 
-  async function createCommunityPost() {
-    if (!supabase || !session?.user || !newCommunityPostBody.trim() || creatingCommunityPost) return;
-    setCreatingCommunityPost(true);
-    setFeedError('');
+  async function chooseCommunityPhoto(activityId?: string) {
+    const userId = currentUserId;
+    if (!userId || communityPhotoPickerRef.current || creatingCommunityPostRef.current || linkedSharePendingRef.current) return;
+    if (activityId && (!linkedExperienceDraft || linkedExperienceDraft.authorId !== userId || linkedExperienceDraft.activity.id !== activityId)) return;
+    const showError = (message: string) => {
+      if (currentUserIdRef.current !== userId) return;
+      if (activityId) setLinkedShareMessage(message ? { authorId: userId, activityId, message, success: false } : null);
+      else setCommunityComposerError(message);
+    };
+    communityPhotoPickerRef.current = true;
+    setChoosingCommunityPhoto(true);
+    showError('');
     try {
-      const { error } = await supabase.from('community_posts').insert({
-        author_id: session.user.id,
+      const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: false, quality: 0.8 });
+      if (result.canceled || !result.assets.length || currentUserIdRef.current !== userId) return;
+      const photo = result.assets[0];
+      if (photo.fileSize && photo.fileSize > COMMUNITY_PHOTO_LIMIT) throw new Error('Choose a photo smaller than 10 MB.');
+      if (photo.mimeType && !['image/jpeg','image/png','image/webp'].includes(photo.mimeType.toLowerCase())) throw new Error('Please choose a JPG, PNG or WebP photo.');
+      if (activityId) {
+        setLinkedExperienceDraft((current) => current && current.authorId === userId && current.activity.id === activityId ? {...current,photo} : current);
+      } else {
+        setNewCommunityPostPhoto({ ownerId: userId, asset: photo });
+      }
+    } catch (error) {
+      showError(error instanceof Error ? error.message : 'Could not open your photo library. Please try again.');
+    } finally {
+      communityPhotoPickerRef.current = false;
+      setChoosingCommunityPhoto(false);
+    }
+  }
+
+  function renderCommunityPhotoPicker(photo: ImagePicker.ImagePickerAsset | null, busy: boolean, choose: () => void, remove: () => void) {
+    const disabled = busy || choosingCommunityPhoto;
+    return <View style={{marginTop:12}}>
+      {photo ? <>
+        <Image source={{uri:photo.uri}} style={s.communityPhotoPreview} resizeMode="contain" accessibilityLabel="Selected post photo" />
+        <View style={{flexDirection:'row',gap:12,marginTop:7}}>
+          <TouchableOpacity accessibilityRole="button" disabled={disabled} onPress={choose} style={{paddingVertical:8,opacity:disabled?0.5:1}}><Text style={s.seeAll}>Replace photo</Text></TouchableOpacity>
+          <TouchableOpacity accessibilityRole="button" disabled={disabled} onPress={remove} style={{paddingVertical:8,opacity:disabled?0.5:1}}><Text style={{fontSize:11,fontWeight:'800',color:'#A45F48'}}>Remove photo</Text></TouchableOpacity>
+        </View>
+      </> : <TouchableOpacity accessibilityRole="button" disabled={disabled} onPress={choose} style={[s.photoPicker,{height:80,marginTop:0,opacity:disabled?0.5:1}]}>
+        <Text style={s.photoPickerText}>{choosingCommunityPhoto?'Opening photos…':'＋  Add a photo (optional)'}</Text>
+      </TouchableOpacity>}
+    </View>;
+  }
+
+  async function createCommunityPost() {
+    const userId = currentUserId;
+    if (!supabase || !userId || !newCommunityPostBody.trim() || creatingCommunityPostRef.current || communityPhotoPickerRef.current) return;
+    const client = supabase;
+    const isCurrentUser = () => currentUserIdRef.current === userId;
+    const photo = generalCommunityPhoto;
+    creatingCommunityPostRef.current = true;
+    setCreatingCommunityPost(true);
+    setCommunityComposerError('');
+    let imagePath: string | null = null;
+    try {
+      if (photo) imagePath = await uploadCommunityPhoto(client,userId,photo,isCurrentUser);
+      if (!isCurrentUser()) return;
+      const { error } = await client.from('community_posts').insert({
+        author_id: userId,
         post_type: newCommunityPostType,
         title: newCommunityPostTitle.trim() || null,
         body: newCommunityPostBody.trim(),
         visibility: newCommunityPostVisibility,
+        image_path: imagePath,
         activity_id: null,
         city_id: null,
         personal_experience_id: null,
       });
       if (error) throw error;
+      if (!isCurrentUser()) return;
       setNewCommunityPostTitle('');
       setNewCommunityPostBody('');
+      setNewCommunityPostPhoto(null);
       setNewCommunityPostType('travel_story');
       setNewCommunityPostVisibility('public');
       setCommunityFeedRefresh((value) => value + 1);
     } catch (error) {
-      setFeedError(error instanceof Error ? error.message : 'Could not publish your post. Please try again.');
+      await cleanupRejectedCommunityPhoto(client,imagePath,error,isCurrentUser);
+      if (isCurrentUser()) {
+        const message = error && typeof error === 'object' && 'message' in error && typeof error.message === 'string' ? error.message : 'Could not publish your post. Please try again.';
+        setCommunityComposerError(message);
+      }
     } finally {
+      creatingCommunityPostRef.current = false;
       setCreatingCommunityPost(false);
     }
   }
@@ -1473,7 +1578,7 @@ export default function App() {
     if (!currentUserId || linkedSharePendingRef.current || activity.publicationStatus !== 'published') return;
     setLinkedShareMessage(null);
     setLinkedExperienceDraft({
-      authorId: currentUserId, activity, body: '',
+      authorId: currentUserId, activity, body: '', photo: null,
       postType: completed ? 'completed_experience' : savedActivityIds.has(activity.id) ? 'upcoming_adventure' : 'discovery',
       visibility: profilePublic ? 'public' : 'private',
     });
@@ -1482,7 +1587,7 @@ export default function App() {
   async function publishLinkedExperience() {
     const draft = linkedExperienceDraft;
     const userId = currentUserId;
-    if (!supabase || !userId || !draft || draft.authorId !== userId || !draft.body.trim() || linkedSharePendingRef.current) return;
+    if (!supabase || !userId || !draft || draft.authorId !== userId || !draft.body.trim() || linkedSharePendingRef.current || communityPhotoPickerRef.current) return;
     if (draft.visibility !== 'private' && !profilePublic) {
       setLinkedShareMessage({ authorId: userId, activityId: draft.activity.id, message: 'Make your profile public in Profile settings before sharing with other explorers.', success: false });
       return;
@@ -1491,19 +1596,24 @@ export default function App() {
     linkedSharePendingRef.current = true;
     setSharingLinkedExperience(true);
     setLinkedShareMessage(null);
+    const isCurrentUser = () => currentUserIdRef.current === userId;
+    let imagePath: string | null = null;
     try {
       // Read the current canonical city and title; the database also guards new references.
       const { data: canonical, error: canonicalError } = await client.from('activities')
         .select('id,title,city_id').eq('id', draft.activity.id).eq('publication_status', 'published').maybeSingle();
       if (canonicalError) throw canonicalError;
       if (!canonical) throw new Error('This experience is no longer available to share from the catalogue.');
-      if (currentUserIdRef.current !== userId) return;
+      if (!isCurrentUser()) return;
+      if (draft.photo) imagePath = await uploadCommunityPhoto(client,userId,draft.photo,isCurrentUser);
+      if (!isCurrentUser()) return;
       const { error } = await client.from('community_posts').insert({
         author_id: userId,
         post_type: draft.postType,
         title: canonical.title,
         body: draft.body.trim(),
         visibility: draft.visibility,
+        image_path: imagePath,
         activity_id: canonical.id,
         city_id: canonical.city_id,
         personal_experience_id: null,
@@ -1514,6 +1624,7 @@ export default function App() {
       setLinkedShareMessage({ authorId: userId, activityId: draft.activity.id, message: draft.visibility === 'private' ? 'Your private post has been saved.' : 'Your post has been shared with its catalogue experience.', success: true });
       setCommunityFeedRefresh((value) => value + 1);
     } catch (error) {
+      await cleanupRejectedCommunityPhoto(client,imagePath,error,isCurrentUser);
       if (currentUserIdRef.current === userId) {
         const message = error && typeof error === 'object' && 'message' in error && typeof error.message === 'string' ? error.message : 'Could not share this experience. Please try again.';
         setLinkedShareMessage({ authorId: userId, activityId: draft.activity.id, message, success: false });
@@ -1545,7 +1656,8 @@ export default function App() {
           </TouchableOpacity>)}
         </View>}
         <TextInput style={[s.input,{minHeight:104,textAlignVertical:'top',marginTop:12}]} value={draft.body} editable={!sharingLinkedExperience} onChangeText={(body) => setLinkedExperienceDraft((current) => current ? {...current,body} : current)} placeholder="What would you like to share about this experience?" placeholderTextColor="#969991" multiline maxLength={3000} />
-        <Text style={s.tag}>WHO CAN SEE THIS?</Text>
+        {renderCommunityPhotoPicker(draft.photo, sharingLinkedExperience, () => void chooseCommunityPhoto(activity.id), () => {setLinkedExperienceDraft((current) => current ? {...current,photo:null} : current);setLinkedShareMessage(null);})}
+        <Text style={[s.tag,{marginTop:12}]}>WHO CAN SEE THIS?</Text>
         <View style={{flexDirection:'row',gap:7,marginTop:8}}>
           {(['public','followers','private'] as const).map((value) => <TouchableOpacity key={value} disabled={sharingLinkedExperience || (!profilePublic && value !== 'private')} onPress={() => setLinkedExperienceDraft((current) => current ? {...current,visibility:value} : current)} style={{flex:1,alignItems:'center',paddingVertical:9,borderRadius:10,backgroundColor:draft.visibility===value?'#E8F0EC':'#F7F5F0',borderWidth:1,borderColor:draft.visibility===value?'#9BB7A8':'#EAE6DE',opacity:!profilePublic && value!=='private'?0.4:1}}>
             <Text style={{fontSize:10,fontWeight:'800',color:'#42584D'}}>{value==='public'?'Everyone':value==='followers'?'Followers':'Only me'}</Text>
@@ -1553,10 +1665,10 @@ export default function App() {
         </View>
         {!profilePublic && <Text style={s.sub}>Your profile is private. You can save a private post or make your profile public in Profile settings before sharing with others.</Text>}
         {status && !status.success && <Text style={s.catalogueError} accessibilityRole="alert">{status.message}</Text>}
-        <TouchableOpacity style={[s.cta,s.saveButton,(!draft.body.trim()||sharingLinkedExperience||(draft.visibility!=='private'&&!profilePublic))&&s.disabled]} disabled={!draft.body.trim()||sharingLinkedExperience||(draft.visibility!=='private'&&!profilePublic)} onPress={() => void publishLinkedExperience()}>
+        <TouchableOpacity style={[s.cta,s.saveButton,(!draft.body.trim()||sharingLinkedExperience||choosingCommunityPhoto||(draft.visibility!=='private'&&!profilePublic))&&s.disabled]} disabled={!draft.body.trim()||sharingLinkedExperience||choosingCommunityPhoto||(draft.visibility!=='private'&&!profilePublic)} onPress={() => void publishLinkedExperience()}>
           <Text style={s.ctaText}>{sharingLinkedExperience?'Publishing…':draft.visibility==='private'?'Save private post':'Share with the Community'}</Text>
         </TouchableOpacity>
-        <TouchableOpacity style={s.cancelComposer} disabled={sharingLinkedExperience} onPress={() => {setLinkedExperienceDraft(null);setLinkedShareMessage(null);}}><Text style={s.secondaryButtonText}>Cancel</Text></TouchableOpacity>
+        <TouchableOpacity style={s.cancelComposer} disabled={sharingLinkedExperience || choosingCommunityPhoto} onPress={() => {setLinkedExperienceDraft(null);setLinkedShareMessage(null);}}><Text style={s.secondaryButtonText}>Cancel</Text></TouchableOpacity>
       </View> : <>
         <TouchableOpacity style={[s.secondaryButton,sharingLinkedExperience&&s.disabled]} disabled={sharingLinkedExperience} onPress={() => startLinkedExperienceShare(canonical,completed)}><Text style={s.secondaryButtonText}>↗  Share experience to Community</Text></TouchableOpacity>
         {status?.success && <>
@@ -2581,19 +2693,21 @@ export default function App() {
                     ['discovery','My discovery'],
                     ['recommendation','A recommendation'],
                     ['inspired_by','Inspired by'],
-                  ] as [CommunityPost['postType'],string][]).map(([value,label]) => <TouchableOpacity key={value} onPress={() => setNewCommunityPostType(value)} style={{paddingHorizontal:10,paddingVertical:8,borderRadius:18,backgroundColor:newCommunityPostType===value?'#263B35':'#F4F1EB',borderWidth:1,borderColor:newCommunityPostType===value?'#263B35':'#EAE6DE'}}>
+                  ] as [CommunityPost['postType'],string][]).map(([value,label]) => <TouchableOpacity key={value} disabled={creatingCommunityPost} onPress={() => setNewCommunityPostType(value)} style={{paddingHorizontal:10,paddingVertical:8,borderRadius:18,backgroundColor:newCommunityPostType===value?'#263B35':'#F4F1EB',borderWidth:1,borderColor:newCommunityPostType===value?'#263B35':'#EAE6DE'}}>
                     <Text style={{fontSize:10,fontWeight:'700',color:newCommunityPostType===value?'#FFF9F1':'#656A62'}}>{label}</Text>
                   </TouchableOpacity>)}
                 </View>
-                <TextInput style={[s.input,{marginTop:13}]} value={newCommunityPostTitle} onChangeText={setNewCommunityPostTitle} placeholder="Give your post a title (optional)" placeholderTextColor="#969991" maxLength={100} />
-                <TextInput style={[s.input,{minHeight:104,textAlignVertical:'top',marginTop:9}]} value={newCommunityPostBody} onChangeText={setNewCommunityPostBody} placeholder="What's the story? Share the experience, the feeling or the tip…" placeholderTextColor="#969991" multiline maxLength={3000} />
-                <Text style={{color:'#898C85',fontSize:9,marginTop:7}}>WHO CAN SEE THIS?</Text>
+                <TextInput style={[s.input,{marginTop:13}]} value={newCommunityPostTitle} editable={!creatingCommunityPost} onChangeText={setNewCommunityPostTitle} placeholder="Give your post a title (optional)" placeholderTextColor="#969991" maxLength={100} />
+                <TextInput style={[s.input,{minHeight:104,textAlignVertical:'top',marginTop:9}]} value={newCommunityPostBody} editable={!creatingCommunityPost} onChangeText={setNewCommunityPostBody} placeholder="What's the story? Share the experience, the feeling or the tip…" placeholderTextColor="#969991" multiline maxLength={3000} />
+                {renderCommunityPhotoPicker(generalCommunityPhoto, creatingCommunityPost, () => void chooseCommunityPhoto(), () => {setNewCommunityPostPhoto(null);setCommunityComposerError('');})}
+                <Text style={{color:'#898C85',fontSize:9,marginTop:12}}>WHO CAN SEE THIS?</Text>
                 <View style={{flexDirection:'row',gap:7,marginTop:8}}>
-                  {(['public','followers','private'] as const).map((value) => <TouchableOpacity key={value} onPress={() => setNewCommunityPostVisibility(value)} style={{flex:1,alignItems:'center',paddingVertical:9,borderRadius:10,backgroundColor:newCommunityPostVisibility===value?'#E8F0EC':'#F7F5F0',borderWidth:1,borderColor:newCommunityPostVisibility===value?'#9BB7A8':'#EAE6DE'}}>
+                  {(['public','followers','private'] as const).map((value) => <TouchableOpacity key={value} disabled={creatingCommunityPost} onPress={() => setNewCommunityPostVisibility(value)} style={{flex:1,alignItems:'center',paddingVertical:9,borderRadius:10,backgroundColor:newCommunityPostVisibility===value?'#E8F0EC':'#F7F5F0',borderWidth:1,borderColor:newCommunityPostVisibility===value?'#9BB7A8':'#EAE6DE'}}>
                     <Text style={{fontSize:10,fontWeight:'800',color:'#42584D'}}>{value==='public'?'Everyone':value==='followers'?'Followers':'Only me'}</Text>
                   </TouchableOpacity>)}
                 </View>
-                <TouchableOpacity onPress={() => void createCommunityPost()} disabled={!newCommunityPostBody.trim() || creatingCommunityPost} style={{backgroundColor:'#C96E4F',borderRadius:12,paddingVertical:13,alignItems:'center',marginTop:13,opacity:!newCommunityPostBody.trim()||creatingCommunityPost?0.55:1}}>
+                {!!communityComposerError && <Text style={s.catalogueError} accessibilityRole="alert">{communityComposerError}</Text>}
+                <TouchableOpacity onPress={() => void createCommunityPost()} disabled={!newCommunityPostBody.trim() || creatingCommunityPost || choosingCommunityPhoto} style={{backgroundColor:'#C96E4F',borderRadius:12,paddingVertical:13,alignItems:'center',marginTop:13,opacity:!newCommunityPostBody.trim()||creatingCommunityPost||choosingCommunityPhoto?0.55:1}}>
                   <Text style={{color:'#FFF9F1',fontSize:12,fontWeight:'900'}}>{creatingCommunityPost?'Publishing…':'Share with the community'}</Text>
                 </TouchableOpacity>
               </View>
@@ -3394,6 +3508,7 @@ const s = StyleSheet.create({
   cityMeta:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',marginTop:10,paddingTop:8,borderTopWidth:1,borderTopColor:'#EEF0EC'},
   cityCount:{fontSize:9,color:'#4D91A5',fontWeight:'800'},cityArrow:{fontSize:16,color:'#D88968',fontWeight:'800'},
   activityDetailLink:{flex:1,flexDirection:'row',alignItems:'center',minWidth:0},
+  communityPhotoPreview:{width:'100%',height:180,borderRadius:12,backgroundColor:'#F4F1EB'},
   linkedExperienceCard:{backgroundColor:'#F8F6F0',borderWidth:1,borderColor:'#E6E0D4',borderRadius:12,padding:10,marginTop:12},
   linkedExperienceRow:{flexDirection:'row',alignItems:'center',gap:8},
   linkedExperienceHint:{color:'#6F786F',fontSize:10,fontWeight:'700',marginTop:5},
