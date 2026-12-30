@@ -10,6 +10,7 @@ type AuthMode = 'signIn' | 'signUp';
 type City = { id: string; name: string; country: string; slug: string; activityCount: number };
 type Activity = { id: string; cityId: string; title: string; description: string | null; category: string | null; estimated_minutes: number | null; cityName: string; country: string; revealedAt?: string | null; rewardPoints?: number; rewardRevealedAt?: string | null; story?: string | null; photoPath?: string | null; photoUrl?: string | null; rating?: number | null; visitedOn?: string | null; sharedWithFollowers?: boolean };
 type CommunityPost = { id: string; authorId: string; authorName: string; username: string | null; avatarUrl: string | null; postType: 'completed_experience' | 'upcoming_adventure' | 'discovery' | 'recommendation' | 'travel_story' | 'inspired_by'; title: string | null; body: string; imageUrl: string | null; visibility: 'public' | 'followers' | 'private'; createdAt: string; likesCount: number; likedByMe: boolean };
+type CommunityComment = { id: string; authorId: string; authorName: string; username: string | null; body: string; createdAt: string };
 type PublicProfile = { id: string; display_name: string | null; username: string | null; bio: string | null; avatar_path: string | null; avatarUrl?: string | null; followers: number; followingCount: number; following: boolean };
 type ProfileConnection = { id: string; display_name: string | null; username: string | null; bio: string | null };
 type Badge = { badge_key: string; name: string; description: string; icon: string; earned_at: string };
@@ -136,6 +137,11 @@ export default function App() {
   const [sendingMessage, setSendingMessage] = useState(false);
   const [communityFeed, setCommunityFeed] = useState<CommunityPost[]>([]);
   const [communityLikeBusyId, setCommunityLikeBusyId] = useState<string | null>(null);
+  const [expandedCommentsPostId, setExpandedCommentsPostId] = useState<string | null>(null);
+  const [communityComments, setCommunityComments] = useState<Record<string, CommunityComment[]>>({});
+  const [communityCommentsLoading, setCommunityCommentsLoading] = useState<string | null>(null);
+  const [communityCommentDraft, setCommunityCommentDraft] = useState('');
+  const [communityCommentBusy, setCommunityCommentBusy] = useState(false);
   const [communityFeedRefresh, setCommunityFeedRefresh] = useState(0);
   const [newCommunityPostType, setNewCommunityPostType] = useState<CommunityPost['postType']>('travel_story');
   const [newCommunityPostTitle, setNewCommunityPostTitle] = useState('');
@@ -1089,6 +1095,72 @@ export default function App() {
     loadExplorers().catch((error) => { if (active) { setCommunityError(error instanceof Error ? error.message : 'Could not load the community.'); setCommunityLoading(false); } });
     return () => { active = false; };
   }, [tab, session, communitySearch]);
+
+  async function loadCommunityComments(postId: string) {
+    if (!supabase) return;
+    setCommunityCommentsLoading(postId);
+    try {
+      const { data, error } = await supabase.from('community_post_comments')
+        .select('id, post_id, author_id, body, created_at')
+        .eq('post_id', postId)
+        .order('created_at', { ascending: true });
+      if (error) throw error;
+      const rows = data || [];
+      const ids = [...new Set(rows.map((row: any) => row.author_id))];
+      const profilesResult = ids.length
+        ? await supabase.from('profiles').select('id, display_name, username').in('id', ids)
+        : { data: [], error: null };
+      if (profilesResult.error) throw profilesResult.error;
+      const profiles = new Map((profilesResult.data || []).map((profile: any) => [profile.id, profile]));
+      setCommunityComments((current) => ({
+        ...current,
+        [postId]: rows.map((row: any) => {
+          const profile: any = profiles.get(row.author_id);
+          return {
+            id: row.id,
+            authorId: row.author_id,
+            authorName: profile?.display_name || profile?.username || 'Explorer',
+            username: profile?.username || null,
+            body: row.body,
+            createdAt: row.created_at,
+          };
+        }),
+      }));
+    } catch (error) {
+      Alert.alert('Could not load comments', error instanceof Error ? error.message : 'Please try again.');
+    } finally {
+      setCommunityCommentsLoading(null);
+    }
+  }
+
+  async function toggleCommunityComments(postId: string) {
+    if (expandedCommentsPostId === postId) {
+      setExpandedCommentsPostId(null);
+      return;
+    }
+    setExpandedCommentsPostId(postId);
+    setCommunityCommentDraft('');
+    await loadCommunityComments(postId);
+  }
+
+  async function submitCommunityComment(postId: string) {
+    if (!supabase || !session?.user || !communityCommentDraft.trim() || communityCommentBusy) return;
+    setCommunityCommentBusy(true);
+    try {
+      const { error } = await supabase.from('community_post_comments').insert({
+        post_id: postId,
+        author_id: session.user.id,
+        body: communityCommentDraft.trim(),
+      });
+      if (error) throw error;
+      setCommunityCommentDraft('');
+      await loadCommunityComments(postId);
+    } catch (error) {
+      Alert.alert('Could not add comment', error instanceof Error ? error.message : 'Please try again.');
+    } finally {
+      setCommunityCommentBusy(false);
+    }
+  }
 
   async function toggleCommunityPostLike(post: CommunityPost) {
     if (!supabase || !session?.user || communityLikeBusyId === post.id) return;
@@ -2108,7 +2180,23 @@ export default function App() {
                     <Text style={{fontSize:16,color:post.likedByMe?'#C96E4F':'#7A8179'}}>{post.likedByMe?'♥':'♡'}</Text>
                     <Text style={{fontSize:10,fontWeight:'800',color:post.likedByMe?'#C96E4F':'#68736F'}}>{communityLikeBusyId===post.id?'…':post.likesCount===1?'1 like':`${post.likesCount} likes`}</Text>
                   </TouchableOpacity>
+                  <TouchableOpacity onPress={() => void toggleCommunityComments(post.id)} style={{flexDirection:'row',alignItems:'center',gap:6,paddingVertical:4}}>
+                    <Text style={{fontSize:14,color:expandedCommentsPostId===post.id?'#C96E4F':'#7A8179'}}>▢</Text>
+                    <Text style={{fontSize:10,fontWeight:'800',color:expandedCommentsPostId===post.id?'#C96E4F':'#68736F'}}>{expandedCommentsPostId===post.id?'Hide comments':'Comments'}{communityComments[post.id]?.length ? ` · ${communityComments[post.id].length}` : ''}</Text>
+                  </TouchableOpacity>
                 </View>
+                {expandedCommentsPostId===post.id && <View style={{backgroundColor:'#F8F7F3',borderRadius:12,padding:11,marginTop:8}}>
+                  {communityCommentsLoading===post.id ? <ActivityIndicator color="#C96E4F" /> : (communityComments[post.id] || []).length===0 ? <Text style={{fontSize:10,color:'#7A8179',marginBottom:9}}>Be the first to leave a comment.</Text> : (communityComments[post.id] || []).map((comment) => <View key={comment.id} style={{marginBottom:10}}>
+                    <Text style={{fontSize:10,fontWeight:'900',color:'#263B35'}}>{comment.authorName}{comment.username?'  @'+comment.username:''}</Text>
+                    <Text style={{fontSize:11,lineHeight:16,color:'#555A53',marginTop:2}}>{comment.body}</Text>
+                  </View>)}
+                  <View style={{flexDirection:'row',alignItems:'center',gap:7,marginTop:4}}>
+                    <TextInput value={communityCommentDraft} onChangeText={setCommunityCommentDraft} placeholder="Write a comment…" placeholderTextColor="#969991" maxLength={1000} style={[s.input,{flex:1,minHeight:39,paddingVertical:9,marginBottom:0,fontSize:11}]} />
+                    <TouchableOpacity onPress={() => void submitCommunityComment(post.id)} disabled={!communityCommentDraft.trim() || communityCommentBusy} style={{backgroundColor:'#263B35',borderRadius:10,paddingHorizontal:12,paddingVertical:11,opacity:!communityCommentDraft.trim()||communityCommentBusy?0.5:1}}>
+                      <Text style={{fontSize:10,fontWeight:'900',color:'#FFF9F1'}}>{communityCommentBusy?'…':'Send'}</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>}
               </View>)}
             </View>
             <View style={{marginTop:24,marginBottom:8}}>
