@@ -9,7 +9,8 @@ type Explorer = { id: string; username: string | null; display_name: string | nu
 type AuthMode = 'signIn' | 'signUp';
 type City = { id: string; name: string; country: string; slug: string; activityCount: number };
 type Activity = { id: string; cityId: string; title: string; description: string | null; category: string | null; estimated_minutes: number | null; cityName: string; country: string; revealedAt?: string | null; rewardPoints?: number; rewardRevealedAt?: string | null; story?: string | null; photoPath?: string | null; photoUrl?: string | null; rating?: number | null; visitedOn?: string | null; sharedWithFollowers?: boolean; publicationStatus?: 'draft' | 'published' | 'archived' };
-type CommunityPost = { id: string; authorId: string; authorName: string; username: string | null; avatarUrl: string | null; postType: 'completed_experience' | 'upcoming_adventure' | 'discovery' | 'recommendation' | 'travel_story' | 'inspired_by'; title: string | null; body: string; imageUrl: string | null; visibility: 'public' | 'followers' | 'private'; createdAt: string; likesCount: number; likedByMe: boolean; commentsCount: number };
+type CommunityPost = { id: string; authorId: string; authorName: string; username: string | null; avatarUrl: string | null; postType: 'completed_experience' | 'upcoming_adventure' | 'discovery' | 'recommendation' | 'travel_story' | 'inspired_by'; title: string | null; body: string; imageUrl: string | null; visibility: 'public' | 'followers' | 'private'; createdAt: string; likesCount: number; likedByMe: boolean; commentsCount: number; linkedActivity: Activity | null };
+type LinkedExperienceDraft = { authorId: string; activity: Activity; body: string; postType: CommunityPost['postType']; visibility: CommunityPost['visibility'] };
 type CommunityComment = { id: string; authorId: string; authorName: string; username: string | null; body: string; createdAt: string; updatedAt: string; deletedAt: string | null };
 type PublicProfile = { id: string; display_name: string | null; username: string | null; bio: string | null; avatar_path: string | null; avatarUrl?: string | null; followers: number; followingCount: number; following: boolean };
 type ProfileConnection = { id: string; display_name: string | null; username: string | null; bio: string | null };
@@ -42,6 +43,11 @@ const cityVisuals: Record<string, { icon: string; color: string }> = {
   marrakech: { icon: '🕌', color: '#F4E4D7' }, 'rio-de-janeiro': { icon: '🌴', color: '#E6EFE1' },
 };
 const exploreCategories = ['All', 'Food & Drink', 'Culture', 'Outdoors', 'Adventure', 'Views', 'Neighbourhoods'];
+
+// Publication is the availability gate. Never infer links from story titles or personal side quests.
+function linkedCatalogueActivityId(row: { activity_id?: string | null; personal_experience_id?: string | null }): string | null {
+  return !row.personal_experience_id && typeof row.activity_id === 'string' && row.activity_id.length > 0 ? row.activity_id : null;
+}
 
 export default function App() {
   const [session, setSession] = useState<Session | null>(null);
@@ -164,6 +170,11 @@ export default function App() {
   const [newCommunityPostBody, setNewCommunityPostBody] = useState('');
   const [newCommunityPostVisibility, setNewCommunityPostVisibility] = useState<'public' | 'followers' | 'private'>('public');
   const [creatingCommunityPost, setCreatingCommunityPost] = useState(false);
+  const [linkedExperienceDraft, setLinkedExperienceDraft] = useState<LinkedExperienceDraft | null>(null);
+  const [linkedShareMessage, setLinkedShareMessage] = useState<{ authorId: string; activityId: string; message: string; success: boolean } | null>(null);
+  const [sharingLinkedExperience, setSharingLinkedExperience] = useState(false);
+  const linkedSharePendingRef = useRef(false);
+  const [feedLinkedError, setFeedLinkedError] = useState(false);
   const [feedLoading, setFeedLoading] = useState(false);
   const [feedError, setFeedError] = useState('');
   const [sharingMemoryId, setSharingMemoryId] = useState<string | null>(null);
@@ -477,7 +488,7 @@ export default function App() {
     setBucketPending(operation);
     setBucketError(null);
     if (fromDetail) setSaveMessage('');
-    else setAlleyAutoScroll(false);
+    else if (tab === 'Explore') setAlleyAutoScroll(false);
     try {
       let { data: list, error: listError } = await client
         .from('user_lists').select('id').eq('user_id', userId).eq('is_default', true).maybeSingle();
@@ -548,6 +559,32 @@ export default function App() {
 
   function renderBucketError(activity: Activity) {
     return bucketError?.userId === currentUserId && bucketError?.activityId === activity.id ? <Text style={s.catalogueError} accessibilityRole="alert">{bucketError.message}</Text> : null;
+  }
+
+  function renderLinkedCatalogueExperience(post: CommunityPost) {
+    const activity = post.linkedActivity;
+    if (!activity || activity.publicationStatus !== 'published') return null;
+    const saved = savedActivityIds.has(activity.id);
+    const completed = savedListReady && !saved && savedCompletionIds.includes(activity.id);
+    return <View style={s.linkedExperienceCard}>
+      <View style={s.linkedExperienceRow}>
+        <View style={{flex:1,minWidth:0}}>
+          <Text style={s.tag}>CATALOGUE EXPERIENCE</Text>
+          <Text style={s.activityTitle}>{activity.title}</Text>
+          <Text style={s.activityLocation}>{activity.cityName} · {activity.country}</Text>
+          <Text style={s.linkedExperienceHint}>{completed ? 'In your Memories' : saved ? 'Saved to My Ideas' : 'Save to My Ideas'}</Text>
+        </View>
+        {renderBucketButton(activity)}
+      </View>
+      {renderBucketError(activity)}
+    </View>;
+  }
+
+  function renderFeedLinkError() {
+    return feedLinkedError ? <View style={s.catalogueStatus}>
+      <Text style={s.sub}>Some linked experiences could not be loaded. Your Community posts are still available.</Text>
+      <TouchableOpacity onPress={() => setCommunityFeedRefresh((value) => value + 1)}><Text style={s.seeAll}>Try again</Text></TouchableOpacity>
+    </View> : null;
   }
 
   function renderSavedListError() {
@@ -1414,6 +1451,9 @@ export default function App() {
         title: newCommunityPostTitle.trim() || null,
         body: newCommunityPostBody.trim(),
         visibility: newCommunityPostVisibility,
+        activity_id: null,
+        city_id: null,
+        personal_experience_id: null,
       });
       if (error) throw error;
       setNewCommunityPostTitle('');
@@ -1428,15 +1468,115 @@ export default function App() {
     }
   }
 
+  // Keep contextual sharing separate from the general Community draft.
+  function startLinkedExperienceShare(activity: Activity, completed: boolean) {
+    if (!currentUserId || linkedSharePendingRef.current || activity.publicationStatus !== 'published') return;
+    setLinkedShareMessage(null);
+    setLinkedExperienceDraft({
+      authorId: currentUserId, activity, body: '',
+      postType: completed ? 'completed_experience' : savedActivityIds.has(activity.id) ? 'upcoming_adventure' : 'discovery',
+      visibility: profilePublic ? 'public' : 'private',
+    });
+  }
+
+  async function publishLinkedExperience() {
+    const draft = linkedExperienceDraft;
+    const userId = currentUserId;
+    if (!supabase || !userId || !draft || draft.authorId !== userId || !draft.body.trim() || linkedSharePendingRef.current) return;
+    if (draft.visibility !== 'private' && !profilePublic) {
+      setLinkedShareMessage({ authorId: userId, activityId: draft.activity.id, message: 'Make your profile public in Profile settings before sharing with other explorers.', success: false });
+      return;
+    }
+    const client = supabase;
+    linkedSharePendingRef.current = true;
+    setSharingLinkedExperience(true);
+    setLinkedShareMessage(null);
+    try {
+      // Read the current canonical city and title; the database also guards new references.
+      const { data: canonical, error: canonicalError } = await client.from('activities')
+        .select('id,title,city_id').eq('id', draft.activity.id).eq('publication_status', 'published').maybeSingle();
+      if (canonicalError) throw canonicalError;
+      if (!canonical) throw new Error('This experience is no longer available to share from the catalogue.');
+      if (currentUserIdRef.current !== userId) return;
+      const { error } = await client.from('community_posts').insert({
+        author_id: userId,
+        post_type: draft.postType,
+        title: canonical.title,
+        body: draft.body.trim(),
+        visibility: draft.visibility,
+        activity_id: canonical.id,
+        city_id: canonical.city_id,
+        personal_experience_id: null,
+      });
+      if (error) throw error;
+      if (currentUserIdRef.current !== userId) return;
+      setLinkedExperienceDraft(null);
+      setLinkedShareMessage({ authorId: userId, activityId: draft.activity.id, message: draft.visibility === 'private' ? 'Your private post has been saved.' : 'Your post has been shared with its catalogue experience.', success: true });
+      setCommunityFeedRefresh((value) => value + 1);
+    } catch (error) {
+      if (currentUserIdRef.current === userId) {
+        const message = error && typeof error === 'object' && 'message' in error && typeof error.message === 'string' ? error.message : 'Could not share this experience. Please try again.';
+        setLinkedShareMessage({ authorId: userId, activityId: draft.activity.id, message, success: false });
+      }
+    } finally {
+      linkedSharePendingRef.current = false;
+      setSharingLinkedExperience(false);
+    }
+  }
+
+  function renderExperienceShare(activity: Activity, completed: boolean) {
+    const canonical = publishedActivities.find((item) => item.id === activity.id) || (activity.publicationStatus === 'published' ? activity : null);
+    const draft = linkedExperienceDraft?.authorId === currentUserId && linkedExperienceDraft?.activity.id === activity.id ? linkedExperienceDraft : null;
+    const status = linkedShareMessage?.authorId === currentUserId && linkedShareMessage?.activityId === activity.id ? linkedShareMessage : null;
+    if (!canonical) return null;
+    const postTypes: [CommunityPost['postType'], string][] = [['discovery', 'My discovery'], ['upcoming_adventure', 'On my list'], ['recommendation', 'A recommendation']];
+    return <View style={{marginTop:12}}>
+      {draft ? <View style={s.profileCard}>
+        <Text style={s.sectionTitle}>Share this experience</Text>
+        <View style={s.linkedExperienceCard}>
+          <Text style={s.tag}>AUTOMATICALLY LINKED</Text>
+          <Text style={s.activityTitle}>{canonical.title}</Text>
+          <Text style={s.activityLocation}>{canonical.cityName} · {canonical.country}</Text>
+          <Text style={s.sub}>Other explorers can save this catalogue experience from your shared post.</Text>
+        </View>
+        {draft.postType === 'completed_experience' ? <Text style={[s.tag,{marginTop:8}]}>I'VE DONE THIS</Text> : <View style={{flexDirection:'row',flexWrap:'wrap',gap:7,marginTop:8}}>
+          {postTypes.map(([value,label]) => <TouchableOpacity key={value} disabled={sharingLinkedExperience} onPress={() => setLinkedExperienceDraft((current) => current ? {...current,postType:value} : current)} style={{paddingHorizontal:10,paddingVertical:8,borderRadius:18,backgroundColor:draft.postType===value?'#263B35':'#F4F1EB'}}>
+            <Text style={{fontSize:10,fontWeight:'700',color:draft.postType===value?'#FFF9F1':'#656A62'}}>{label}</Text>
+          </TouchableOpacity>)}
+        </View>}
+        <TextInput style={[s.input,{minHeight:104,textAlignVertical:'top',marginTop:12}]} value={draft.body} editable={!sharingLinkedExperience} onChangeText={(body) => setLinkedExperienceDraft((current) => current ? {...current,body} : current)} placeholder="What would you like to share about this experience?" placeholderTextColor="#969991" multiline maxLength={3000} />
+        <Text style={s.tag}>WHO CAN SEE THIS?</Text>
+        <View style={{flexDirection:'row',gap:7,marginTop:8}}>
+          {(['public','followers','private'] as const).map((value) => <TouchableOpacity key={value} disabled={sharingLinkedExperience || (!profilePublic && value !== 'private')} onPress={() => setLinkedExperienceDraft((current) => current ? {...current,visibility:value} : current)} style={{flex:1,alignItems:'center',paddingVertical:9,borderRadius:10,backgroundColor:draft.visibility===value?'#E8F0EC':'#F7F5F0',borderWidth:1,borderColor:draft.visibility===value?'#9BB7A8':'#EAE6DE',opacity:!profilePublic && value!=='private'?0.4:1}}>
+            <Text style={{fontSize:10,fontWeight:'800',color:'#42584D'}}>{value==='public'?'Everyone':value==='followers'?'Followers':'Only me'}</Text>
+          </TouchableOpacity>)}
+        </View>
+        {!profilePublic && <Text style={s.sub}>Your profile is private. You can save a private post or make your profile public in Profile settings before sharing with others.</Text>}
+        {status && !status.success && <Text style={s.catalogueError} accessibilityRole="alert">{status.message}</Text>}
+        <TouchableOpacity style={[s.cta,s.saveButton,(!draft.body.trim()||sharingLinkedExperience||(draft.visibility!=='private'&&!profilePublic))&&s.disabled]} disabled={!draft.body.trim()||sharingLinkedExperience||(draft.visibility!=='private'&&!profilePublic)} onPress={() => void publishLinkedExperience()}>
+          <Text style={s.ctaText}>{sharingLinkedExperience?'Publishing…':draft.visibility==='private'?'Save private post':'Share with the Community'}</Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={s.cancelComposer} disabled={sharingLinkedExperience} onPress={() => {setLinkedExperienceDraft(null);setLinkedShareMessage(null);}}><Text style={s.secondaryButtonText}>Cancel</Text></TouchableOpacity>
+      </View> : <>
+        <TouchableOpacity style={[s.secondaryButton,sharingLinkedExperience&&s.disabled]} disabled={sharingLinkedExperience} onPress={() => startLinkedExperienceShare(canonical,completed)}><Text style={s.secondaryButtonText}>↗  Share experience to Community</Text></TouchableOpacity>
+        {status?.success && <>
+          <Text style={s.successMessage}>{status.message}</Text>
+          <TouchableOpacity style={s.backLink} onPress={() => {setViewedProfileId(null);setViewedProfile(null);setTab('Community');}}><Text style={s.backText}>View Community →</Text></TouchableOpacity>
+        </>}
+      </>}
+    </View>;
+  }
+
   useEffect(() => {
     if ((tab !== 'Community' && tab !== 'Profile') || !session?.user || !supabase) return;
     let active = true;
     async function loadCommunityFeed() {
       setFeedLoading(true);
       setFeedError('');
+      setFeedLinkedError(false);
       let query = supabase!
         .from('community_posts')
-        .select('id, author_id, post_type, title, body, image_path, visibility, created_at')
+        .select('id, author_id, post_type, title, body, image_path, visibility, created_at, activity_id, personal_experience_id')
         .order('created_at', { ascending: false });
       if (tab === 'Profile') query = query.eq('author_id', session!.user.id);
       else query = query.limit(50);
@@ -1473,6 +1613,31 @@ export default function App() {
         .in('id', authorIds);
       if (profilesResult.error) throw profilesResult.error;
       const profiles = new Map((profilesResult.data || []).map((profile: any) => [profile.id, profile]));
+      const linkedIds = [...new Set<string>(rows.map((row: any) => linkedCatalogueActivityId(row)).filter((id: string | null): id is string => id !== null))];
+      const linkedActivities = new Map<string, Activity>();
+      let linkLoadFailed = false;
+      // Resolve exact foreign keys only and keep the existing feed available if enrichment fails.
+      for (let offset = 0; offset < linkedIds.length; offset += 50) {
+        try {
+          const linkedResult = await supabase!.from('activities')
+            .select('id,city_id,title,description,category,estimated_minutes,publication_status,cities(name,country)')
+            .in('id', linkedIds.slice(offset, offset + 50)).eq('publication_status', 'published');
+          if (linkedResult.error) throw linkedResult.error;
+          (linkedResult.data || []).forEach((activity: any) => {
+            if (activity.publication_status !== 'published') return;
+            const city = Array.isArray(activity.cities) ? activity.cities[0] : activity.cities;
+            linkedActivities.set(activity.id, {
+              id: activity.id, cityId: activity.city_id, title: activity.title, description: activity.description,
+              category: activity.category, estimated_minutes: activity.estimated_minutes,
+              cityName: city?.name || 'Unknown city', country: city?.country || '', publicationStatus: 'published',
+            });
+          });
+        } catch (error) {
+          linkLoadFailed = true;
+          console.warn('Could not resolve Community catalogue links:', error);
+        }
+        if (!active) return;
+      }
       const posts = await Promise.all(rows.map(async (row: any) => {
         const profile: any = profiles.get(row.author_id);
         let imageUrl: string | null = null;
@@ -1500,9 +1665,10 @@ export default function App() {
           likesCount: likesByPost.get(row.id)?.count || 0,
           likedByMe: likesByPost.get(row.id)?.likedByMe || false,
           commentsCount: commentsByPost.get(row.id) || 0,
+          linkedActivity: linkedActivities.get(linkedCatalogueActivityId(row) || '') || null,
         } as CommunityPost;
       }));
-      if (active) { setCommunityFeed(posts); setFeedLoading(false); }
+      if (active) { setCommunityFeed(posts); setFeedLinkedError(linkLoadFailed); setFeedLoading(false); }
     }
     loadCommunityFeed().catch((error) => {
       if (active) { setFeedError(error instanceof Error ? error.message : 'Could not load the community feed.'); setFeedLoading(false); }
@@ -1946,7 +2112,7 @@ export default function App() {
     if (!supabase) return;
     const { error } = await supabase.auth.signOut();
     if (error) Alert.alert('Could not sign out', error.message);
-    else { setTab('Explore'); setScreen('home'); setSelectedActivity(null); setSelectedCity(null); setSaveMessage(''); setBucketError(null); }
+    else { setTab('Explore'); setScreen('home'); setSelectedActivity(null); setSelectedCity(null); setSaveMessage(''); setBucketError(null); setLinkedExperienceDraft(null); setLinkedShareMessage(null); }
   }
 
   if (!authReady) {
@@ -2239,6 +2405,7 @@ export default function App() {
                 <Text style={s.secondaryButtonText}>{completingActivity ? 'Moving experience…' : '↶  Return to My Lists'}</Text>
               </TouchableOpacity>
             </>}
+            {(!showMemoryComposer || completedActivities.some((item) => item.id === selectedActivity.id)) && renderExperienceShare(selectedActivity, completedActivities.some((item) => item.id === selectedActivity.id))}
           </> : <>
             <View style={s.hero}>
               <Text style={s.eyebrow}>A WORLD OF EXPERIENCES</Text>
@@ -2434,6 +2601,8 @@ export default function App() {
             <View style={s.profileSection}>
               <Text style={s.sectionTitle}>From your community</Text>
               <Text style={s.sub}>Real adventures. Real people. Real inspiration.</Text>
+              {renderSavedListError()}
+              {renderFeedLinkError()}
               {feedLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading community posts…</Text></View> : feedError ? <Text style={s.catalogueError}>{feedError}</Text> : communityFeed.length === 0 ? <View style={s.profileEmptyCard}><Text style={s.profileEmptyIcon}>✈</Text><Text style={s.profileEmptyTitle}>Your feed is ready for its first story</Text><Text style={s.profileCopy}>Share your first adventure above, or follow other explorers to see what inspires them.</Text></View> : communityFeed.map((post) => <View key={post.id} style={[s.profileCard,{padding:13}]}>
                 {post.authorId===session?.user?.id && <View style={{flexDirection:'row',justifyContent:'flex-end',gap:14,marginBottom:4}}><TouchableOpacity onPress={() => startEditingCommunityPost(post)} style={{paddingVertical:3,paddingHorizontal:5}}><Text style={{fontSize:9,fontWeight:'800',color:'#39758A'}}>Edit post</Text></TouchableOpacity><TouchableOpacity onPress={() => setCommunityDeleteConfirmation({type:'post',post})} style={{paddingVertical:3,paddingHorizontal:5}}><Text style={{fontSize:9,fontWeight:'800',color:'#A45F48'}}>Delete post</Text></TouchableOpacity></View>}
                 <View style={{flexDirection:'row',alignItems:'center',gap:9,marginBottom:11}}>
@@ -2461,6 +2630,7 @@ export default function App() {
                     </>}
                   </View>
                 </View>
+                {renderLinkedCatalogueExperience(post)}
                 <View style={{flexDirection:'row',alignItems:'center',gap:18,borderTopWidth:1,borderTopColor:'#F0EDE7',marginTop:13,paddingTop:10}}>
                   <TouchableOpacity onPress={() => void toggleCommunityPostLike(post)} disabled={communityLikeBusyId === post.id} style={{flexDirection:'row',alignItems:'center',gap:6,paddingVertical:4}}>
                     <Text style={{fontSize:16,color:post.likedByMe?'#C96E4F':'#7A8179'}}>{post.likedByMe?'♥':'♡'}</Text>
@@ -2575,12 +2745,15 @@ export default function App() {
             </View>
             <View style={s.profileSection}>
               <View style={s.profileSectionHeading}><View><Text style={s.sectionTitle}>My Community Posts</Text><Text style={s.sub}>Your stories and conversations, in chronological order.</Text></View><Text style={s.profileSectionCount}>{communityFeed.length} POSTS</Text></View>
+              {renderSavedListError()}
+              {renderFeedLinkError()}
               {feedLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading your posts…</Text></View> : feedError ? <Text style={s.catalogueError}>{feedError}</Text> : communityFeed.length === 0 ? <View style={s.profileEmptyCard}><Text style={s.profileEmptyIcon}>✦</Text><Text style={s.profileEmptyTitle}>Your posts will live here</Text><Text style={s.profileCopy}>When you share something with the Community, you'll be able to manage it and follow the conversation here.</Text></View> : communityFeed.map((post) => <View key={post.id} style={[s.profileCard,{padding:13,borderWidth:communityTargetPostId===post.id?2:1,borderColor:communityTargetPostId===post.id?'#C96E4F':'#EAE6DE'}]}>
                 <View style={{flexDirection:'row',justifyContent:'flex-end',gap:14,marginBottom:4}}><TouchableOpacity onPress={() => startEditingCommunityPost(post)} style={{paddingVertical:3,paddingHorizontal:5}}><Text style={{fontSize:9,fontWeight:'800',color:'#39758A'}}>Edit post</Text></TouchableOpacity><TouchableOpacity onPress={() => setCommunityDeleteConfirmation({type:'post',post})} style={{paddingVertical:3,paddingHorizontal:5}}><Text style={{fontSize:9,fontWeight:'800',color:'#A45F48'}}>Delete post</Text></TouchableOpacity></View>
                 <View style={{flexDirection:'row',alignItems:'center',gap:9,marginBottom:10}}>{post.avatarUrl ? <Image source={{uri:post.avatarUrl}} style={s.activityIcon} /> : <View style={s.activityIcon}><Text style={{fontSize:22}}>✦</Text></View>}<View style={{flex:1}}><Text style={s.activityTitle}>{post.authorName}</Text><Text style={s.profileEmail}>{new Date(post.createdAt).toLocaleString()} · {post.visibility==='private'?'Only me':post.visibility==='followers'?'Followers':'Public'}</Text></View></View>
                 <View style={{flexDirection:'row',gap:12,alignItems:'flex-start'}}>{post.imageUrl ? <Image source={{uri:post.imageUrl}} style={{width:76,height:76,borderRadius:11,backgroundColor:'#EEEAE3'}} /> : <View style={{width:76,height:76,borderRadius:11,backgroundColor:'#EAF0EB',alignItems:'center',justifyContent:'center'}}><Text style={{fontSize:28}}>{post.postType==='upcoming_adventure'?'🧭':post.postType==='completed_experience'?'✦':post.postType==='recommendation'?'📍':post.postType==='discovery'?'🔎':post.postType==='inspired_by'?'✨':'🌍'}</Text></View>}<View style={{flex:1}}><Text style={s.tag}>{post.postType==='completed_experience'?"I'VE DONE THIS":post.postType==='upcoming_adventure'?'ON MY LIST':post.postType==='discovery'?'MY DISCOVERY':post.postType==='recommendation'?'RECOMMENDATION':post.postType==='inspired_by'?'INSPIRED BY':'MY ADVENTURE'}</Text>
                   {editingCommunityPostId===post.id ? <><TextInput value={communityPostEditTitle} onChangeText={setCommunityPostEditTitle} placeholder="Post title (optional)" maxLength={100} style={[s.input,{marginTop:7,fontSize:11}]} /><TextInput value={communityPostEditBody} onChangeText={setCommunityPostEditBody} placeholder="Share your story…" multiline maxLength={3000} style={[s.input,{minHeight:90,textAlignVertical:'top',marginTop:7,fontSize:11}]} />{!!communityEditError && <Text style={s.catalogueError}>{communityEditError}</Text>}<View style={{flexDirection:'row',gap:8,marginTop:8}}><TouchableOpacity onPress={() => void saveCommunityPost(post)} disabled={!communityPostEditBody.trim()||communityPostEditBusy} style={{backgroundColor:'#263B35',borderRadius:9,paddingVertical:8,paddingHorizontal:12}}><Text style={{fontSize:9,fontWeight:'900',color:'#FFF9F1'}}>{communityPostEditBusy?'Saving…':'Save'}</Text></TouchableOpacity><TouchableOpacity onPress={() => {setEditingCommunityPostId(null);setCommunityEditError('');}}><Text style={{fontSize:9,fontWeight:'800',color:'#8A7568',padding:8}}>Cancel</Text></TouchableOpacity></View></> : <>{!!post.title && <Text style={s.activityTitle}>{post.title}</Text>}<Text style={{color:'#555A53',fontSize:11,lineHeight:17,marginTop:5}}>{post.body}</Text></>}
                 </View></View>
+                {renderLinkedCatalogueExperience(post)}
                 <View style={{flexDirection:'row',alignItems:'center',gap:18,borderTopWidth:1,borderTopColor:'#F0EDE7',marginTop:13,paddingTop:10}}>
                   <TouchableOpacity onPress={() => void toggleCommunityPostLike(post)} disabled={communityLikeBusyId===post.id} style={{flexDirection:'row',alignItems:'center',gap:6,paddingVertical:4}}><Text style={{fontSize:16,color:post.likedByMe?'#C96E4F':'#7A8179'}}>{post.likedByMe?'♥':'♡'}</Text><Text style={{fontSize:10,fontWeight:'800',color:post.likedByMe?'#C96E4F':'#68736F'}}>{communityLikeBusyId===post.id?'…':post.likesCount===1?'1 like':post.likesCount+' likes'}</Text></TouchableOpacity>
                   <TouchableOpacity onPress={() => void toggleCommunityComments(post.id)} style={{flexDirection:'row',alignItems:'center',gap:6,paddingVertical:4}}><Text style={{fontSize:14,color:expandedCommentsPostId===post.id?'#C96E4F':'#7A8179'}}>▢</Text><Text style={{fontSize:10,fontWeight:'800',color:expandedCommentsPostId===post.id?'#C96E4F':'#68736F'}}>{expandedCommentsPostId===post.id?'Hide comments':post.commentsCount===1?'1 comment':post.commentsCount+' comments'}</Text></TouchableOpacity>
@@ -3221,6 +3394,9 @@ const s = StyleSheet.create({
   cityMeta:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',marginTop:10,paddingTop:8,borderTopWidth:1,borderTopColor:'#EEF0EC'},
   cityCount:{fontSize:9,color:'#4D91A5',fontWeight:'800'},cityArrow:{fontSize:16,color:'#D88968',fontWeight:'800'},
   activityDetailLink:{flex:1,flexDirection:'row',alignItems:'center',minWidth:0},
+  linkedExperienceCard:{backgroundColor:'#F8F6F0',borderWidth:1,borderColor:'#E6E0D4',borderRadius:12,padding:10,marginTop:12},
+  linkedExperienceRow:{flexDirection:'row',alignItems:'center',gap:8},
+  linkedExperienceHint:{color:'#6F786F',fontSize:10,fontWeight:'700',marginTop:5},
   bucketButton:{width:44,height:44,borderRadius:22,borderWidth:1,borderColor:'#D9D5C9',backgroundColor:'#FFFDF7',alignItems:'center',justifyContent:'center',marginLeft:8},
   bucketButtonSaved:{backgroundColor:'#FFF2C7',borderColor:'#D1A039'},
   bucketButtonDisabled:{opacity:0.65},
