@@ -2115,7 +2115,8 @@ export default function App() {
                 <Text style={s.pointAmount}>+{entry.points} pts</Text>
               </View>)}
             </View>
-            <TouchableOpacity style={s.secondaryButton} onPress={signOut}><Text style={s.secondaryButtonText}>Sign out</Text></TouchableOpacity>          </View> : tab === 'My Lists' ? <View style={s.listPage}>
+            <TouchableOpacity style={s.secondaryButton} onPress={signOut}><Text style={s.secondaryButtonText}>Sign out</Text></TouchableOpacity>
+          </View> : tab === 'My Lists' ? <View style={s.listPage}>
             <View style={s.myListSectionSwitch}>
               <TouchableOpacity style={[s.myListSectionTab, myListSection === 'ideas' && s.myListSectionTabActive]} onPress={() => setMyListSection('ideas')}><Text style={[s.myListSectionTabText, myListSection === 'ideas' && s.myListSectionTabTextActive]}>My Ideas</Text><Text style={[s.myListSectionTabHint, myListSection === 'ideas' && s.myListSectionTabHintActive]}>Saved inspiration</Text></TouchableOpacity>
               <TouchableOpacity style={[s.myListSectionTab, myListSection === 'plans' && s.myListSectionTabActive]} onPress={() => setMyListSection('plans')}><Text style={[s.myListSectionTabText, myListSection === 'plans' && s.myListSectionTabTextActive]}>Travel Plans</Text><Text style={[s.myListSectionTabHint, myListSection === 'plans' && s.myListSectionTabHintActive]}>Turn ideas into trips</Text></TouchableOpacity>
