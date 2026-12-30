@@ -523,6 +523,41 @@ export default function App() {
     }
   }
 
+  async function removeTravelPlanArea(areaId: string) {
+    if (!supabase || !activeTravelPlan) return;
+    const experiences = travelPlanItems.filter((item) => item.area_id === areaId).length;
+    if (experiences > 0) {
+      const message = 'Move or remove all experiences from this neighbourhood before deleting it.';
+      if (Platform.OS === 'web') {
+        if (typeof window !== 'undefined') window.alert(message);
+      } else {
+        Alert.alert('Neighbourhood not empty', message);
+      }
+      return;
+    }
+    const area = travelPlanAreas.find((entry) => entry.id === areaId);
+    if (!area) return;
+    const message = `“${area.name}” will be permanently removed from this Travel Plan.`;
+    if (Platform.OS === 'web') {
+      if (typeof window !== 'undefined' && window.confirm(`Remove neighbourhood?\\n\\n${message}`)) await deleteEmptyTravelPlanArea(areaId);
+      return;
+    }
+    Alert.alert('Remove neighbourhood?', message, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Remove', style: 'destructive', onPress: () => { void deleteEmptyTravelPlanArea(areaId); } }
+    ]);
+  }
+
+  async function deleteEmptyTravelPlanArea(areaId: string) {
+    if (!supabase || !activeTravelPlan) return;
+    const { error } = await supabase.from('travel_plan_areas').delete().eq('id', areaId).eq('plan_id', activeTravelPlan.id);
+    if (error) { setTravelPlansError(error.message); return; }
+    setTravelPlanAreas((areas) => areas.filter((area) => area.id !== areaId));
+    setCollapsedTravelPlanAreas((areas) => areas.filter((id) => id !== areaId));
+    if (editingAreaId === areaId) { setEditingAreaId(null); setEditingAreaName(''); }
+    setTravelPlansError('');
+  }
+
   async function addTravelPlanArea() {
     if (!supabase || !session?.user || !activeTravelPlan || !newAreaName.trim()) return;
     setAddingArea(true);
@@ -1949,6 +1984,7 @@ export default function App() {
                       </View> : <View style={{alignItems:'flex-end',gap:7}}>
                         <Text style={s.travelPlanAreaPin}>⌖</Text>
                         <TouchableOpacity onPress={() => {setEditingAreaId(area.id);setEditingAreaName(area.name);setTravelPlansError('');}}><Text style={{fontSize:10,color:'#39758A',fontWeight:'900'}}>Rename</Text></TouchableOpacity>
+                        <TouchableOpacity onPress={() => void removeTravelPlanArea(area.id)}><Text style={{fontSize:10,color:'#A45F48',fontWeight:'900'}}>Remove</Text></TouchableOpacity>
                       </View>}
                     </View>
                     {!collapsedTravelPlanAreas.includes(area.id) && <>
