@@ -144,6 +144,7 @@ export default function App() {
   const [communityCommentsLoading, setCommunityCommentsLoading] = useState<string | null>(null);
   const [communityCommentDraft, setCommunityCommentDraft] = useState('');
   const [communityCommentBusy, setCommunityCommentBusy] = useState(false);
+  const [communityDeleteConfirmation, setCommunityDeleteConfirmation] = useState<{ type: 'post'; post: CommunityPost } | { type: 'comment'; postId: string; commentId: string } | null>(null);
   const [communityFeedRefresh, setCommunityFeedRefresh] = useState(0);
   const [newCommunityPostType, setNewCommunityPostType] = useState<CommunityPost['postType']>('travel_story');
   const [newCommunityPostTitle, setNewCommunityPostTitle] = useState('');
@@ -1151,6 +1152,14 @@ export default function App() {
     setExpandedCommentsPostId(postId);
     setCommunityCommentDraft('');
     await loadCommunityComments(postId);
+  }
+
+  async function confirmCommunityDeletion() {
+    const pending = communityDeleteConfirmation;
+    if (!pending) return;
+    setCommunityDeleteConfirmation(null);
+    if (pending.type === 'post') await deleteCommunityPost(pending.post);
+    else await deleteCommunityComment(pending.postId, pending.commentId);
   }
 
   async function deleteCommunityComment(postId: string, commentId: string) {
@@ -2221,7 +2230,7 @@ export default function App() {
               <Text style={s.sectionTitle}>From your community</Text>
               <Text style={s.sub}>Real adventures. Real people. Real inspiration.</Text>
               {feedLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading community posts…</Text></View> : feedError ? <Text style={s.catalogueError}>{feedError}</Text> : communityFeed.length === 0 ? <View style={s.profileEmptyCard}><Text style={s.profileEmptyIcon}>✈</Text><Text style={s.profileEmptyTitle}>Your feed is ready for its first story</Text><Text style={s.profileCopy}>Share your first adventure above, or follow other explorers to see what inspires them.</Text></View> : communityFeed.map((post) => <View key={post.id} style={[s.profileCard,{padding:13}]}>
-                {post.authorId===session?.user?.id && <TouchableOpacity onPress={() => Alert.alert('Delete this post?', 'This will permanently remove the post, its comments and likes.', [{text:'Cancel',style:'cancel'},{text:'Delete post',style:'destructive',onPress:()=>void deleteCommunityPost(post)}])} style={{alignSelf:'flex-end',paddingVertical:3,paddingHorizontal:5,marginBottom:4}}><Text style={{fontSize:9,fontWeight:'800',color:'#A45F48'}}>Delete post</Text></TouchableOpacity>}
+                {post.authorId===session?.user?.id && <TouchableOpacity onPress={() => setCommunityDeleteConfirmation({type:'post',post})} style={{alignSelf:'flex-end',paddingVertical:3,paddingHorizontal:5,marginBottom:4}}><Text style={{fontSize:9,fontWeight:'800',color:'#A45F48'}}>Delete post</Text></TouchableOpacity>}
                 <View style={{flexDirection:'row',alignItems:'center',gap:9,marginBottom:11}}>
                   {post.avatarUrl ? <Image source={{uri:post.avatarUrl}} style={s.activityIcon} /> : <View style={s.activityIcon}><Text style={{fontSize:22}}>✦</Text></View>}
                   <TouchableOpacity style={{flex:1}} onPress={() => { if (post.authorId !== session?.user?.id) { setViewedProfileId(post.authorId); setTab('Community'); } }}>
@@ -2251,7 +2260,7 @@ export default function App() {
                   {communityCommentsLoading===post.id ? <ActivityIndicator color="#C96E4F" /> : (communityComments[post.id] || []).length===0 ? <Text style={{fontSize:10,color:'#7A8179',marginBottom:9}}>Be the first to leave a comment.</Text> : (communityComments[post.id] || []).map((comment) => <View key={comment.id} style={{marginBottom:10}}>
                     <View style={{flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:8}}><Text style={{fontSize:10,fontWeight:'900',color:'#263B35',flex:1}}>{comment.authorName}</Text><Text style={{fontSize:8,color:'#898C85'}}>{new Date(comment.createdAt).toLocaleString()}</Text></View>
                     <Text style={{fontSize:11,lineHeight:16,color:comment.deletedAt?'#898C85':'#555A53',marginTop:3,fontStyle:comment.deletedAt?'italic':'normal'}}>{comment.deletedAt?'Comment deleted':comment.body}</Text>
-                     {!comment.deletedAt && (comment.authorId===session?.user?.id || post.authorId===session?.user?.id) && <TouchableOpacity onPress={() => Alert.alert('Delete comment?', 'This comment will be replaced with Comment deleted.', [{text:'Cancel',style:'cancel'},{text:'Delete',style:'destructive',onPress:()=>void deleteCommunityComment(post.id,comment.id)}])} style={{alignSelf:'flex-start',paddingVertical:5}}><Text style={{fontSize:9,fontWeight:'800',color:'#A45F48'}}>Delete</Text></TouchableOpacity>}
+                     {!comment.deletedAt && (comment.authorId===session?.user?.id || post.authorId===session?.user?.id) && <TouchableOpacity onPress={() => setCommunityDeleteConfirmation({type:'comment',postId:post.id,commentId:comment.id})} style={{alignSelf:'flex-start',paddingVertical:5}}><Text style={{fontSize:9,fontWeight:'800',color:'#A45F48'}}>Delete</Text></TouchableOpacity>}
                   </View>)}
                   <View style={{flexDirection:'row',alignItems:'center',gap:7,marginTop:4}}>
                     <TextInput value={communityCommentDraft} onChangeText={setCommunityCommentDraft} placeholder="Write a comment…" placeholderTextColor="#969991" maxLength={1000} style={[s.input,{flex:1,minHeight:39,paddingVertical:9,marginBottom:0,fontSize:11}]} />
@@ -2857,6 +2866,17 @@ export default function App() {
             </TouchableOpacity>)}
           </View>}
         </ScrollView>
+        {communityDeleteConfirmation && <View style={{position:'absolute',top:0,left:0,right:0,bottom:0,zIndex:30,backgroundColor:'rgba(24,32,28,0.48)',justifyContent:'center',alignItems:'center',padding:22}}>
+          <TouchableOpacity activeOpacity={1} onPress={() => setCommunityDeleteConfirmation(null)} style={{position:'absolute',top:0,left:0,right:0,bottom:0}} />
+          <View style={{width:'100%',maxWidth:390,backgroundColor:'#FFF',borderRadius:18,padding:20,borderWidth:1,borderColor:'#EAE6DE'}}>
+            <Text style={{fontSize:17,fontWeight:'900',color:'#263B35'}}>{communityDeleteConfirmation.type==='post'?'Delete this post?':'Delete this comment?'}</Text>
+            <Text style={{fontSize:12,lineHeight:18,color:'#68736F',marginTop:9}}>{communityDeleteConfirmation.type==='post'?'This will permanently remove the post, its comments and likes.':'This comment will be replaced with “Comment deleted”.'}</Text>
+            <View style={{flexDirection:'row',justifyContent:'flex-end',gap:10,marginTop:20}}>
+              <TouchableOpacity onPress={() => setCommunityDeleteConfirmation(null)} style={{paddingVertical:11,paddingHorizontal:15,borderRadius:10,borderWidth:1,borderColor:'#D9CFC3'}}><Text style={{fontSize:11,fontWeight:'800',color:'#68736F'}}>Cancel</Text></TouchableOpacity>
+              <TouchableOpacity onPress={() => void confirmCommunityDeletion()} style={{paddingVertical:11,paddingHorizontal:15,borderRadius:10,backgroundColor:'#A45F48'}}><Text style={{fontSize:11,fontWeight:'900',color:'#FFF'}}>Delete</Text></TouchableOpacity>
+            </View>
+          </View>
+        </View>}
         <View style={s.tabs}>
           {([['Explore','⌕'],['My Lists','♡'],['Community','◎'],['Profile','◯']] as [Tab,string][]).map(([name,icon]) =>
             <TouchableOpacity key={name} style={s.tab} onPress={() => { if (name === 'Profile') { setMessagesScreen(false); setActiveConversation(null); setDirectMessages([]); setNotificationScreen(false); setViewedProfileId(null); setViewedProfile(null); setViewedProfileMemories([]); setConnectionListType(null); setScreen('home'); } setTab(name); }}>
