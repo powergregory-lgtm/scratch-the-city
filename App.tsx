@@ -852,6 +852,12 @@ export default function App() {
     setCreatingPlan(true);
     setTravelPlansError('');
     try {
+      const { data: verifiedAuth, error: verifiedAuthError } = await supabase.auth.getUser();
+      console.log('Travel plan creation auth check:', {
+        sessionUserId: session.user.id,
+        tokenUserId: verifiedAuth.user?.id ?? null,
+        authError: verifiedAuthError?.message ?? null
+      });
       const normalizedDestination = newPlanDestination.trim().toLowerCase();
       const matchedCity = cities.find((city) => city.name.trim().toLowerCase() === normalizedDestination);
       const knownCountries: Record<string, string> = { 'los angeles':'United States', 'san francisco':'United States', 'chicago':'United States', 'miami':'United States', 'las vegas':'United States', 'seattle':'United States', 'boston':'United States', 'washington dc':'United States', 'washington, dc':'United States', 'toronto':'Canada', 'vancouver':'Canada', 'montreal':'Canada', 'ottawa':'Canada', 'london':'United Kingdom', 'edinburgh':'United Kingdom', 'manchester':'United Kingdom', 'rome':'Italy', 'milan':'Italy', 'florence':'Italy', 'barcelona':'Spain', 'madrid':'Spain', 'amsterdam':'Netherlands', 'berlin':'Germany', 'lisbon':'Portugal', 'tokyo':'Japan', 'kyoto':'Japan', 'osaka':'Japan', 'sydney':'Australia', 'melbourne':'Australia' };
