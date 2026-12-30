@@ -128,6 +128,15 @@ async function loadQuestData(client:NonNullable<typeof supabase>,userId:string):
   return {userId,quests,posts};
 }
 
+// One canonical quest moves between My Ideas and private Profile Memories.
+function questsForView(quests:PersonalQuest[],view:'ideas' | 'memories'):PersonalQuest[] {
+  const status = view === 'ideas' ? 'planned' : 'completed';
+  const matches = quests.filter((quest) => quest.status === status);
+  return view === 'memories'
+    ? matches.sort((a,b) => (b.completed_at || '').localeCompare(a.completed_at || ''))
+    : matches;
+}
+
 function questStatusUpdate(status:PersonalQuest['status'],now:string) {
   return status === 'planned' ? {status:'completed',completed_at:now,updated_at:now}
     : {status:'planned',completed_at:null,updated_at:now};
@@ -410,7 +419,6 @@ export default function App() {
   const [questPending,setQuestPending] = useState<{userId:string;questId:string | null;action:QuestAction} | null>(null);
   const questPendingRef = useRef<typeof questPending>(null);
   const [questFeedback,setQuestFeedback] = useState<QuestFeedback | null>(null);
-  const [questFilter,setQuestFilter] = useState<'planned' | 'completed'>('planned');
   const [selectedActivity, setSelectedActivity] = useState<Activity | null>(null);
   const [saveMessage, setSaveMessage] = useState('');
   const [savedActivities, setSavedActivities] = useState<Activity[]>([]);
@@ -460,7 +468,7 @@ export default function App() {
     setCityIdeasFilter('saved'); setCityActionError(null);
     setCollectionActionError(null); setSelectedCollectionId(null); setActivityCollectionReturnId(null);
     setCollectionReturnTab('Explore');
-    setQuestEditor(null); setQuestShareDraft(null); setQuestDeleteId(null); setQuestFeedback(null); setQuestFilter('planned');
+    setQuestEditor(null); setQuestShareDraft(null); setQuestDeleteId(null); setQuestFeedback(null);
     if (screen === 'collection' || activityCollectionReturnId) setScreen('home');
   }, [currentUserId]);
   const [myListSection, setMyListSection] = useState<'ideas' | 'plans'>('ideas');
@@ -786,7 +794,7 @@ export default function App() {
     if (!currentUserId || !supabase) {
       setQuestData(null);setQuestLoading(false);setQuestLoadError(null);return;
     }
-    if (tab !== 'My Lists') return;
+    if (tab !== 'My Lists' && tab !== 'Profile') return;
     const userId=currentUserId;
     const client=supabase;
     const version=questVersion.current;
@@ -843,19 +851,19 @@ export default function App() {
       if(result.error)throw result.error;
       if(!result.data)throw new Error('This side quest may have changed. Refresh and try again.');
     });
-    if(saved && currentUserIdRef.current===draft.userId){setQuestEditor(null);if(!draft.questId)setQuestFilter('planned');}
+    if(saved && currentUserIdRef.current===draft.userId)setQuestEditor(null);
   }
 
   async function toggleQuestStatus(quest:PersonalQuest){
     if(quest.user_id!==currentUserId)return;
     const next=quest.status==='planned'?'completed':'planned';
-    const changed=await runQuestAction(quest.id,'status',next==='completed'?'Side quest completed!':'Side quest returned to planned.',async(client,userId)=>{
+    const changed=await runQuestAction(quest.id,'status',next==='completed'?'Side quest completed! It is now in your Profile Memories.':'Side quest returned to My Ideas.',async(client,userId)=>{
       const result=await client.from('personal_experiences').update(questStatusUpdate(quest.status,new Date().toISOString()))
         .eq('id',quest.id).eq('user_id',userId).eq('updated_at',quest.updated_at).select('id').maybeSingle();
       if(result.error)throw result.error;
       if(!result.data)throw new Error('This side quest changed. Refresh and try again.');
     });
-    if(changed && currentUserIdRef.current===quest.user_id){setQuestFilter(next);setQuestEditor(null);setQuestShareDraft(null);}
+    if(changed && currentUserIdRef.current===quest.user_id){setQuestEditor(null);setQuestShareDraft(null);}
   }
 
   async function deleteQuest(quest:PersonalQuest){
@@ -1284,31 +1292,32 @@ export default function App() {
     </View>;
   }
 
-  function renderPersonalQuests(){
-    const planned=personalQuests.filter((quest)=>quest.status==='planned');
-    const completed=personalQuests.filter((quest)=>quest.status==='completed');
-    const visible=questFilter==='planned'?planned:completed;
+  function renderPersonalQuests(view:'ideas' | 'memories'){
+    const inMemories=view==='memories';
+    const visible=questsForView(personalQuests,view);
+    const completedCount=questsForView(personalQuests,'memories').length;
     const feedback=questFeedback?.userId===currentUserId?questFeedback:null;
-    return <View style={s.myListCitiesSection}>
-      <View style={s.collectionSectionHeading}><Text style={s.sectionTitle}>Personal side quests</Text>
-        {renderQuestButton('＋ New goal',()=>openQuestEditor(),questActionsDisabled)}
+    return <View style={[s.myListCitiesSection,inMemories && {marginTop:12}]}>
+      <View style={s.collectionSectionHeading}>
+        <Text style={s.sectionTitle}>{inMemories?'Completed side quests':'Personal side quests'}</Text>
+        {!inMemories ? renderQuestButton('＋ New goal',()=>openQuestEditor(),questActionsDisabled) :
+          <Text style={s.seeAll}>{questDataReady?visible.length+' completed':''}</Text>}
       </View>
-      <Text style={[s.sub,{marginBottom:10}]}>Your goals are private. Share a separate story only when you choose.</Text>
+      <Text style={[s.sub,{marginBottom:10}]}>{inMemories?'Your personal achievements are private in Memories. Share a separate story only when you choose.':'Your future goals are private. Completed goals move to Memories on your profile.'}</Text>
       {personalQuestError && !questLoading && <View style={s.catalogueStatus}>
         <Text style={s.catalogueError} accessibilityRole="alert">{personalQuestError}</Text>
         <TouchableOpacity accessibilityRole="button" onPress={()=>setQuestRefresh((value)=>value+1)}><Text style={s.seeAll}>Try again</Text></TouchableOpacity>
       </View>}
       {!!feedback && <Text style={feedback.success?s.cityStatusText:s.catalogueError} accessibilityRole={feedback.success?undefined:'alert'}>{feedback.message}</Text>}
-      {ownQuestEditor && !ownQuestEditor.questId && renderQuestEditor(ownQuestEditor)}
-      <View style={s.myListChipRow}>
-        {(['planned','completed'] as const).map((value)=><TouchableOpacity key={value} accessibilityRole="button" accessibilityState={{selected:questFilter===value}}
-          style={[s.myListChip,questFilter===value && s.myListChipActive]} disabled={!!questPending || choosingCommunityPhoto}
-          onPress={()=>setQuestFilter(value)}>
-          <Text style={[s.myListChipText,questFilter===value && s.myListChipTextActive]}>{value==='planned'?'Planned ('+planned.length+')':'Completed ('+completed.length+')'}</Text>
-        </TouchableOpacity>)}
-      </View>
+      {!inMemories && ownQuestEditor && !ownQuestEditor.questId && renderQuestEditor(ownQuestEditor)}
+      {!inMemories && completedCount>0 && <TouchableOpacity accessibilityRole="button"
+        onPress={()=>{setMessagesScreen(false);setNotificationScreen(false);setSettingsScreen(false);setViewedProfileId(null);setViewedProfile(null);setScreen('home');setTab('Profile');}}
+        style={{paddingVertical:8}}><Text style={s.seeAll}>View completed side quests in Memories ({completedCount}) →</Text></TouchableOpacity>}
+      {inMemories && <TouchableOpacity accessibilityRole="button"
+        onPress={()=>{setMyListSection('ideas');setScreen('home');setTab('My Lists');}}
+        style={{paddingVertical:8}}><Text style={s.seeAll}>View planned side quests in My Ideas →</Text></TouchableOpacity>}
       {!questDataReady && !personalQuestError ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading side quests…</Text></View> :
-        visible.length===0 && !questLoading && !personalQuestError ? <View style={s.myListCityEmpty}><Text style={s.sub}>{questFilter==='planned'?'No planned side quests yet. Create a goal of your own.':'No completed side quests yet.'}</Text></View> :
+        visible.length===0 && !questLoading && !personalQuestError ? <View style={s.myListCityEmpty}><Text style={s.sub}>{inMemories?'No completed side quests yet. Your finished personal goals will appear here.':'No planned side quests yet. Create a goal of your own.'}</Text></View> :
         visible.map((quest)=>{
           const linked=questPosts.filter((post)=>post.personal_experience_id===quest.id);
           const publicCount=linked.filter((post)=>post.visibility!=='private').length;
@@ -1333,7 +1342,7 @@ export default function App() {
                 {renderQuestButton('Cancel',()=>setQuestDeleteId(null),!!questPending)}
               </View>
             </View> : <View style={s.questActions}>
-              {renderQuestButton(quest.status==='planned'?'✓ Mark completed':'Return to planned',()=>void toggleQuestStatus(quest),questActionsDisabled)}
+              {renderQuestButton(quest.status==='planned'?'✓ Mark completed':'Return to My Ideas',()=>void toggleQuestStatus(quest),questActionsDisabled)}
               {renderQuestButton('Edit',()=>openQuestEditor(quest),questActionsDisabled)}
               {renderQuestButton('Share story',()=>openQuestShare(quest),questActionsDisabled)}
               {publicCount>0 && renderQuestButton('Make shared stories private',()=>void makeQuestStoriesPrivate(quest),questActionsDisabled)}
@@ -3846,14 +3855,15 @@ export default function App() {
             </View>
 
             <View style={s.profileSection}>
-              <View style={s.profileSectionHeading}><View><Text style={s.sectionTitle}>Recent memories</Text><Text style={s.sub}>Your adventures, collected in one place.</Text></View></View>
-              {progressLoading ? <Text style={s.profileCopy}>Loading your memories…</Text> : completedActivities.length === 0 ? <View style={s.profileEmptyCard}><Text style={s.profileEmptyIcon}>📸</Text><Text style={s.profileEmptyTitle}>Your story starts here</Text><Text style={s.profileCopy}>Completed experiences will appear here with your photos and stories.</Text></View> : <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.profileMemoryRow}>
+              <View style={s.profileSectionHeading}><View><Text style={s.sectionTitle}>Recent memories</Text><Text style={s.sub}>Your experiences and personal achievements.</Text></View></View>
+              {progressLoading ? <Text style={s.profileCopy}>Loading your experience memories…</Text> : completedActivities.length === 0 ? <View style={s.profileEmptyCard}><Text style={s.profileEmptyIcon}>📸</Text><Text style={s.profileEmptyTitle}>No completed catalogue experiences yet</Text><Text style={s.profileCopy}>Your completed catalogue experiences will appear here with photos and stories.</Text></View> : <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.profileMemoryRow}>
                 {completedActivities.slice(0, 5).map((memory) => <TouchableOpacity key={memory.id} style={s.profileMemoryCard} onPress={() => { setActivityCollectionReturnId(null); setSelectedActivity(memory); setSaveMessage(''); setCompletionMessage('Experience completed! It is now in Memories.'); setTab('Explore'); setScreen('activity'); }}>
                   {memory.photoUrl ? <Image source={{ uri: memory.photoUrl }} style={s.profileMemoryPhoto} /> : <View style={[s.profileMemoryPhoto, s.profileMemoryPhotoEmpty]}><Text style={s.profileMemoryEmoji}>✦</Text></View>}
                   <Text style={s.profileMemoryTitle} numberOfLines={2}>{memory.title}</Text>
                   <Text style={s.profileMemoryLocation} numberOfLines={1}>{memory.cityName}, {memory.country}</Text>
                 </TouchableOpacity>)}
               </ScrollView>}
+              {renderPersonalQuests('memories')}
             </View>
 
             <View style={s.profileCard}>
@@ -4249,7 +4259,7 @@ export default function App() {
             </View>
             {renderMyCities()}
             {renderCollectionSection('My Lists')}
-            {renderPersonalQuests()}
+            {renderPersonalQuests('ideas')}
             <View style={s.heading}><View><Text style={s.sectionTitle}>Saved experiences</Text></View></View>
             <View style={s.myListControls}>
               <Text style={s.myListControlTitle}>ORGANISE YOUR ADVENTURES</Text>
