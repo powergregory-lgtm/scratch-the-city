@@ -460,6 +460,42 @@ create policy "Members can update their personal experiences"
 create policy "Members can delete their personal experiences"
   on public.personal_experiences for delete using (auth.uid() = user_id);
 
+
+-- Optional Community sharing for a member's own personal side quest.
+-- Sharing creates a post reference; it does not publish the side quest as a
+-- catalogue activity. Deleting the post leaves the personal experience intact.
+alter table public.community_posts
+  add column personal_experience_id uuid
+    references public.personal_experiences(id) on delete set null;
+
+create index community_posts_personal_experience_idx
+  on public.community_posts (personal_experience_id)
+  where personal_experience_id is not null;
+
+create or replace function public.validate_community_personal_experience_owner()
+returns trigger
+language plpgsql
+set search_path = ''
+as $function$
+begin
+  if new.personal_experience_id is not null and not exists (
+    select 1
+    from public.personal_experiences pe
+    where pe.id = new.personal_experience_id
+      and pe.user_id = new.author_id
+  ) then
+    raise exception 'You can only share your own personal experience.';
+  end if;
+  return new;
+end;
+$function$;
+
+create trigger community_posts_personal_experience_owner_check
+  before insert or update of personal_experience_id, author_id
+  on public.community_posts
+  for each row
+  execute function public.validate_community_personal_experience_owner();
+
 notify pgrst, 'reload schema';
 
 commit;
