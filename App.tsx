@@ -9,7 +9,7 @@ type Explorer = { id: string; username: string | null; display_name: string | nu
 type AuthMode = 'signIn' | 'signUp';
 type City = { id: string; name: string; country: string; slug: string; activityCount: number };
 type Activity = { id: string; cityId: string; title: string; description: string | null; category: string | null; estimated_minutes: number | null; cityName: string; country: string; revealedAt?: string | null; rewardPoints?: number; rewardRevealedAt?: string | null; story?: string | null; photoPath?: string | null; photoUrl?: string | null; rating?: number | null; visitedOn?: string | null; sharedWithFollowers?: boolean };
-type CommunityPost = { id: string; authorId: string; authorName: string; username: string | null; avatarUrl: string | null; postType: 'completed_experience' | 'upcoming_adventure' | 'discovery' | 'recommendation' | 'travel_story' | 'inspired_by'; title: string | null; body: string; imageUrl: string | null; visibility: 'public' | 'followers' | 'private'; createdAt: string; likesCount: number; likedByMe: boolean };
+type CommunityPost = { id: string; authorId: string; authorName: string; username: string | null; avatarUrl: string | null; postType: 'completed_experience' | 'upcoming_adventure' | 'discovery' | 'recommendation' | 'travel_story' | 'inspired_by'; title: string | null; body: string; imageUrl: string | null; visibility: 'public' | 'followers' | 'private'; createdAt: string; likesCount: number; likedByMe: boolean; commentsCount: number };
 type CommunityComment = { id: string; authorId: string; authorName: string; username: string | null; body: string; createdAt: string };
 type PublicProfile = { id: string; display_name: string | null; username: string | null; bio: string | null; avatar_path: string | null; avatarUrl?: string | null; followers: number; followingCount: number; following: boolean };
 type ProfileConnection = { id: string; display_name: string | null; username: string | null; bio: string | null };
@@ -1133,7 +1133,7 @@ export default function App() {
     }
   }
 
-  async function toggleCommunityComments(postId: string) {
+  useEffect(() => {\n    setExpandedCommentsPostId(null);\n    setCommunityCommentDraft('');\n  }, [session?.user?.id]);\n\n  async function toggleCommunityComments(postId: string) {
     if (expandedCommentsPostId === postId) {
       setExpandedCommentsPostId(null);
       return;
@@ -1235,6 +1235,14 @@ export default function App() {
         ? await supabase!.from('community_post_likes').select('post_id, user_id').in('post_id', rows.map((row: any) => row.id))
         : { data: [], error: null };
       if (likesResult.error) throw likesResult.error;
+      const commentsResult = rows.length
+        ? await supabase!.from('community_post_comments').select('post_id').in('post_id', rows.map((row: any) => row.id))
+        : { data: [], error: null };
+      if (commentsResult.error) throw commentsResult.error;
+      const commentsByPost = new Map<string, number>();
+      (commentsResult.data || []).forEach((comment: any) => {
+        commentsByPost.set(comment.post_id, (commentsByPost.get(comment.post_id) || 0) + 1);
+      });
       const likesByPost = new Map<string, { count: number; likedByMe: boolean }>();
       (likesResult.data || []).forEach((like: any) => {
         const current = likesByPost.get(like.post_id) || { count: 0, likedByMe: false };
@@ -1278,6 +1286,7 @@ export default function App() {
           createdAt: row.created_at,
           likesCount: likesByPost.get(row.id)?.count || 0,
           likedByMe: likesByPost.get(row.id)?.likedByMe || false,
+          commentsCount: commentsByPost.get(row.id) || 0,
         } as CommunityPost;
       }));
       if (active) { setCommunityFeed(posts); setFeedLoading(false); }
@@ -2182,7 +2191,7 @@ export default function App() {
                   </TouchableOpacity>
                   <TouchableOpacity onPress={() => void toggleCommunityComments(post.id)} style={{flexDirection:'row',alignItems:'center',gap:6,paddingVertical:4}}>
                     <Text style={{fontSize:14,color:expandedCommentsPostId===post.id?'#C96E4F':'#7A8179'}}>▢</Text>
-                    <Text style={{fontSize:10,fontWeight:'800',color:expandedCommentsPostId===post.id?'#C96E4F':'#68736F'}}>{expandedCommentsPostId===post.id?'Hide comments':'Comments'}{communityComments[post.id]?.length ? ` · ${communityComments[post.id].length}` : ''}</Text>
+                    <Text style={{fontSize:10,fontWeight:'800',color:expandedCommentsPostId===post.id?'#C96E4F':'#68736F'}}>{expandedCommentsPostId===post.id?'Hide comments':post.commentsCount===1?'1 comment':`${post.commentsCount} comments`}</Text>
                   </TouchableOpacity>
                 </View>
                 {expandedCommentsPostId===post.id && <View style={{backgroundColor:'#F8F7F3',borderRadius:12,padding:11,marginTop:8}}>
