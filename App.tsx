@@ -191,6 +191,7 @@ export default function App() {
   const [editingAreaName, setEditingAreaName] = useState('');
   const [savingAreaName, setSavingAreaName] = useState(false);
   const [collapsedTravelPlanAreas, setCollapsedTravelPlanAreas] = useState<string[]>([]);
+  const [collapsedTravelPlanDays, setCollapsedTravelPlanDays] = useState<string[]>([]);
   const [draggingTravelPlanAreaId, setDraggingTravelPlanAreaId] = useState<string | null>(null);
   const draggedTravelPlanAreaId = useRef<string | null>(null);
   const [showPlanIdeas, setShowPlanIdeas] = useState(false);
@@ -2106,8 +2107,11 @@ export default function App() {
                      <Text style={s.travelPlanSectionTitle}>Plan by day</Text>
                      <Text style={s.sub}>Drag experiences to change their order. Timed experiences arrange themselves chronologically; untimed ideas stay in your chosen positions.</Text>
                      {[...new Set(travelPlanItems.map((item) => item.planned_date).filter((date): date is string => Boolean(date)))].sort().map((date) => <View key={date} style={{marginTop:12}}>
-                       <Text style={s.travelPlanAreaName}>{new Date(date + 'T12:00:00').toLocaleDateString(undefined,{month:'long',day:'numeric',year:'numeric'})}</Text>
-                       {travelPlanItems.filter((item) => item.planned_date === date).sort((a, b) => a.position - b.position).map((item) => {
+                       <TouchableOpacity onPress={() => setCollapsedTravelPlanDays((current) => current.includes(date) ? current.filter((day) => day !== date) : [...current, date])} style={{alignSelf:'flex-start',paddingVertical:5}}>
+                         <Text style={s.travelPlanAreaName}>{new Date(date + 'T12:00:00').toLocaleDateString(undefined,{month:'long',day:'numeric',year:'numeric'})}  {collapsedTravelPlanDays.includes(date) ? '＋' : '−'}</Text>
+                         <Text style={s.travelPlanAreaCount}>{travelPlanItems.filter((item) => item.planned_date === date).length} experiences · {collapsedTravelPlanDays.includes(date) ? 'Tap to expand' : 'Tap date to collapse'}</Text>
+                       </TouchableOpacity>
+                       {!collapsedTravelPlanDays.includes(date) && travelPlanItems.filter((item) => item.planned_date === date).sort((a, b) => a.position - b.position).map((item) => {
                          const activity = savedActivities.find((saved) => saved.id === item.activity_id);
                          if (!activity) return null;
                          const area = travelPlanAreas.find((entry) => entry.id === item.area_id);
