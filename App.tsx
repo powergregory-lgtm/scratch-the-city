@@ -186,6 +186,7 @@ type PointTransaction = { id: string; points: number; reason: string; created_at
 type DirectConversation = { id: string; peerId: string; peerName: string; peerUsername: string | null; lastMessage: string; updatedAt: string; unread: number };
 type DirectMessage = { id: string; sender_id: string; body: string; created_at: string; read_at: string | null };
 type SavedListGrouping = 'continent' | 'country' | 'interest' | 'all';
+type IdeasSection = 'cities' | 'collections' | 'quests' | 'experiences';
 type SavedListGroup = { key: string; label: string; items: Activity[] };
 type TravelPlan = { id: string; owner_id: string; name: string; destination_name: string; destination_country: string | null; destination_city_id?: string | null; description: string | null; start_date: string | null; end_date: string | null; created_at: string };
 function continentForCountry(country: string) {
@@ -495,13 +496,14 @@ export default function App() {
     setNewCommunityPostTitle(''); setNewCommunityPostBody(''); setNewCommunityPostType('travel_story');
     setNewCommunityPostVisibility('public'); setNewCommunityPostPhoto(null); setCommunityComposerError('');
     setLinkedExperienceDraft(null); setLinkedShareMessage(null);
-    setCityIdeasFilter('saved'); setCityActionError(null);
+    setCityIdeasFilter('saved'); setCityActionError(null); setCollapsedIdeasSections({});
     setCollectionActionError(null); setSelectedCollectionId(null); setActivityCollectionReturnId(null); setActivityCityReturnId(null);
     setCollectionReturnTab('Explore');
     setQuestEditor(null); setQuestShareDraft(null); setQuestDeleteId(null); setQuestFeedback(null);
     if (screen === 'collection' || activityCollectionReturnId || activityCityReturnId) setScreen('home');
   }, [currentUserId]);
   const [myListSection, setMyListSection] = useState<'ideas' | 'plans'>('ideas');
+  const [collapsedIdeasSections,setCollapsedIdeasSections] = useState<Partial<Record<IdeasSection,boolean>>>({});
   const [travelPlans, setTravelPlans] = useState<TravelPlan[]>([]);
   const [travelPlanRefresh, setTravelPlanRefresh] = useState(0);
   const [pendingPlanInvitations, setPendingPlanInvitations] = useState<{id:string;plan_id:string;plan_name:string;destination_name:string;invited_by:string;created_at:string}[]>([]);
@@ -1291,10 +1293,25 @@ export default function App() {
     </View>;
   }
 
+  function renderIdeasSectionHeader(section:IdeasSection,title:string,summary:string) {
+    const expanded=!collapsedIdeasSections[section];
+    return <TouchableOpacity style={[s.ideasSectionHeader,expanded && s.ideasSectionHeaderOpen]}
+      accessibilityRole="button" accessibilityState={{expanded}} accessibilityLabel={summary ? title+', '+summary : title}
+      accessibilityHint={expanded?'Collapse section':'Expand section'}
+      onPress={()=>setCollapsedIdeasSections((current)=>({...current,[section]:!current[section]}))}>
+      <View style={{flex:1,minWidth:0}}>
+        <Text style={s.sectionTitle}>{title}</Text>
+        {!!summary && <Text style={s.myListGroupCount}>{summary}</Text>}
+      </View>
+      <Text style={s.myListGroupChevron}>{expanded?'−':'+'}</Text>
+    </TouchableOpacity>;
+  }
+
   function renderMyCities() {
     const items = cityIdeasFilter === 'saved' ? savedCities : cityIdeasFilter==='visited' ? visitedCities : cityAchievements.map((entry)=>entry.city);
     return <View style={s.myListCitiesSection}>
-      <Text style={[s.sectionTitle,{marginBottom:10}]}>Your cities</Text>
+      {renderIdeasSectionHeader('cities','Your cities',cityMembershipReady && !cityLoadError ? `${savedCities.length} saved · ${visitedCities.length} visited · ${cityAchievements.length} completed` : '')}
+      {!collapsedIdeasSections.cities && <>
       <View style={s.myListChipRow}>
         {(['saved','visited','completed'] as const).map((value) => <TouchableOpacity key={value} accessibilityRole="button" accessibilityState={{selected:cityIdeasFilter===value}}
           style={[s.myListChip,cityIdeasFilter===value && s.myListChipActive]} onPress={() => setCityIdeasFilter(value)}>
@@ -1325,6 +1342,7 @@ export default function App() {
           {renderCityError(city)}
         </View>;
       })}
+      </>}
     </View>;
   }
 
@@ -1422,11 +1440,12 @@ export default function App() {
     const completedCount=questsForView(personalQuests,'memories').length;
     const feedback=questFeedback?.userId===currentUserId?questFeedback:null;
     return <View style={[s.myListCitiesSection,inMemories && {marginTop:12}]}>
-      <View style={s.collectionSectionHeading}>
-        <Text style={s.sectionTitle}>{inMemories?'Completed side quests':'Personal side quests'}</Text>
-        {!inMemories ? renderQuestButton('＋ New goal',()=>openQuestEditor(),questActionsDisabled) :
-          <Text style={s.seeAll}>{questDataReady?visible.length+' completed':''}</Text>}
-      </View>
+      {inMemories ? <View style={s.collectionSectionHeading}>
+        <Text style={s.sectionTitle}>Completed side quests</Text>
+        <Text style={s.seeAll}>{questDataReady?visible.length+' completed':''}</Text>
+      </View> : renderIdeasSectionHeader('quests','Personal side quests',questDataReady && !personalQuestError ? visible.length+' planned' : '')}
+      {(inMemories || !collapsedIdeasSections.quests) && <>
+      {!inMemories && <View style={{alignItems:'flex-end',marginBottom:8}}>{renderQuestButton('＋ New goal',()=>openQuestEditor(),questActionsDisabled)}</View>}
       <Text style={[s.sub,{marginBottom:10}]}>{inMemories?'Your personal achievements are private in Memories. Share a separate story only when you choose.':'Your future goals are private. Completed goals move to Memories on your profile.'}</Text>
       {!!personalQuestError && !questLoading && <View style={s.catalogueStatus}>
         <Text style={s.catalogueError} accessibilityRole="alert">{personalQuestError}</Text>
@@ -1438,7 +1457,7 @@ export default function App() {
         onPress={()=>{setMessagesScreen(false);setNotificationScreen(false);setSettingsScreen(false);setViewedProfileId(null);setViewedProfile(null);setScreen('home');setTab('Profile');}}
         style={{paddingVertical:8}}><Text style={s.seeAll}>View completed side quests in Memories ({completedCount}) →</Text></TouchableOpacity>}
       {inMemories && <TouchableOpacity accessibilityRole="button"
-        onPress={()=>{setMyListSection('ideas');setScreen('home');setTab('My Lists');}}
+        onPress={()=>{setCollapsedIdeasSections((current)=>({...current,quests:false}));setMyListSection('ideas');setScreen('home');setTab('My Lists');}}
         style={{paddingVertical:8}}><Text style={s.seeAll}>View planned side quests in My Ideas →</Text></TouchableOpacity>}
       {!questDataReady && !personalQuestError ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading side quests…</Text></View> :
         visible.length===0 && !questLoading && !personalQuestError ? <View style={s.myListCityEmpty}><Text style={s.sub}>{inMemories?'No completed side quests yet. Your finished personal goals will appear here.':'No planned side quests yet. Create a goal of your own.'}</Text></View> :
@@ -1474,6 +1493,7 @@ export default function App() {
             </View>}
           </View>;
         })}
+      </>}
     </View>;
   }
 
@@ -1550,9 +1570,11 @@ export default function App() {
     const myIdeas = from === 'My Lists';
     const entries = myIdeas ? savedCollections.map((record) => record.collection) : publishedCollections;
     return <View style={myIdeas ? s.myListCitiesSection : s.collectionSection}>
-      <View style={s.collectionSectionHeading}><Text style={s.sectionTitle}>{myIdeas ? 'Your collections' : 'Collections'}</Text>
-        {collectionDataReady && !collectionLoadError && <Text style={s.seeAll}>{entries.length} {myIdeas ? 'saved' : 'collections'}</Text>}
-      </View>
+      {myIdeas ? renderIdeasSectionHeader('collections','Your collections',collectionDataReady && !collectionLoadError ? entries.length+' saved' : '') :
+      <View style={s.collectionSectionHeading}><Text style={s.sectionTitle}>Collections</Text>
+        {collectionDataReady && !collectionLoadError && <Text style={s.seeAll}>{entries.length} collections</Text>}
+      </View>}
+      {(!myIdeas || !collapsedIdeasSections.collections) && <>
       {renderCollectionLoadError()}
       {!collectionDataReady && !collectionLoadError ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading collections…</Text></View> :
         entries.length > 0 ? entries.map((collection) => renderCollectionCard(collection,from)) :
@@ -1560,6 +1582,7 @@ export default function App() {
           <Text style={s.sub}>{myIdeas ? 'Save an entire collection to track your progress.' : 'No published collections yet.'}</Text>
           {myIdeas && <TouchableOpacity accessibilityRole="button" onPress={() => {setTab('Explore');setScreen('home');}}><Text style={s.seeAll}>Explore collections →</Text></TouchableOpacity>}
         </View> : null}
+      </>}
     </View>;
   }
 
@@ -4371,7 +4394,9 @@ export default function App() {
             {renderMyCities()}
             {renderCollectionSection('My Lists')}
             {renderPersonalQuests('ideas')}
-            <View style={s.heading}><View><Text style={s.sectionTitle}>Saved experiences</Text></View></View>
+            <View style={s.myListCitiesSection}>
+            {renderIdeasSectionHeader('experiences','Saved experiences',savedListReady && !listsError ? savedActivities.length+' saved' : '')}
+            {!collapsedIdeasSections.experiences && <>
             <View style={s.myListControls}>
               <Text style={s.myListControlTitle}>ORGANISE YOUR ADVENTURES</Text>
               <View style={s.myListChipRow}>
@@ -4385,7 +4410,7 @@ export default function App() {
               <Text style={s.emptyText}>No individual experiences saved yet. Explore a city and save an experience.</Text>
               <TouchableOpacity style={s.cta} onPress={() => { setTab('Explore'); setScreen('home'); }}><Text style={s.ctaText}>Discover experiences  →</Text></TouchableOpacity>
             </View> : savedListGroups.map((group) => <View key={group.key} style={s.myListGroup}>
-              <TouchableOpacity style={s.myListGroupHeader} onPress={() => setExpandedSavedGroups((current) => ({ ...current, [group.key]: current[group.key] === false ? true : false }))}>
+              <TouchableOpacity style={s.myListGroupHeader} accessibilityRole="button" accessibilityState={{expanded:expandedSavedGroups[group.key]!==false}} onPress={() => setExpandedSavedGroups((current) => ({ ...current, [group.key]: current[group.key] === false ? true : false }))}>
                 <View style={{flex:1}}><Text style={s.myListGroupTitle}>{group.label}</Text><Text style={s.myListGroupCount}>{group.items.length} {group.items.length === 1 ? 'experience' : 'experiences'}</Text></View>
                 <Text style={s.myListGroupChevron}>{expandedSavedGroups[group.key] === false ? '+' : '−'}</Text>
               </TouchableOpacity>
@@ -4395,6 +4420,8 @@ export default function App() {
                 <Text style={s.plus}>›</Text>
               </TouchableOpacity>)}
             </View>)}
+            </>}
+            </View>
             </>}
           </View> : <View style={s.listPage}>
             <Text style={s.sectionTitle}>Memories</Text>
@@ -4577,6 +4604,8 @@ const s = StyleSheet.create({
   cityVisitIconText:{fontSize:19,fontWeight:'800',color:'#587064'},
   cityVisitIconTextSelected:{color:'#FFF'},
   cityStatusText:{fontSize:10,fontWeight:'800',color:'#397454',marginTop:3},
+  ideasSectionHeader:{flexDirection:'row',alignItems:'center',minHeight:44,paddingVertical:3},
+  ideasSectionHeaderOpen:{marginBottom:10},
   myListCitiesSection:{backgroundColor:'#FFF',padding:13,borderRadius:17,borderWidth:1,borderColor:'#EEEAE3',marginBottom:15},
   myListCityEmpty:{paddingVertical:14,gap:8},
   myListCityRow:{flexDirection:'row',alignItems:'center',paddingVertical:11,borderTopWidth:1,borderTopColor:'#F0EDE7'},
