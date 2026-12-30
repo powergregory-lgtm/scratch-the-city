@@ -632,16 +632,25 @@ export default function App() {
     setTimePicker(null);
   }
 
+  async function removeTravelPlanItem(itemId: string) {
+    if (!supabase || !activeTravelPlan) return;
+    const { error } = await supabase.from('travel_plan_activities').delete().eq('id', itemId).eq('plan_id', activeTravelPlan.id);
+    if (error) { setTravelPlansError(error.message); return; }
+    setTravelPlanItems((items) => items.filter((item) => item.id !== itemId));
+    if (openDatePickerItemId === itemId) setOpenDatePickerItemId(null);
+  }
+
   function confirmRemoveTravelPlanItem(itemId: string, title: string) {
-    Alert.alert('Remove from this trip?', `“${title}” will be removed from this Travel Plan, but it will remain in My Ideas.`, [
+    const message = `“${title}” will be removed from this Travel Plan, but it will remain in My Ideas.`;
+    if (Platform.OS === 'web') {
+      if (typeof window !== 'undefined' && window.confirm(`Remove from this trip?\\n\\n${message}`)) {
+        void removeTravelPlanItem(itemId);
+      }
+      return;
+    }
+    Alert.alert('Remove from this trip?', message, [
       { text: 'Cancel', style: 'cancel' },
-      { text: 'Remove', style: 'destructive', onPress: async () => {
-        if (!supabase || !activeTravelPlan) return;
-        const { error } = await supabase.from('travel_plan_activities').delete().eq('id', itemId).eq('plan_id', activeTravelPlan.id);
-        if (error) { setTravelPlansError(error.message); return; }
-        setTravelPlanItems((items) => items.filter((item) => item.id !== itemId));
-        if (openDatePickerItemId === itemId) setOpenDatePickerItemId(null);
-      }}
+      { text: 'Remove', style: 'destructive', onPress: () => { void removeTravelPlanItem(itemId); } }
     ]);
   }
 
@@ -2081,8 +2090,8 @@ export default function App() {
                     if (Platform.OS === 'web') {
                       return React.createElement('div' as any, {
                         key:area.id,
-                        onMouseDown:(event:any)=>{if(editingAreaId===area.id||event.target?.closest?.('button,input,textarea'))return;event.preventDefault();draggedTravelPlanAreaId.current=area.id;setDraggingTravelPlanAreaId(area.id);},
-                        onMouseUp:(event:any)=>{event.preventDefault();const sourceId=draggedTravelPlanAreaId.current;draggedTravelPlanAreaId.current=null;setDraggingTravelPlanAreaId(null);if(sourceId&&sourceId!==area.id)void moveTravelPlanArea(sourceId,area.id);},
+                        onMouseDown:(event:any)=>{if(editingAreaId===area.id||event.target?.closest?.('button,input,textarea,[role="button"],[data-no-area-drag]'))return;event.preventDefault();draggedTravelPlanAreaId.current=area.id;setDraggingTravelPlanAreaId(area.id);},
+                        onMouseUp:(event:any)=>{const sourceId=draggedTravelPlanAreaId.current;if(!sourceId)return;event.preventDefault();draggedTravelPlanAreaId.current=null;setDraggingTravelPlanAreaId(null);if(sourceId!==area.id)void moveTravelPlanArea(sourceId,area.id);},
                         style:{cursor:editingAreaId===area.id?'default':draggingTravelPlanAreaId===area.id?'grabbing':'grab',userSelect:'none',opacity:draggingTravelPlanAreaId===area.id?0.6:1}
                       },areaCardContent);
                     }
