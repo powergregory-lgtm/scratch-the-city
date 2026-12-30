@@ -10,7 +10,7 @@ type AuthMode = 'signIn' | 'signUp';
 type City = { id: string; name: string; country: string; slug: string; activityCount: number };
 type Activity = { id: string; cityId: string; title: string; description: string | null; category: string | null; estimated_minutes: number | null; cityName: string; country: string; revealedAt?: string | null; rewardPoints?: number; rewardRevealedAt?: string | null; story?: string | null; photoPath?: string | null; photoUrl?: string | null; rating?: number | null; visitedOn?: string | null; sharedWithFollowers?: boolean };
 type CommunityPost = { id: string; authorId: string; authorName: string; username: string | null; avatarUrl: string | null; postType: 'completed_experience' | 'upcoming_adventure' | 'discovery' | 'recommendation' | 'travel_story' | 'inspired_by'; title: string | null; body: string; imageUrl: string | null; visibility: 'public' | 'followers' | 'private'; createdAt: string; likesCount: number; likedByMe: boolean; commentsCount: number };
-type CommunityComment = { id: string; authorId: string; authorName: string; username: string | null; body: string; createdAt: string };
+type CommunityComment = { id: string; authorId: string; authorName: string; username: string | null; body: string; createdAt: string; deletedAt: string | null };
 type PublicProfile = { id: string; display_name: string | null; username: string | null; bio: string | null; avatar_path: string | null; avatarUrl?: string | null; followers: number; followingCount: number; following: boolean };
 type ProfileConnection = { id: string; display_name: string | null; username: string | null; bio: string | null };
 type Badge = { badge_key: string; name: string; description: string; icon: string; earned_at: string };
@@ -1103,7 +1103,7 @@ export default function App() {
     setCommunityCommentsLoading(postId);
     try {
       const { data, error } = await supabase.from('community_post_comments')
-        .select('id, post_id, author_id, body, created_at')
+        .select('id, post_id, author_id, body, created_at, deleted_at')
         .eq('post_id', postId)
         .order('created_at', { ascending: true });
       if (error) throw error;
@@ -1125,6 +1125,7 @@ export default function App() {
             username: profile?.username || null,
             body: row.body,
             createdAt: row.created_at,
+            deletedAt: row.deleted_at || null,
           };
         }),
       }));
@@ -1148,6 +1149,14 @@ export default function App() {
     setExpandedCommentsPostId(postId);
     setCommunityCommentDraft('');
     await loadCommunityComments(postId);
+  }
+
+  async function deleteCommunityComment(postId: string, commentId: string) {
+    if (!supabase || !session?.user) return;
+    const { error } = await supabase.from('community_post_comments').update({ deleted_at: new Date().toISOString() }).eq('id', commentId);
+    if (error) { Alert.alert('Could not delete comment', error.message); return; }
+    await loadCommunityComments(postId);
+    setCommunityFeedRefresh((value) => value + 1);
   }
 
   async function submitCommunityComment(postId: string) {
@@ -1243,7 +1252,7 @@ export default function App() {
         : { data: [], error: null };
       if (likesResult.error) throw likesResult.error;
       const commentsResult = rows.length
-        ? await supabase!.from('community_post_comments').select('post_id').in('post_id', rows.map((row: any) => row.id))
+        ? await supabase!.from('community_post_comments').select('post_id').is('deleted_at', null).in('post_id', rows.map((row: any) => row.id))
         : { data: [], error: null };
       if (commentsResult.error) throw commentsResult.error;
       const commentsByPost = new Map<string, number>();
@@ -2182,7 +2191,7 @@ export default function App() {
                 <View style={{flexDirection:'row',alignItems:'center',gap:9,marginBottom:11}}>
                   {post.avatarUrl ? <Image source={{uri:post.avatarUrl}} style={s.activityIcon} /> : <View style={s.activityIcon}><Text style={{fontSize:22}}>✦</Text></View>}
                   <TouchableOpacity style={{flex:1}} onPress={() => { if (post.authorId !== session?.user?.id) { setViewedProfileId(post.authorId); setTab('Community'); } }}>
-                    <Text style={s.activityTitle}>{post.authorName}{post.username?'  @'+post.username:''}</Text>
+                    <Text style={s.activityTitle}>{post.authorName}</Text>
                     <Text style={s.profileEmail}>{new Date(post.createdAt).toLocaleDateString()} · {post.visibility==='private'?'Only me':post.visibility==='followers'?'Followers':'Public'}</Text>
                   </TouchableOpacity>
                 </View>
@@ -2206,8 +2215,9 @@ export default function App() {
                 </View>
                 {expandedCommentsPostId===post.id && <View style={{backgroundColor:'#F8F7F3',borderRadius:12,padding:11,marginTop:8}}>
                   {communityCommentsLoading===post.id ? <ActivityIndicator color="#C96E4F" /> : (communityComments[post.id] || []).length===0 ? <Text style={{fontSize:10,color:'#7A8179',marginBottom:9}}>Be the first to leave a comment.</Text> : (communityComments[post.id] || []).map((comment) => <View key={comment.id} style={{marginBottom:10}}>
-                    <Text style={{fontSize:10,fontWeight:'900',color:'#263B35'}}>{comment.authorName}</Text>
-                    <Text style={{fontSize:11,lineHeight:16,color:'#555A53',marginTop:2}}>{comment.body}</Text>
+                    <View style={{flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:8}}><Text style={{fontSize:10,fontWeight:'900',color:'#263B35',flex:1}}>{comment.authorName}</Text><Text style={{fontSize:8,color:'#898C85'}}>{new Date(comment.createdAt).toLocaleString()}</Text></View>
+                    <Text style={{fontSize:11,lineHeight:16,color:comment.deletedAt?'#898C85':'#555A53',marginTop:3,fontStyle:comment.deletedAt?'italic':'normal'}}>{comment.deletedAt?'Comment deleted':comment.body}</Text>
+                     {!comment.deletedAt && (comment.authorId===session?.user?.id || post.authorId===session?.user?.id) && <TouchableOpacity onPress={() => Alert.alert('Delete comment?', 'This comment will be replaced with Comment deleted.', [{text:'Cancel',style:'cancel'},{text:'Delete',style:'destructive',onPress:()=>void deleteCommunityComment(post.id,comment.id)}])} style={{alignSelf:'flex-start',paddingVertical:5}}><Text style={{fontSize:9,fontWeight:'800',color:'#A45F48'}}>Delete</Text></TouchableOpacity>}
                   </View>)}
                   <View style={{flexDirection:'row',alignItems:'center',gap:7,marginTop:4}}>
                     <TextInput value={communityCommentDraft} onChangeText={setCommunityCommentDraft} placeholder="Write a comment…" placeholderTextColor="#969991" maxLength={1000} style={[s.input,{flex:1,minHeight:39,paddingVertical:9,marginBottom:0,fontSize:11}]} />
