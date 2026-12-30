@@ -1953,7 +1953,7 @@ export default function App() {
                   </View>)}
                   <View style={s.travelPlanForm}>
                      <Text style={s.travelPlanSectionTitle}>Plan by day</Text>
-                     <Text style={s.sub}>Drag experiences by the grip handle to change their order. Add optional times above for reservations and scheduled activities.</Text>
+                     <Text style={s.sub}>Drag experiences to change their order. Timed experiences arrange themselves chronologically; untimed ideas stay in your chosen positions.</Text>
                      {[...new Set(travelPlanItems.map((item) => item.planned_date).filter((date): date is string => Boolean(date)))].sort().map((date) => <View key={date} style={{marginTop:12}}>
                        <Text style={s.travelPlanAreaName}>{new Date(date + 'T12:00:00').toLocaleDateString(undefined,{month:'long',day:'numeric',year:'numeric'})}</Text>
                        {travelPlanItems.filter((item) => item.planned_date === date).sort((a, b) => a.position - b.position).map((item) => {
@@ -1963,21 +1963,33 @@ export default function App() {
                            onStartShouldSetPanResponder: () => false,
                            onPanResponderGrant: () => setDraggingTravelPlanItemId(item.id),
                            onPanResponderTerminate: () => setDraggingTravelPlanItemId(null),
-                           onMoveShouldSetPanResponder: (_event, gesture) => Math.abs(gesture.dy) > 8 && Math.abs(gesture.dy) > Math.abs(gesture.dx),
+                           onMoveShouldSetPanResponderCapture: (_event, gesture) => Math.abs(gesture.dy) > 6 && Math.abs(gesture.dy) > Math.abs(gesture.dx),
+                           onPanResponderMove: () => setDraggingTravelPlanItemId(item.id),
                            onPanResponderRelease: (_event, gesture) => {
                              const offset = Math.round(gesture.dy / 76);
                              setDraggingTravelPlanItemId(null);
                              if (offset !== 0) void moveTravelPlanItem(item.id, offset);
                            }
                          });
-                         return activity ? <View key={item.id} style={[s.travelPlanLinkedItem,{flexDirection:'row',alignItems:'center',gap:10,opacity:draggingTravelPlanItemId===item.id?0.55:1,backgroundColor:draggingTravelPlanItemId===item.id?'#E7F0EF':'transparent'}]} {...dragResponder.panHandlers}>
+                         const rowContent = <View style={[s.travelPlanLinkedItem,{flexDirection:'row',alignItems:'center',gap:10,opacity:draggingTravelPlanItemId===item.id?0.55:1,backgroundColor:draggingTravelPlanItemId===item.id?'#E7F0EF':'transparent'}]}>
                            <Text style={{fontSize:21,color:'#8A9996',paddingHorizontal:3}}>⠿</Text>
                            <View style={{flex:1}}>
                              <Text style={s.travelPlanLinkedTitle}>{activity.title}</Text>
                              <Text style={s.sub}>{area?.name || 'No neighbourhood assigned'} · {activity.cityName}</Text>
-                             {item.planned_time && <Text style={{fontSize:11,color:'#39758A',fontWeight:'800',marginTop:3}}>{item.planned_time.slice(0,5)}</Text>}
+                             {item.planned_time && <Text style={{fontSize:11,color:'#39758A',fontWeight:'800',marginTop:3}}>{(() => { const [h,m]=item.planned_time!.slice(0,5).split(':').map(Number); return `${h%12||12}:${String(m).padStart(2,'0')} ${h>=12?'PM':'AM'}`; })()}</Text>}
                            </View>
-                         </View> : null;
+                         </View>;
+                         if (Platform.OS === 'web') {
+                           return activity ? React.createElement('div' as any, {
+                             key:item.id, draggable:true, title:'Drag to reorder',
+                             onDragStart:(event:any)=>{event.dataTransfer.effectAllowed='move';event.dataTransfer.setData('text/plain',item.id);setDraggingTravelPlanItemId(item.id);},
+                             onDragOver:(event:any)=>{event.preventDefault();event.dataTransfer.dropEffect='move';},
+                             onDrop:(event:any)=>{event.preventDefault();const sourceId=event.dataTransfer.getData('text/plain');setDraggingTravelPlanItemId(null);if(sourceId&&sourceId!==item.id){const dayItems=travelPlanItems.filter((entry)=>entry.planned_date===date).sort((a,b)=>a.position-b.position);const from=dayItems.findIndex((entry)=>entry.id===sourceId);const to=dayItems.findIndex((entry)=>entry.id===item.id);if(from>=0&&to>=0)void moveTravelPlanItem(sourceId,to-from);}},
+                             onDragEnd:()=>setDraggingTravelPlanItemId(null),
+                             style:{cursor:'grab',userSelect:'none'}
+                           },rowContent) : null;
+                         }
+                         return activity ? <View key={item.id} {...dragResponder.panHandlers}>{rowContent}</View> : null;
                        })}
                      </View>)}
                      {travelPlanItems.every((item) => !item.planned_date) && <Text style={s.sub}>No days planned yet. Assign dates to experiences in your neighbourhoods to build your itinerary.</Text>}
