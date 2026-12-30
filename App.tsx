@@ -124,7 +124,7 @@ export default function App() {
   const [communityBusyId, setCommunityBusyId] = useState<string | null>(null);
   const [followerCount, setFollowerCount] = useState(0);
   const [followingCount, setFollowingCount] = useState(0);
-  const [notifications, setNotifications] = useState<{ id: string; actorId: string; actorName: string; createdAt: string; read: boolean; notificationType: 'new_follower' | 'travel_plan_invitation'; planName: string | null; travelPlanMemberId: string | null }[]>([]);
+  const [notifications, setNotifications] = useState<{ id: string; actorId: string; actorName: string; createdAt: string; read: boolean; notificationType: 'new_follower' | 'travel_plan_invitation' | 'community_comment'; planName: string | null; travelPlanMemberId: string | null; postId: string | null }[]>([]);
   const [notificationScreen, setNotificationScreen] = useState(false);
   const [notificationError, setNotificationError] = useState('');
   const [messagesScreen, setMessagesScreen] = useState(false);
@@ -941,7 +941,7 @@ export default function App() {
       const [followers, following, notices] = await Promise.all([
         supabase!.from('profile_follows').select('follower_id', { count: 'exact', head: true }).eq('followed_id', session!.user.id),
         supabase!.from('profile_follows').select('followed_id', { count: 'exact', head: true }).eq('follower_id', session!.user.id),
-        supabase!.from('notifications').select('id, actor_id, notification_type, plan_name, travel_plan_member_id, created_at, read_at').eq('recipient_id', session!.user.id).order('created_at', { ascending: false }).limit(20),
+        supabase!.from('notifications').select('id, actor_id, notification_type, plan_name, travel_plan_member_id, post_id, created_at, read_at').eq('recipient_id', session!.user.id).order('created_at', { ascending: false }).limit(20),
       ]);
       if (followers.error) throw followers.error;
       if (following.error) throw following.error;
@@ -953,7 +953,7 @@ export default function App() {
       if (!active) return;
       setFollowerCount(followers.count || 0);
       setFollowingCount(following.count || 0);
-      setNotifications((notices.data || []).map((n) => ({ id: n.id, actorId: n.actor_id, actorName: names.get(n.actor_id) || 'An explorer', createdAt: n.created_at, read: !!n.read_at, notificationType: n.notification_type as 'new_follower' | 'travel_plan_invitation', planName: n.plan_name || null, travelPlanMemberId: n.travel_plan_member_id || null })));
+      setNotifications((notices.data || []).map((n) => ({ id: n.id, actorId: n.actor_id, actorName: names.get(n.actor_id) || 'An explorer', createdAt: n.created_at, read: !!n.read_at, notificationType: n.notification_type as 'new_follower' | 'travel_plan_invitation' | 'community_comment', planName: n.plan_name || null, travelPlanMemberId: n.travel_plan_member_id || null, postId: n.post_id || null })));
     }
     loadSocialSummary().catch((error) => { if (active) setNotificationError(error instanceof Error ? error.message : 'Could not load social updates.'); });
     return () => { active = false; };
@@ -1841,12 +1841,15 @@ export default function App() {
               if (notice.notificationType === 'travel_plan_invitation') {
                 setNotificationScreen(false); setMessagesScreen(false); setViewedProfileId(null); setViewedProfile(null);
                 setActiveTravelPlan(null); setMyListSection('plans'); setFocusedPlanInvitationId(notice.travelPlanMemberId); setTravelPlanRefresh((value) => value + 1); setTab('My Lists');
+              } else if (notice.notificationType === 'community_comment') {
+                setNotificationScreen(false); setViewedProfileId(null); setViewedProfile(null); setTab('Community');
+                if (notice.postId) { setExpandedCommentsPostId(notice.postId); void loadCommunityComments(notice.postId); }
               } else {
                 setNotificationScreen(false); setViewedProfileId(notice.actorId); setViewedProfile(null); setTab('Community');
               }
             }}>
               <View style={s.notificationIcon}><Text style={{fontSize:20}}>{notice.notificationType === 'travel_plan_invitation' ? '✈' : '✦'}</Text></View>
-              <View style={{flex:1}}><Text style={s.activityTitle}>{notice.notificationType === 'travel_plan_invitation' ? `${notice.actorName} invited you to join “${notice.planName || 'a Travel Plan'}”.` : `${notice.actorName} started following you.`}</Text><Text style={s.profileEmail}>{notice.notificationType === 'travel_plan_invitation' ? 'Tap to review your invitation · ' : ''}{new Date(notice.createdAt).toLocaleString()}</Text></View>
+              <View style={{flex:1}}><Text style={s.activityTitle}>{notice.notificationType === 'travel_plan_invitation' ? `${notice.actorName} invited you to join “${notice.planName || 'a Travel Plan'}”.` : notice.notificationType === 'community_comment' ? `${notice.actorName} commented on your post.` : `${notice.actorName} started following you.`}</Text><Text style={s.profileEmail}>{notice.notificationType === 'travel_plan_invitation' ? 'Tap to review your invitation · ' : notice.notificationType === 'community_comment' ? 'Tap to view the comment · ' : ''}{new Date(notice.createdAt).toLocaleString()}</Text></View>
               {!notice.read && <View style={s.notificationUnreadDot} />}
               <Text style={s.plus}>›</Text>
             </TouchableOpacity>)}
@@ -2201,7 +2204,7 @@ export default function App() {
                 </View>
                 {expandedCommentsPostId===post.id && <View style={{backgroundColor:'#F8F7F3',borderRadius:12,padding:11,marginTop:8}}>
                   {communityCommentsLoading===post.id ? <ActivityIndicator color="#C96E4F" /> : (communityComments[post.id] || []).length===0 ? <Text style={{fontSize:10,color:'#7A8179',marginBottom:9}}>Be the first to leave a comment.</Text> : (communityComments[post.id] || []).map((comment) => <View key={comment.id} style={{marginBottom:10}}>
-                    <Text style={{fontSize:10,fontWeight:'900',color:'#263B35'}}>{comment.authorName}{comment.username?'  @'+comment.username:''}</Text>
+                    <Text style={{fontSize:10,fontWeight:'900',color:'#263B35'}}>{comment.authorName}</Text>
                     <Text style={{fontSize:11,lineHeight:16,color:'#555A53',marginTop:2}}>{comment.body}</Text>
                   </View>)}
                   <View style={{flexDirection:'row',alignItems:'center',gap:7,marginTop:4}}>
