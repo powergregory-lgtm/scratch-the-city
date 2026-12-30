@@ -4,7 +4,7 @@ import * as ImagePicker from 'expo-image-picker';
 import type { Session } from '@supabase/supabase-js';
 import { supabase } from './lib/supabase';
 
-type Tab = 'Explore' | 'My Lists' | 'Community' | 'Memories' | 'Profile';
+type Tab = 'Explore' | 'My Lists' | 'Community' | 'Profile';
 type Explorer = { id: string; username: string | null; display_name: string | null; bio: string | null; avatar_path: string | null; followers: number; following: boolean; avatarUrl?: string | null };
 type AuthMode = 'signIn' | 'signUp';
 type City = { id: string; name: string; country: string; slug: string; activityCount: number };
