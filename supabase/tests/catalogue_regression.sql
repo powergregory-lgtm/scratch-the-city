@@ -140,7 +140,7 @@ begin
     select 1 from public.list_activities where activity_id = '20000000-0000-4000-8000-000000000001'
   ) then raise exception 'FAIL: real completion RPC did not remove default list entry'; end if;
 end;
-$;
+$$;
 
 \echo Checking voluntary personal-goal sharing
 insert into public.personal_experiences(id,user_id,title)
@@ -218,7 +218,7 @@ update public.completions set story = 'Historical story remains editable'
 where activity_id = '20000000-0000-4000-8000-000000000001' and user_id = auth.uid();
 
 \echo Checking actual rewards and return-to-list compatibility
-do $
+do $$
 declare v_a uuid; v_b uuid; v jsonb;
 begin
   select id into v_a from public.completions where activity_id = '20000000-0000-4000-8000-000000000001' and user_id = auth.uid();
@@ -260,7 +260,7 @@ begin
     raise exception 'FAIL: earned collection snapshot was lost on returning an item';
   end if;
 end;
-$;
+$$;
 
 delete from public.community_posts where id = '70000000-0000-4000-8000-000000000001';
 do $$
