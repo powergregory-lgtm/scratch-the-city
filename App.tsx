@@ -955,8 +955,10 @@ export default function App() {
       setFollowingCount(following.count || 0);
       setNotifications((notices.data || []).map((n) => ({ id: n.id, actorId: n.actor_id, actorName: names.get(n.actor_id) || 'An explorer', createdAt: n.created_at, read: !!n.read_at, notificationType: n.notification_type as 'new_follower' | 'travel_plan_invitation' | 'community_comment', planName: n.plan_name || null, travelPlanMemberId: n.travel_plan_member_id || null, postId: n.post_id || null })));
     }
-    loadSocialSummary().catch((error) => { if (active) setNotificationError(error instanceof Error ? error.message : 'Could not load social updates.'); });
-    return () => { active = false; };
+    const refreshSocialSummary = () => loadSocialSummary().catch((error) => { if (active) setNotificationError(error instanceof Error ? error.message : 'Could not load social updates.'); });
+    refreshSocialSummary();
+    const refreshId = setInterval(refreshSocialSummary, 15000);
+    return () => { active = false; clearInterval(refreshId); };
   }, [tab, session]);
 
   async function loadConversations() {
@@ -1833,7 +1835,7 @@ export default function App() {
               {notifications.some((n) => !n.read) && <TouchableOpacity onPress={markNotificationsRead}><Text style={s.seeAll}>Mark all read</Text></TouchableOpacity>}
             </View>
             {!!notificationError && <Text style={s.catalogueError}>{notificationError}</Text>}
-            {notifications.length === 0 ? <View style={s.profileEmptyCard}><Text style={s.profileEmptyIcon}>✦</Text><Text style={s.profileEmptyTitle}>You're all caught up</Text><Text style={s.profileCopy}>When someone follows you or invites you to a Travel Plan, you'll see it here.</Text></View> : notifications.map((notice) => <TouchableOpacity key={notice.id} style={[s.notificationRow, !notice.read && s.notificationUnread]} onPress={async () => {
+            {notifications.length === 0 ? <View style={s.profileEmptyCard}><Text style={s.profileEmptyIcon}>✦</Text><Text style={s.profileEmptyTitle}>You're all caught up</Text><Text style={s.profileCopy}>When someone follows you, invites you to a Travel Plan, or comments on your post, you'll see it here.</Text></View> : notifications.map((notice) => <TouchableOpacity key={notice.id} style={[s.notificationRow, !notice.read && s.notificationUnread]} onPress={async () => {
               if (!notice.read && supabase) {
                 const result = await supabase.from('notifications').update({ read_at: new Date().toISOString() }).eq('id', notice.id);
                 if (!result.error) setNotifications((current) => current.map((item) => item.id === notice.id ? { ...item, read: true } : item));
