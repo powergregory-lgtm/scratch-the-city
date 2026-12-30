@@ -152,6 +152,47 @@ create index catalogue_submissions_review_queue_idx
 alter table public.catalogue_submissions enable row level security;
 grant select, insert, update on public.catalogue_submissions to authenticated;
 
+-- Member-created rows must enter the review queue as pending. Review metadata
+-- and outcome fields are reserved for catalogue administrators.
+create or replace function public.guard_catalogue_submission_fields()
+returns trigger
+language plpgsql
+set search_path = ''
+as $function$
+begin
+  if not public.is_catalogue_admin() then
+    if tg_op = 'INSERT' then
+      if new.status <> 'pending'
+        or new.reviewer_id is not null
+        or new.reviewed_at is not null
+        or new.review_notes is not null
+        or new.resulting_activity_id is not null then
+        raise exception 'New catalogue submissions must enter the review queue as pending.';
+      end if;
+    else
+      if new.submitter_id is distinct from old.submitter_id
+        or new.submission_type is distinct from old.submission_type
+        or new.status is distinct from old.status
+        or new.reviewer_id is distinct from old.reviewer_id
+        or new.reviewed_at is distinct from old.reviewed_at
+        or new.review_notes is distinct from old.review_notes
+        or new.resulting_activity_id is distinct from old.resulting_activity_id then
+        raise exception 'Only catalogue administrators can change review details.';
+      end if;
+      if old.status <> 'pending' or new.status <> 'pending' then
+        raise exception 'Only pending submissions can be edited by their submitter.';
+      end if;
+    end if;
+  end if;
+  new.updated_at := now();
+  return new;
+end;
+$function$;
+
+create trigger catalogue_submissions_guard_fields
+  before insert or update on public.catalogue_submissions
+  for each row execute function public.guard_catalogue_submission_fields();
+
 create policy "Members can view their own catalogue submissions"
   on public.catalogue_submissions for select
   using (auth.uid() = submitter_id or public.is_catalogue_admin());
@@ -478,13 +519,18 @@ language plpgsql
 set search_path = ''
 as $function$
 begin
-  if new.personal_experience_id is not null and not exists (
-    select 1
-    from public.personal_experiences pe
-    where pe.id = new.personal_experience_id
-      and pe.user_id = new.author_id
-  ) then
-    raise exception 'You can only share your own personal experience.';
+  if new.personal_experience_id is not null then
+    if new.activity_id is not null then
+      raise exception 'A personal side quest cannot also be linked as a public catalogue experience.';
+    end if;
+    if not exists (
+      select 1
+      from public.personal_experiences pe
+      where pe.id = new.personal_experience_id
+        and pe.user_id = new.author_id
+    ) then
+      raise exception 'You can only share your own personal experience.';
+    end if;
   end if;
   return new;
 end;
