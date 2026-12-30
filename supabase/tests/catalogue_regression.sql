@@ -403,4 +403,105 @@ begin
 end;
 $$;
 \echo PASS: independent saved-city and private city-visit checks
+\echo Checking private side quest lifecycle and voluntary unsharing
+-- Fixture-only column used by live Community post editing.
+alter table public.community_posts add column if not exists updated_at timestamptz not null default now();
+set role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',false);
+do $$
+declare
+  v_goal uuid := '60000000-0000-4000-8000-000000000009';
+  v_before_saves integer := (select count(*) from public.list_activities);
+  v_before_completions integer := (select count(*) from public.completions where user_id=auth.uid());
+  v_before_points integer := (select count(*) from public.point_transactions where user_id=auth.uid());
+begin
+  insert into public.personal_experiences(id,user_id,title,description)
+    values(v_goal,auth.uid(),'Fixture side quest','Owner-only notes');
+  update public.personal_experiences set title='Edited fixture quest',status='completed',completed_at=now(),updated_at=now()
+    where id=v_goal and user_id=auth.uid();
+  if not exists (select 1 from public.personal_experiences where id=v_goal and status='completed' and completed_at is not null)
+      or (select count(*) from public.list_activities)<>v_before_saves
+      or (select count(*) from public.completions where user_id=auth.uid())<>v_before_completions
+      or (select count(*) from public.point_transactions where user_id=auth.uid())<>v_before_points then
+    raise exception 'FAIL: personal quest status or catalogue/reward independence';
+  end if;
+  begin
+    update public.personal_experiences set status='planned' where id=v_goal;
+    raise exception using errcode='XX000',message='FAIL: inconsistent quest status permitted';
+  exception when check_violation then null; end;
+  update public.personal_experiences set status='planned',completed_at=null,updated_at=now()
+    where id=v_goal and user_id=auth.uid();
+  insert into public.community_posts(id,author_id,personal_experience_id,activity_id,city_id,title,body,visibility) values
+    ('70000000-0000-4000-8000-000000000009',auth.uid(),v_goal,null,null,'Public goal story','Explicitly shared text','public'),
+    ('70000000-0000-4000-8000-000000000010',auth.uid(),v_goal,null,null,'Private goal story','Only me','private');
+  begin
+    insert into public.community_posts(author_id,personal_experience_id,activity_id,title)
+    values(auth.uid(),v_goal,'20000000-0000-4000-8000-000000000002','Impossible dual reference');
+    raise exception using errcode='XX000',message='FAIL: public catalogue link allowed on side quest';
+  exception when raise_exception then
+    if SQLERRM <> 'A personal side quest cannot also be linked as a public catalogue experience.' then raise; end if;
+  end;
+end;
+$$;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000002',false);
+do $$
+begin
+  if exists(select 1 from public.personal_experiences where id='60000000-0000-4000-8000-000000000009')
+      or not exists(select 1 from public.community_posts where id='70000000-0000-4000-8000-000000000009' and activity_id is null and city_id is null)
+      or exists(select 1 from public.community_posts where id='70000000-0000-4000-8000-000000000010') then
+    raise exception 'FAIL: personal goal/story privacy boundary';
+  end if;
+  update public.personal_experiences set title='Forged edit' where id='60000000-0000-4000-8000-000000000009';
+  if found then raise exception 'FAIL: member edited another private goal'; end if;
+  delete from public.personal_experiences where id='60000000-0000-4000-8000-000000000009';
+  if found then raise exception 'FAIL: member deleted another private goal'; end if;
+  update public.community_posts set visibility='private' where id='70000000-0000-4000-8000-000000000009';
+  if found then raise exception 'FAIL: member changed another member story visibility'; end if;
+end;
+$$;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',false);
+update public.community_posts set visibility='private',updated_at=now()
+where author_id=auth.uid() and personal_experience_id='60000000-0000-4000-8000-000000000009' and visibility in ('public','followers');
+do $$
+begin
+  if not exists(select 1 from public.personal_experiences where id='60000000-0000-4000-8000-000000000009' and description='Owner-only notes' and status='planned' and completed_at is null)
+    or (select count(*) from public.community_posts where personal_experience_id='60000000-0000-4000-8000-000000000009' and visibility='private')<>2 then
+    raise exception 'FAIL: unsharing changed private goal or lost story';
+  end if;
+end;
+$$;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000002',false);
+do $$
+begin
+  if exists(select 1 from public.community_posts where id in ('70000000-0000-4000-8000-000000000009','70000000-0000-4000-8000-000000000010')) then
+    raise exception 'FAIL: member sees a private quest story after unsharing';
+  end if;
+end;
+$$;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',false);
+delete from public.community_posts where author_id=auth.uid() and id='70000000-0000-4000-8000-000000000009';
+do $$
+begin
+  if not exists(select 1 from public.personal_experiences where id='60000000-0000-4000-8000-000000000009') then
+    raise exception 'FAIL: deleting shared story deleted personal goal';
+  end if;
+end;
+$$;
+delete from public.personal_experiences where user_id=auth.uid() and id='60000000-0000-4000-8000-000000000009';
+do $$
+begin
+  if not exists(select 1 from public.community_posts where id='70000000-0000-4000-8000-000000000010' and personal_experience_id is null and visibility='private') then
+    raise exception 'FAIL: deleting goal unexpectedly deleted retained private story';
+  end if;
+end;
+$$;
+reset role;
+do $$
+begin
+  if has_table_privilege('anon','public.personal_experiences','SELECT,INSERT,UPDATE,DELETE') then
+    raise exception 'FAIL: anonymous role has private-goal access';
+  end if;
+end;
+$$;
+\echo PASS: private personal quest lifecycle and optional story privacy
 \echo PASS: synthetic catalogue fixture regression checks
