@@ -2077,7 +2077,17 @@ export default function App() {
                     })}
                     <TouchableOpacity style={s.travelPlanAddIdeaLink} onPress={() => setShowPlanIdeas(true)}><Text style={s.travelPlanAddIdeaText}>＋ Add an idea to {area.name}</Text></TouchableOpacity>
                     {showPlanIdeas && savedActivities.filter((activity) => !travelPlanItems.some((item) => item.activity_id === activity.id)).length > 0 && savedActivities.filter((activity) => !travelPlanItems.some((item) => item.activity_id === activity.id)).map((activity) => <TouchableOpacity key={activity.id} style={s.travelPlanPickerItem} disabled={addingPlanActivity === activity.id} onPress={() => addActivityToPlan(activity, area.id)}><View style={{flex:1}}><Text style={s.travelPlanLinkedTitle}>{activity.title}</Text><Text style={s.sub}>{activity.cityName} · {activity.country}</Text></View><Text style={s.travelPlanPickerAction}>{addingPlanActivity === activity.id ? 'Adding…' : 'Add ＋'}</Text></TouchableOpacity>)}
-                  </View>)}
+                    </>;
+                    if (Platform.OS === 'web') {
+                      return React.createElement('div' as any, {
+                        key:area.id,
+                        onMouseDown:(event:any)=>{if(editingAreaId===area.id)return;event.preventDefault();draggedTravelPlanAreaId.current=area.id;setDraggingTravelPlanAreaId(area.id);},
+                        onMouseUp:(event:any)=>{event.preventDefault();const sourceId=draggedTravelPlanAreaId.current;draggedTravelPlanAreaId.current=null;setDraggingTravelPlanAreaId(null);if(sourceId&&sourceId!==area.id)void moveTravelPlanArea(sourceId,area.id);},
+                        style:{cursor:editingAreaId===area.id?'default':draggingTravelPlanAreaId===area.id?'grabbing':'grab',userSelect:'none',opacity:draggingTravelPlanAreaId===area.id?0.6:1}
+                      },areaCardContent);
+                    }
+                    return <View key={area.id} style={s.travelPlanAreaCard}>{areaCardContent}</View>;
+                  })}
                   <View style={s.travelPlanForm}>
                      <Text style={s.travelPlanSectionTitle}>Plan by day</Text>
                      <Text style={s.sub}>Drag experiences to change their order. Timed experiences arrange themselves chronologically; untimed ideas stay in your chosen positions.</Text>
