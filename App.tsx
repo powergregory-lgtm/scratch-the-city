@@ -124,8 +124,10 @@ export default function App() {
   const [communityBusyId, setCommunityBusyId] = useState<string | null>(null);
   const [followerCount, setFollowerCount] = useState(0);
   const [followingCount, setFollowingCount] = useState(0);
-  const [notifications, setNotifications] = useState<{ id: string; actorId: string; actorName: string; createdAt: string; read: boolean; notificationType: 'new_follower' | 'travel_plan_invitation' | 'community_comment'; planName: string | null; travelPlanMemberId: string | null; postId: string | null }[]>([]);
+  const [notifications, setNotifications] = useState<{ id: string; actorId: string; actorName: string; createdAt: string; read: boolean; notificationType: 'new_follower' | 'travel_plan_invitation' | 'community_comment' | 'community_like'; planName: string | null; travelPlanMemberId: string | null; postId: string | null }[]>([]);
   const [notificationScreen, setNotificationScreen] = useState(false);
+  const [showAccountMenu, setShowAccountMenu] = useState(false);
+  const [settingsScreen, setSettingsScreen] = useState(false);
   const [notificationError, setNotificationError] = useState('');
   const [messagesScreen, setMessagesScreen] = useState(false);
   const [conversations, setConversations] = useState<DirectConversation[]>([]);
@@ -1153,8 +1155,9 @@ export default function App() {
 
   async function deleteCommunityComment(postId: string, commentId: string) {
     if (!supabase || !session?.user) return;
-    const { error } = await supabase.from('community_post_comments').update({ deleted_at: new Date().toISOString() }).eq('id', commentId);
-    if (error) { Alert.alert('Could not delete comment', error.message); return; }
+    const result = await supabase.from('community_post_comments').update({ deleted_at: new Date().toISOString() }).eq('id', commentId).select('id').maybeSingle();
+    if (result.error) { Alert.alert('Could not delete comment', result.error.message); return; }
+    if (!result.data) { Alert.alert('Comment not deleted', 'The database did not confirm the update. Please check that the latest community comment soft-delete migration has been run in Supabase.'); return; }
     await loadCommunityComments(postId);
     setCommunityFeedRefresh((value) => value + 1);
   }
@@ -1176,6 +1179,16 @@ export default function App() {
     } finally {
       setCommunityCommentBusy(false);
     }
+  }
+
+  async function deleteCommunityPost(post: CommunityPost) {
+    if (!supabase || !session?.user || post.authorId !== session.user.id) return;
+    const result = await supabase.from('community_posts').delete().eq('id', post.id).eq('author_id', session.user.id).select('id').maybeSingle();
+    if (result.error) { Alert.alert('Could not delete post', result.error.message); return; }
+    if (!result.data) { Alert.alert('Post not deleted', 'The database did not confirm that this post could be deleted.'); return; }
+    setCommunityFeed((current) => current.filter((item) => item.id !== post.id));
+    setCommunityComments((current) => { const next = { ...current }; delete next[post.id]; return next; });
+    if (expandedCommentsPostId === post.id) setExpandedCommentsPostId(null);
   }
 
   async function toggleCommunityPostLike(post: CommunityPost) {
@@ -1803,13 +1816,9 @@ export default function App() {
             </TouchableOpacity>
             <TouchableOpacity
               style={s.headerProfileButton}
-              onPress={() => {
-                setMessagesScreen(false); setActiveConversation(null); setDirectMessages([]);
-                setNotificationScreen(false); setViewedProfileId(null); setViewedProfile(null);
-                setViewedProfileMemories([]); setConnectionListType(null); setScreen('home'); setTab('Profile');
-              }}
+              onPress={() => setShowAccountMenu((current) => !current)}
               accessibilityRole="button"
-              accessibilityLabel={`Open profile for ${profileUsername ? '@' + profileUsername : profileName}`}
+              accessibilityLabel={`Open account menu for ${profileUsername ? '@' + profileUsername : profileName}`}
             >
               <View style={s.avatar}>
                 {profileAvatarUrl
@@ -1820,8 +1829,33 @@ export default function App() {
             </TouchableOpacity>
           </View>
         </View>
+        {showAccountMenu && <>
+          <TouchableOpacity activeOpacity={1} onPress={() => setShowAccountMenu(false)} style={{position:'absolute',top:0,left:0,right:0,bottom:0,zIndex:10}} />
+          <View style={{position:'absolute',top:76,right:20,width:190,backgroundColor:'#FFF',borderRadius:15,padding:8,zIndex:11,borderWidth:1,borderColor:'#EAE6DE',shadowColor:'#000',shadowOpacity:0.12,shadowRadius:12,elevation:8}}>
+            <Text style={{fontSize:9,fontWeight:'900',letterSpacing:1,color:'#898C85',paddingHorizontal:10,paddingTop:8,paddingBottom:7}}>YOUR ACCOUNT</Text>
+            <TouchableOpacity onPress={() => { setShowAccountMenu(false); setMessagesScreen(false); setNotificationScreen(false); setSettingsScreen(false); setViewedProfileId(null); setViewedProfile(null); setScreen('home'); setTab('Profile'); }} style={{padding:11,borderRadius:9}}><Text style={{fontSize:12,fontWeight:'800',color:'#263B35'}}>Profile</Text></TouchableOpacity>
+            <TouchableOpacity onPress={() => { setShowAccountMenu(false); setMessagesScreen(false); setNotificationScreen(false); setSettingsScreen(true); }} style={{padding:11,borderRadius:9}}><Text style={{fontSize:12,fontWeight:'800',color:'#263B35'}}>Settings</Text></TouchableOpacity>
+            <View style={{height:1,backgroundColor:'#F0EDE7',marginVertical:4}} />
+            <TouchableOpacity onPress={() => { setShowAccountMenu(false); void signOut(); }} style={{padding:11,borderRadius:9}}><Text style={{fontSize:12,fontWeight:'800',color:'#A45F48'}}>Sign out</Text></TouchableOpacity>
+          </View>
+        </>}
         <ScrollView contentContainerStyle={s.content} showsVerticalScrollIndicator={false}>
-          {messagesScreen ? <View style={s.listPage}>
+          {settingsScreen ? <View style={s.listPage}>
+            <TouchableOpacity onPress={() => setSettingsScreen(false)} style={s.backLink}><Text style={s.backText}>← Back</Text></TouchableOpacity>
+            <Text style={s.sectionTitle}>Settings</Text>
+            <Text style={s.sub}>Manage your Scratch the City account.</Text>
+            <View style={s.profileCard}>
+              <Text style={s.tag}>ACCOUNT</Text>
+              <Text style={s.activityTitle}>{profileName || 'Traveller'}</Text>
+              <Text style={s.profileEmail}>{session.user.email}</Text>
+            </View>
+            <View style={s.profileCard}>
+              <Text style={s.tag}>COMMUNITY VISIBILITY</Text>
+              <Text style={s.profileCopy}>Choose whether other explorers can discover and follow your profile. Your memories and wishlist remain private.</Text>
+              <TouchableOpacity style={[s.profileSaveButton,{alignSelf:'flex-start',marginTop:12}]} onPress={toggleProfileVisibility}><Text style={s.profileSaveText}>{profilePublic?'✓ Public profile · Tap to make private':'Make my profile public'}</Text></TouchableOpacity>
+            </View>
+            <TouchableOpacity style={[s.secondaryButton,{alignSelf:'flex-start'}]} onPress={() => void signOut()}><Text style={s.secondaryButtonText}>Sign out</Text></TouchableOpacity>
+          </View> : messagesScreen ? <View style={s.listPage}>
             <TouchableOpacity onPress={() => { if(activeConversation){setActiveConversation(null);setDirectMessages([]);loadConversations();} else setMessagesScreen(false); }} style={s.backLink}><Text style={s.backText}>← {activeConversation ? 'All messages' : 'Back'}</Text></TouchableOpacity>
             {activeConversation ? <>
               <Text style={s.sectionTitle}>{activeConversation.peerName}</Text>
@@ -1852,15 +1886,15 @@ export default function App() {
               if (notice.notificationType === 'travel_plan_invitation') {
                 setNotificationScreen(false); setMessagesScreen(false); setViewedProfileId(null); setViewedProfile(null);
                 setActiveTravelPlan(null); setMyListSection('plans'); setFocusedPlanInvitationId(notice.travelPlanMemberId); setTravelPlanRefresh((value) => value + 1); setTab('My Lists');
-              } else if (notice.notificationType === 'community_comment') {
+              } else if (notice.notificationType === 'community_comment' || notice.notificationType === 'community_like') {
                 setNotificationScreen(false); setViewedProfileId(null); setViewedProfile(null); setTab('Community');
                 if (notice.postId) { setExpandedCommentsPostId(notice.postId); void loadCommunityComments(notice.postId); }
               } else {
                 setNotificationScreen(false); setViewedProfileId(notice.actorId); setViewedProfile(null); setTab('Community');
               }
             }}>
-              <View style={s.notificationIcon}><Text style={{fontSize:20}}>{notice.notificationType === 'travel_plan_invitation' ? '✈' : '✦'}</Text></View>
-              <View style={{flex:1}}><Text style={s.activityTitle}>{notice.notificationType === 'travel_plan_invitation' ? `${notice.actorName} invited you to join “${notice.planName || 'a Travel Plan'}”.` : notice.notificationType === 'community_comment' ? `${notice.actorName} commented on your post.` : `${notice.actorName} started following you.`}</Text><Text style={s.profileEmail}>{notice.notificationType === 'travel_plan_invitation' ? 'Tap to review your invitation · ' : notice.notificationType === 'community_comment' ? 'Tap to view the comment · ' : ''}{new Date(notice.createdAt).toLocaleString()}</Text></View>
+              <View style={s.notificationIcon}><Text style={{fontSize:20}}>{notice.notificationType === 'travel_plan_invitation' ? '✈' : notice.notificationType === 'community_like' ? '♥' : '✦'}</Text></View>
+              <View style={{flex:1}}><Text style={s.activityTitle}>{notice.notificationType === 'travel_plan_invitation' ? `${notice.actorName} invited you to join “${notice.planName || 'a Travel Plan'}”.` : notice.notificationType === 'community_comment' ? `${notice.actorName} commented on your post.` : notice.notificationType === 'community_like' ? `${notice.actorName} liked your post.` : `${notice.actorName} started following you.`}</Text><Text style={s.profileEmail}>{notice.notificationType === 'travel_plan_invitation' ? 'Tap to review your invitation · ' : notice.notificationType === 'community_comment' ? 'Tap to view the comment · ' : notice.notificationType === 'community_like' ? 'Tap to view your post · ' : ''}{new Date(notice.createdAt).toLocaleString()}</Text></View>
               {!notice.read && <View style={s.notificationUnreadDot} />}
               <Text style={s.plus}>›</Text>
             </TouchableOpacity>)}
@@ -2188,6 +2222,7 @@ export default function App() {
               <Text style={s.sectionTitle}>From your community</Text>
               <Text style={s.sub}>Real adventures. Real people. Real inspiration.</Text>
               {feedLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading community posts…</Text></View> : feedError ? <Text style={s.catalogueError}>{feedError}</Text> : communityFeed.length === 0 ? <View style={s.profileEmptyCard}><Text style={s.profileEmptyIcon}>✈</Text><Text style={s.profileEmptyTitle}>Your feed is ready for its first story</Text><Text style={s.profileCopy}>Share your first adventure above, or follow other explorers to see what inspires them.</Text></View> : communityFeed.map((post) => <View key={post.id} style={[s.profileCard,{padding:13}]}>
+                {post.authorId===session?.user?.id && <TouchableOpacity onPress={() => Alert.alert('Delete this post?', 'This will permanently remove the post, its comments and likes.', [{text:'Cancel',style:'cancel'},{text:'Delete post',style:'destructive',onPress:()=>void deleteCommunityPost(post)}])} style={{alignSelf:'flex-end',paddingVertical:3,paddingHorizontal:5,marginBottom:4}}><Text style={{fontSize:9,fontWeight:'800',color:'#A45F48'}}>Delete post</Text></TouchableOpacity>}
                 <View style={{flexDirection:'row',alignItems:'center',gap:9,marginBottom:11}}>
                   {post.avatarUrl ? <Image source={{uri:post.avatarUrl}} style={s.activityIcon} /> : <View style={s.activityIcon}><Text style={{fontSize:22}}>✦</Text></View>}
                   <TouchableOpacity style={{flex:1}} onPress={() => { if (post.authorId !== session?.user?.id) { setViewedProfileId(post.authorId); setTab('Community'); } }}>
