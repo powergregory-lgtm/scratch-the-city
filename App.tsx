@@ -123,7 +123,7 @@ export default function App() {
   const [communityBusyId, setCommunityBusyId] = useState<string | null>(null);
   const [followerCount, setFollowerCount] = useState(0);
   const [followingCount, setFollowingCount] = useState(0);
-  const [notifications, setNotifications] = useState<{ id: string; actorId: string; actorName: string; createdAt: string; read: boolean }[]>([]);
+  const [notifications, setNotifications] = useState<{ id: string; actorId: string; actorName: string; createdAt: string; read: boolean; notificationType: 'new_follower' | 'travel_plan_invitation'; planName: string | null; travelPlanMemberId: string | null }[]>([]);
   const [notificationScreen, setNotificationScreen] = useState(false);
   const [notificationError, setNotificationError] = useState('');
   const [messagesScreen, setMessagesScreen] = useState(false);
@@ -179,6 +179,7 @@ export default function App() {
   const [travelPlans, setTravelPlans] = useState<TravelPlan[]>([]);
   const [travelPlanRefresh, setTravelPlanRefresh] = useState(0);
   const [pendingPlanInvitations, setPendingPlanInvitations] = useState<{id:string;plan_id:string;plan_name:string;destination_name:string;invited_by:string;created_at:string}[]>([]);
+  const [focusedPlanInvitationId, setFocusedPlanInvitationId] = useState<string | null>(null);
   const [acceptingPlanInvitation, setAcceptingPlanInvitation] = useState<string | null>(null);
   const [showManageTravelGroup, setShowManageTravelGroup] = useState(false);
   const [travelPlanInviteUsername, setTravelPlanInviteUsername] = useState('');
@@ -820,6 +821,19 @@ export default function App() {
     finally { setSendingPlanInvitation(false); }
   }
 
+  async function declineTravelPlanInvitation(invitationId: string) {
+    if (!supabase) return;
+    setAcceptingPlanInvitation(invitationId); setTravelPlansError('');
+    try {
+      const { error } = await supabase.from('travel_plan_members').delete().eq('id', invitationId).eq('status', 'pending');
+      if (error) throw error;
+      setPendingPlanInvitations((current) => current.filter((invitation) => invitation.id !== invitationId));
+      setFocusedPlanInvitationId(null);
+      setTravelPlanRefresh((value) => value + 1);
+    } catch (error) { setTravelPlansError(error instanceof Error ? error.message : 'Could not decline this invitation. Please try again.'); }
+    finally { setAcceptingPlanInvitation(null); }
+  }
+
   async function acceptTravelPlanInvitation(invitationId: string) {
     if (!supabase) return;
     setAcceptingPlanInvitation(invitationId); setTravelPlansError('');
@@ -827,6 +841,7 @@ export default function App() {
       const { error } = await supabase.from('travel_plan_members').update({ status: 'accepted', accepted_at: new Date().toISOString() }).eq('id', invitationId).eq('status', 'pending');
       if (error) throw error;
       setPendingPlanInvitations((current) => current.filter((invitation) => invitation.id !== invitationId));
+      setFocusedPlanInvitationId(null);
       setTravelPlanRefresh((value) => value + 1);
     } catch (error) { setTravelPlansError(error instanceof Error ? error.message : 'Could not accept this invitation. Please try again.'); }
     finally { setAcceptingPlanInvitation(null); }
@@ -894,7 +909,7 @@ export default function App() {
       const [followers, following, notices] = await Promise.all([
         supabase!.from('profile_follows').select('follower_id', { count: 'exact', head: true }).eq('followed_id', session!.user.id),
         supabase!.from('profile_follows').select('followed_id', { count: 'exact', head: true }).eq('follower_id', session!.user.id),
-        supabase!.from('notifications').select('id, actor_id, created_at, read_at').eq('recipient_id', session!.user.id).order('created_at', { ascending: false }).limit(20),
+        supabase!.from('notifications').select('id, actor_id, notification_type, plan_name, travel_plan_member_id, created_at, read_at').eq('recipient_id', session!.user.id).order('created_at', { ascending: false }).limit(20),
       ]);
       if (followers.error) throw followers.error;
       if (following.error) throw following.error;
@@ -906,7 +921,7 @@ export default function App() {
       if (!active) return;
       setFollowerCount(followers.count || 0);
       setFollowingCount(following.count || 0);
-      setNotifications((notices.data || []).map((n) => ({ id: n.id, actorId: n.actor_id, actorName: names.get(n.actor_id) || 'An explorer', createdAt: n.created_at, read: !!n.read_at })));
+      setNotifications((notices.data || []).map((n) => ({ id: n.id, actorId: n.actor_id, actorName: names.get(n.actor_id) || 'An explorer', createdAt: n.created_at, read: !!n.read_at, notificationType: n.notification_type as 'new_follower' | 'travel_plan_invitation', planName: n.plan_name || null, travelPlanMemberId: n.travel_plan_member_id || null })));
     }
     loadSocialSummary().catch((error) => { if (active) setNotificationError(error instanceof Error ? error.message : 'Could not load social updates.'); });
     return () => { active = false; };
@@ -1657,15 +1672,20 @@ export default function App() {
               {notifications.some((n) => !n.read) && <TouchableOpacity onPress={markNotificationsRead}><Text style={s.seeAll}>Mark all read</Text></TouchableOpacity>}
             </View>
             {!!notificationError && <Text style={s.catalogueError}>{notificationError}</Text>}
-            {notifications.length === 0 ? <View style={s.profileEmptyCard}><Text style={s.profileEmptyIcon}>✦</Text><Text style={s.profileEmptyTitle}>You're all caught up</Text><Text style={s.profileCopy}>When someone follows you, you'll see it here.</Text></View> : notifications.map((notice) => <TouchableOpacity key={notice.id} style={[s.notificationRow, !notice.read && s.notificationUnread]} onPress={async () => {
+            {notifications.length === 0 ? <View style={s.profileEmptyCard}><Text style={s.profileEmptyIcon}>✦</Text><Text style={s.profileEmptyTitle}>You're all caught up</Text><Text style={s.profileCopy}>When someone follows you or invites you to a Travel Plan, you'll see it here.</Text></View> : notifications.map((notice) => <TouchableOpacity key={notice.id} style={[s.notificationRow, !notice.read && s.notificationUnread]} onPress={async () => {
               if (!notice.read && supabase) {
                 const result = await supabase.from('notifications').update({ read_at: new Date().toISOString() }).eq('id', notice.id);
                 if (!result.error) setNotifications((current) => current.map((item) => item.id === notice.id ? { ...item, read: true } : item));
               }
-              setNotificationScreen(false); setViewedProfileId(notice.actorId); setViewedProfile(null); setTab('Community');
+              if (notice.notificationType === 'travel_plan_invitation') {
+                setNotificationScreen(false); setMessagesScreen(false); setViewedProfileId(null); setViewedProfile(null);
+                setActiveTravelPlan(null); setMyListSection('plans'); setFocusedPlanInvitationId(notice.travelPlanMemberId); setTab('My Lists');
+              } else {
+                setNotificationScreen(false); setViewedProfileId(notice.actorId); setViewedProfile(null); setTab('Community');
+              }
             }}>
-              <View style={s.notificationIcon}><Text style={{fontSize:20}}>✦</Text></View>
-              <View style={{flex:1}}><Text style={s.activityTitle}>{notice.actorName} started following you.</Text><Text style={s.profileEmail}>{new Date(notice.createdAt).toLocaleString()}</Text></View>
+              <View style={s.notificationIcon}><Text style={{fontSize:20}}>{notice.notificationType === 'travel_plan_invitation' ? '✈' : '✦'}</Text></View>
+              <View style={{flex:1}}><Text style={s.activityTitle}>{notice.notificationType === 'travel_plan_invitation' ? `${notice.actorName} invited you to join “${notice.planName || 'a Travel Plan'}”.` : `${notice.actorName} started following you.`}</Text><Text style={s.profileEmail}>{notice.notificationType === 'travel_plan_invitation' ? 'Tap to review your invitation · ' : ''}{new Date(notice.createdAt).toLocaleString()}</Text></View>
               {!notice.read && <View style={s.notificationUnreadDot} />}
               <Text style={s.plus}>›</Text>
             </TouchableOpacity>)}
@@ -2138,7 +2158,7 @@ export default function App() {
               </View>}
               {pendingPlanInvitations.length > 0 && <View style={[s.travelPlanForm,{marginBottom:16}]}>
                 <Text style={s.sectionTitle}>Travel Plan invitations</Text><Text style={s.sub}>You’ve been invited to collaborate on these trips.</Text>
-                {pendingPlanInvitations.map((invitation) => <View key={invitation.id} style={{paddingVertical:11,borderTopWidth:1,borderTopColor:'#EEEAE2'}}><Text style={s.travelPlanCardTitle}>{invitation.plan_name}</Text><Text style={s.travelPlanCardDestination}>⌖ {invitation.destination_name}</Text><TouchableOpacity style={[s.profileSaveButton,{alignSelf:'flex-start',marginTop:10}]} onPress={() => acceptTravelPlanInvitation(invitation.id)} disabled={acceptingPlanInvitation===invitation.id}><Text style={s.profileSaveText}>{acceptingPlanInvitation===invitation.id?'Accepting…':'Accept invitation'}</Text></TouchableOpacity></View>)}
+                {pendingPlanInvitations.map((invitation) => <View key={invitation.id} style={{padding:12,marginTop:8,borderRadius:12,borderWidth:focusedPlanInvitationId===invitation.id?2:1,borderColor:focusedPlanInvitationId===invitation.id?'#39758A':'#EEEAE2',backgroundColor:focusedPlanInvitationId===invitation.id?'#F0F6F5':'transparent'}}><Text style={s.travelPlanCardTitle}>{invitation.plan_name}</Text><Text style={s.travelPlanCardDestination}>⌖ {invitation.destination_name}</Text><View style={{flexDirection:'row',alignItems:'center',gap:10,marginTop:10,flexWrap:'wrap'}}><TouchableOpacity style={[s.profileSaveButton,{alignSelf:'flex-start',marginTop:0}]} onPress={() => acceptTravelPlanInvitation(invitation.id)} disabled={acceptingPlanInvitation===invitation.id}><Text style={s.profileSaveText}>{acceptingPlanInvitation===invitation.id?'Working…':'Accept invitation'}</Text></TouchableOpacity><TouchableOpacity onPress={() => declineTravelPlanInvitation(invitation.id)} disabled={acceptingPlanInvitation===invitation.id} style={{paddingVertical:9,paddingHorizontal:12}}><Text style={{fontSize:11,color:'#A45F48',fontWeight:'800'}}>Decline</Text></TouchableOpacity></View></View>)}
               </View>}
               {activeTravelPlan ? <View>
                 <TouchableOpacity style={s.travelPlanBack} onPress={() => { setActiveTravelPlan(null); setShowPlanIdeas(false); setTravelPlansError(''); }}><Text style={s.travelPlanBackText}>‹  All travel plans</Text></TouchableOpacity>
