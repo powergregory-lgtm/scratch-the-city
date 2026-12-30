@@ -17,9 +17,9 @@ create table public.profiles (id uuid primary key references auth.users(id), is_
 create table public.profile_follows (follower_id uuid references auth.users(id), followed_id uuid references auth.users(id), primary key (follower_id, followed_id));
 create table public.cities (id uuid primary key default gen_random_uuid(), name text not null);
 create table public.activities (id uuid primary key default gen_random_uuid(), city_id uuid not null references public.cities(id) on delete cascade, title text not null);
-create table public.user_lists (id uuid primary key, user_id uuid not null references auth.users(id));
+create table public.user_lists (id uuid primary key default gen_random_uuid(), user_id uuid not null references auth.users(id), name text not null default 'My Bucket List', is_default boolean not null default true);
 create table public.list_activities (list_id uuid references public.user_lists(id), activity_id uuid references public.activities(id) on delete cascade, primary key (list_id, activity_id));
-create table public.completions (id uuid primary key default gen_random_uuid(), user_id uuid not null references auth.users(id), activity_id uuid not null references public.activities(id) on delete cascade, story text, shared_with_followers boolean not null default false, unique (user_id, activity_id));
+create table public.completions (id uuid primary key default gen_random_uuid(), user_id uuid not null references auth.users(id), activity_id uuid not null references public.activities(id) on delete cascade, story text, revealed_at timestamptz, shared_with_followers boolean not null default false, unique (user_id, activity_id));
 create table public.travel_plans (id uuid primary key, owner_id uuid references auth.users(id));
 create table public.travel_plan_members (plan_id uuid references public.travel_plans(id), user_id uuid references auth.users(id), primary key (plan_id, user_id));
 create table public.travel_plan_areas (id uuid primary key, plan_id uuid references public.travel_plans(id));
@@ -27,7 +27,8 @@ create table public.travel_plan_activities (id uuid primary key default gen_rand
 create table public.community_posts (id uuid primary key default gen_random_uuid(), author_id uuid not null references auth.users(id), activity_id uuid references public.activities(id) on delete set null, city_id uuid references public.cities(id) on delete set null, visibility text not null default 'public', title text, body text);
 
 -- These are representative versions of the legacy helpers and policies
--- confirmed by the live preflight. The real Supabase RPC is not replaced.
+-- confirmed by the live preflight. The runner replaces the placeholder
+-- completion RPC with the original rewards migration from the repository.
 create function public.is_travel_plan_member(p_plan_id uuid) returns boolean
 language sql stable security definer set search_path = '' as $$
   select exists (select 1 from public.travel_plans where id = p_plan_id and owner_id = auth.uid())
