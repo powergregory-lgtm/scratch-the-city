@@ -1280,6 +1280,7 @@ export default function App() {
     if (!supabase || !session?.user || !selectedActivity) return;
     setCompletingActivity(true);
     setCompletionMessage('');
+    let communityShareMessage = '';
     try {
       let photoPath: string | null = null;
       if (memoryPhoto) {
@@ -1296,17 +1297,21 @@ export default function App() {
       const journalUpdate = await supabase.from('completions').update({ story: memoryStory.trim() || null, photo_path: photoPath, rating: memoryRating, visited_on: memoryVisitedOn, shared_with_followers: false }).eq('user_id', session.user.id).eq('activity_id', selectedActivity.id);
       if (journalUpdate.error) throw journalUpdate.error;
       if (shareCompletionToCommunity) {
-        const { error: postError } = await supabase.from('community_posts').insert({
-          author_id: session.user.id,
-          post_type: 'completed_experience',
-          title: selectedActivity.title,
-          body: memoryStory.trim() || `I completed ${selectedActivity.title} in ${selectedActivity.cityName}, ${selectedActivity.country}.`,
-          image_path: photoPath,
-          activity_id: selectedActivity.id,
-          city_id: selectedActivity.cityId,
-          visibility: 'public',
-        });
-        if (postError) throw new Error(`Your memory was saved, but the Community post could not be published: ${postError.message}`);
+        if (!profilePublic) {
+          communityShareMessage = ' Your memory is saved privately. To share it with the Community, first make your profile public in Profile settings.';
+        } else {
+          const { error: postError } = await supabase.from('community_posts').insert({
+            author_id: session.user.id,
+            post_type: 'completed_experience',
+            title: selectedActivity.title,
+            body: memoryStory.trim() || `I completed ${selectedActivity.title} in ${selectedActivity.cityName}, ${selectedActivity.country}.`,
+            image_path: photoPath,
+            activity_id: selectedActivity.id,
+            city_id: selectedActivity.cityId,
+            visibility: 'public',
+          });
+          if (postError) communityShareMessage = ` Your memory is saved, but the Community post could not be published: ${postError.message}`;
+        }
       }
       let photoUrl: string | null = null;
       if (photoPath) { const signed = await supabase.storage.from('memory-photos').createSignedUrl(photoPath, 3600); photoUrl = signed.data?.signedUrl || null; }
@@ -1314,7 +1319,7 @@ export default function App() {
       setCompletedActivities((current) => current.some((item) => item.id === selectedActivity.id) ? current : [{ ...selectedActivity, rewardPoints: result.reward_points || 10, story: memoryStory.trim(), photoPath, photoUrl, rating: memoryRating, visitedOn: memoryVisitedOn, sharedWithFollowers: false }, ...current]);
       setShowMemoryComposer(false);
       setShareCompletionToCommunity(false);
-      setCompletionMessage(shareCompletionToCommunity ? 'Memory saved and shared with the Community! +50 points earned. Your scratch reward is waiting in Memories.' : 'Memory saved! +50 points earned. Your scratch reward is waiting in Memories.');
+      setCompletionMessage(shareCompletionToCommunity && !communityShareMessage ? 'Memory saved and shared with the Community! +50 points earned. Your scratch reward is waiting in Memories.' : 'Memory saved! +50 points earned. Your scratch reward is waiting in Memories.' + communityShareMessage);
     } catch (error) { setCompletionMessage(error instanceof Error ? error.message : 'Could not save your memory. Please try again.'); }
     finally { setCompletingActivity(false); }
   }
