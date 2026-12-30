@@ -213,6 +213,11 @@ create policy "Catalogue administrators can review submissions"
   using (public.is_catalogue_admin())
   with check (public.is_catalogue_admin());
 
+create policy "Members can edit their pending catalogue submissions"
+  on public.catalogue_submissions for update
+  using (auth.uid() = submitter_id and status = 'pending')
+  with check (auth.uid() = submitter_id and status = 'pending');
+
 -- ---------------------------------------------------------------------------
 -- 4. Curated collections
 -- ---------------------------------------------------------------------------
