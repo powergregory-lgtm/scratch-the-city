@@ -60,6 +60,8 @@ export default function App() {
   const exploreCardWidth = isWideExplore ? explorePanelWidth - 36 : windowWidth - 80;
   const alleyPanResponder = useMemo(() => PanResponder.create({
     onStartShouldSetPanResponder: () => false,
+                            onPanResponderGrant: () => setDraggingTravelPlanItemId(item.id),
+                            onPanResponderTerminate: () => setDraggingTravelPlanItemId(null),
     onMoveShouldSetPanResponderCapture: (_event, gesture) =>
       Math.abs(gesture.dx) > 8 && Math.abs(gesture.dx) > Math.abs(gesture.dy),
     onPanResponderGrant: () => {
@@ -192,6 +194,7 @@ export default function App() {
   const [openDatePickerItemId, setOpenDatePickerItemId] = useState<string | null>(null);
   const [calendarMonth, setCalendarMonth] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1));
   const [travelPlanTimeDrafts, setTravelPlanTimeDrafts] = useState<Record<string,string>>({});
+  const [draggingTravelPlanItemId, setDraggingTravelPlanItemId] = useState<string | null>(null);
   const [savedListGrouping, setSavedListGrouping] = useState<SavedListGrouping>('continent');
   const [expandedSavedGroups, setExpandedSavedGroups] = useState<Record<string, boolean>>({});
   const savedListGroups = useMemo<SavedListGroup[]>(() => {
@@ -541,7 +544,7 @@ export default function App() {
     if (!supabase || !activeTravelPlan) return;
     const draft = (travelPlanTimeDrafts[itemId] || '').trim();
     const normalized = draft || null;
-    if (draft && !/^([01]\\d|2[0-3]):[0-5]\\d$/.test(draft)) {
+    if (draft && !/^([01]\d|2[0-3]):[0-5]\d$/.test(draft)) {
       setTravelPlansError('Please enter a time in 24-hour format, such as 09:30 or 14:00.');
       return;
     }
@@ -1918,7 +1921,7 @@ export default function App() {
                              if (offset !== 0) void moveTravelPlanItem(item.id, offset);
                            }
                          });
-                         return activity ? <View key={item.id} style={[s.travelPlanLinkedItem,{flexDirection:'row',alignItems:'center',gap:10}]} {...dragResponder.panHandlers}>
+                         return activity ? <View key={item.id} style={[s.travelPlanLinkedItem,{flexDirection:'row',alignItems:'center',gap:10,opacity:draggingTravelPlanItemId===item.id?0.55:1,backgroundColor:draggingTravelPlanItemId===item.id?'#E7F0EF':'transparent'}]} {...dragResponder.panHandlers}>
                            <Text style={{fontSize:21,color:'#8A9996',paddingHorizontal:3}}>⠿</Text>
                            <View style={{flex:1}}>
                              <Text style={s.travelPlanLinkedTitle}>{activity.title}</Text>
