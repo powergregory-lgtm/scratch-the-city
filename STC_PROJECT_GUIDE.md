@@ -132,6 +132,16 @@ Every public catalogue experience belongs to a real city/destination. Do not cre
 - Introduce seasonal, limited-time, special-event and other editorial categories later. A place-specific seasonal item should remain associated with its city.
 - Routine catalogue removal is **archival rather than permanent deletion**. Protect member memories, completed experiences, saved ideas, Community links, collection progress and travel plans. Permanent deletion is exceptional, restricted and dependent on a controlled dependency/impact check. No normal administrator action should silently cascade away members' history.
 
+### Future expansion: public discovery versus official city lists
+
+Founder raised this as a later idea on 30 December 2026, not a request to interrupt collection UI development. STC and authorized administrators for a region, country or city should retain editorial control of official city lists and collections within their assigned scope (regional role enforcement is not yet implemented). An attraction owner or aspiring contributor should be able to prepare an item and request official placement. A city list can remain selective (the founder used a New York list of under about 50 as an example) without excluding every other legitimate experience from STC.
+
+Proposed distinction for later design review:
+- **Official curated list/collection membership:** deliberate editorial selection. Applying for a place does not confer it. A business cannot self-approve, buy a guaranteed spot, or inflate completion criteria.
+- **Extended city discovery:** searchable non-curated experiences, potentially under “Off the Grid” or a similar city discovery category. “Hidden Gems” could be a separately curated selection, not an automatic label for every unselected listing. An attraction can be eligible for public discovery while its request for official inclusion is pending or declined, provided it passes a separate public-content/moderation and canonical-duplicate review. Drafts, spam, unsafe or otherwise disallowed content should not become public merely because the creator requests visibility. A rejection for official selection is not automatically a rejection for public visibility.
+- Keep the canonical experience identity tied to the actual city; do not make duplicates for each list, or use fake cities. Separate publication/visibility, verification, official-list membership and submission review. A single public item may belong to zero or many curated lists/collections. Protect existing personal memories, saves, Community links and achievements when changing editorial membership. Exclude extended-discovery items from official city-list completion criteria unless chosen by an authorized editor.
+- Current implementation treats published city activities as discovery/city-list items; it does **not** yet separately support official membership or general searchable public directory entries. A future explicit membership model and regional admin scope/moderation workflow will be needed. Do not simply publish extra submissions under present rules or weaken the approval safeguards.
+
 ### B. Saving a city and city visits
 
 Members may save Paris itself and also save specific Paris experiences. Saving or removing the city must not automatically save or remove all of its experiences. A member may record **Visited** even if they did none or only some of the city's experiences. Saving, visiting and completing are independent concepts.
@@ -150,6 +160,18 @@ Examples: “Visit all MLB ballparks” or a curated set of prestigious golf cou
 - Save a collection to My List independently of saving its items. Do not bulk-add everything automatically.
 - Progress uses the member's existing individual completions, even if an experience was completed before the collection was saved or via another list.
 - When all eligible items are complete, offer explicit completion confirmation and keep an achievement snapshot so later editorial changes do not erase the member's achievement. Specify how archival and changing collection content affect progress before release.
+
+**First collection proposal (not yet created or published): Five Iconic Landmarks.** The founder supplied a read-only inventory of 41 published activities across 11 real cities. The following five are exact existing catalogue titles, proposed to exercise cross-city reuse rather than create new activities:
+
+| Position | City | Country | Existing activity title |
+|---|---|---|---|
+| 1 | Barcelona | Spain | Admire the Sagrada Família |
+| 2 | Paris | France | See the Eiffel Tower sparkle |
+| 3 | Rome | Italy | Explore the Colosseum |
+| 4 | Tokyo | Japan | Explore Senso-ji Temple |
+| 5 | Sydney | Australia | Walk across the Sydney Harbour Bridge |
+
+The collection is a proposed initial editorial/QA example; confirm the selection with the founder before writing live records. Resolve exact canonical IDs by city/country/title and require a unique currently published match before any insert. Use a controlled draft/publish process, no self-appointed admin, no duplicate experience inserts, and no new main migration for the member-side UI. The existing foundation has the required tables and completion RPC. Current next implementation: published collection discovery in Explore, independent gold bucket saving, a saved collections section in My Ideas, collection detail with existing activity links and progress from existing completions, and explicit server-confirmed completion. Confirmed snapshots should remain intact; proposed first UI disallows removing an earned collection until durable achievement/unsave semantics are designed. Use only current published items for new progress, retain previously earned snapshots separately; require backend confirmation. Test with both accounts, existing completion histories and independent saves. No new code for this milestone has yet been committed.
 
 ### D. Personal goals / side quests
 
@@ -221,7 +243,7 @@ For each significant change:
 
 ### Maintaining this living guide
 
-Read this file at the start of new STC development chats. After a meaningful milestone or product decision, update the relevant sections with the decision, actual implementation/test status, and the next step. Keep a concise checkpoint history; include commit references and migration status when useful. If a new decision conflicts with this guide, clarify it with the founder and then update the record. Keep future plans distinct from tested results.
+Read this file at the start of new STC development chats. For a chat/model/account/developer handoff, use the current branch and this guide rather than depending on access to prior chat history. Verify repository state, founder's applied SQL status and latest tests before editing. No credentials, personal database exports or private account details belong in the handoff. After a meaningful milestone or product decision, update the relevant sections with the decision, actual implementation/test status, and the next step. Keep a concise checkpoint history; include commit references and migration status when useful. If a new decision conflicts with this guide, clarify it with the founder and then update the record. Keep future plans distinct from tested results.
 
 | Date | Checkpoint | Next action |
 |---|---|---|
@@ -246,6 +268,7 @@ Read this file at the start of new STC development chats. After a meaningful mil
 | 2026-12-30 | Founder supplied a passing TypeScript/disposable Community photo policy test result, reported successful live SQL policy application, then reported all requested two-account photo checklist items worked. Photo milestone complete for the current development baseline. | Next recommended visible milestone: independent city saving and visited state using the existing catalogue tables; plan collection progress and personal quest UI separately. |
 | 2026-12-30 | Founder approved independent city saves and visits. App change committed (`8b1497a`) and disposable city membership regression added (`481c5b8`). 3 city identity and 9 mocked mutation checks passed; no main database change. Founder also raised a restaurant/menu tasting collection as a potential flexible future use case. | Pull, typecheck and rerun disposable catalogue regression; verify saved/visited city independence and cross-account privacy. Keep real cities distinct from collections; defer private custom collections and restaurant-specific features. |
 | 2026-12-30 | Founder reports all six live checklist items for city saving/visits passed, including independent city/experience saves, visit status, removing a city without affecting the experience/visit, and cross-account separation. Separate console output for the expanded disposable city regression was not supplied. | Next: curated collection creation/publication and the collection save/progress UI; establish an authorized admin workflow and use an intentionally selected first collection of existing published items. |
+| 2026-12-30 | Founder supplied the published activity inventory (41 items/11 cities) and proposed scoped editorial admins and public extended discovery for attractions not selected for official city lists. Future design recorded separately; first five-landmark collection proposed from exact titles. Documentation checkpoint only; no new collection, UI or main database changes. | Resume member collection interface and controlled creation/publication of the first curated collection. Keep extended discovery/region governance deferred. |
 
 ### Live preflight findings (30 December 2026)
 
