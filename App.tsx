@@ -153,6 +153,8 @@ export default function App() {
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [editingProfile, setEditingProfile] = useState(false);
   const [editProfileName, setEditProfileName] = useState('');
+  const [profileUsername, setProfileUsername] = useState('');
+  const [editProfileUsername, setEditProfileUsername] = useState('');
   const [editProfileBio, setEditProfileBio] = useState('');
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileMessage, setProfileMessage] = useState('');
@@ -284,6 +286,8 @@ export default function App() {
   useEffect(() => {
     if (!supabase || !session?.user) {
       setProfileName('');
+      setProfileUsername('');
+      setEditProfileUsername('');
       setProfileBio('');
       setProfileAvatarUrl(null);
       setHighlightActivityIds([]);
@@ -296,6 +300,8 @@ export default function App() {
         if (!active) return;
         if (error) console.warn('Profile lookup:', error.message);
         setProfileName(data?.display_name || data?.username || session.user.email || 'Traveller');
+        setProfileUsername(data?.username || '');
+        setEditProfileUsername(data?.username || '');
         setProfileBio(data?.bio || '');
         setProfilePublic(data?.is_public === true);
         setEditProfileName(data?.display_name || data?.username || '');
@@ -1457,16 +1463,32 @@ export default function App() {
   async function saveProfile() {
     if (!supabase || !session?.user) return;
     const cleanName = editProfileName.trim();
+    const cleanUsername = editProfileUsername.trim().replace(/^@/, '').toLowerCase();
     if (!cleanName) {
       setProfileMessage('Please add a display name before saving.');
+      return;
+    }
+    if (!/^[a-z0-9][a-z0-9_.]{2,19}$/.test(cleanUsername)) {
+      setProfileMessage('Your username must be 3–20 characters and use only letters, numbers, dots or underscores. It must start with a letter or number.');
       return;
     }
     setSavingProfile(true);
     setProfileMessage('');
     try {
-      const { error } = await supabase.from('profiles').update({ display_name: cleanName, bio: editProfileBio.trim() || null, updated_at: new Date().toISOString() }).eq('id', session.user.id);
-      if (error) throw error;
+      const { data: matchingProfiles, error: usernameCheckError } = await supabase.from('profiles').select('id').ilike('username', cleanUsername).neq('id', session.user.id).limit(1);
+      if (usernameCheckError) throw usernameCheckError;
+      if (matchingProfiles && matchingProfiles.length > 0) {
+        setProfileMessage('That username is already taken. Please choose another.');
+        return;
+      }
+      const { error } = await supabase.from('profiles').update({ display_name: cleanName, username: cleanUsername, bio: editProfileBio.trim() || null, updated_at: new Date().toISOString() }).eq('id', session.user.id);
+      if (error) {
+        if (error.code === '23505') throw new Error('That username is already taken. Please choose another.');
+        throw error;
+      }
       setProfileName(cleanName);
+      setProfileUsername(cleanUsername);
+      setEditProfileUsername(cleanUsername);
       setProfileBio(editProfileBio.trim());
       setEditingProfile(false);
       setProfileMessage('Your profile has been updated.');
@@ -1941,17 +1963,21 @@ export default function App() {
                 {editingProfile ? <>
                   <Text style={s.profileEditLabel}>YOUR DISPLAY NAME</Text>
                   <TextInput style={s.profileInput} value={editProfileName} onChangeText={setEditProfileName} placeholder="Your display name" maxLength={40} />
+                  <Text style={s.profileEditLabel}>YOUR UNIQUE USERNAME</Text>
+                  <TextInput style={s.profileInput} value={editProfileUsername} onChangeText={(value) => setEditProfileUsername(value.toLowerCase().replace(/[^a-z0-9_.@]/g, ''))} placeholder="e.g. cityexplorer" autoCapitalize="none" autoCorrect={false} maxLength={21} />
+                  <Text style={{color:'#898C85',fontSize:9,lineHeight:14,marginTop:-5,marginBottom:8}}>Your @username helps friends find you for shared travel plans. Use 3–20 letters, numbers, dots or underscores.</Text>
                   <Text style={s.profileEditLabel}>A LITTLE ABOUT YOU</Text>
                   <TextInput style={[s.profileInput, s.profileBioInput]} value={editProfileBio} onChangeText={setEditProfileBio} placeholder="A little about your adventures…" multiline maxLength={180} />
                   <View style={s.profileActions}>
                     <TouchableOpacity style={s.profileSaveButton} onPress={saveProfile} disabled={savingProfile}><Text style={s.profileSaveText}>{savingProfile ? 'Saving…' : 'Save changes'}</Text></TouchableOpacity>
-                    <TouchableOpacity style={s.profileCancelButton} onPress={() => { setEditProfileName(profileName); setEditProfileBio(profileBio); setEditingProfile(false); setProfileMessage(''); }}><Text style={s.profileCancelText}>Cancel</Text></TouchableOpacity>
+                    <TouchableOpacity style={s.profileCancelButton} onPress={() => { setEditProfileName(profileName); setEditProfileUsername(profileUsername); setEditProfileBio(profileBio); setEditingProfile(false); setProfileMessage(''); }}><Text style={s.profileCancelText}>Cancel</Text></TouchableOpacity>
                   </View>
                 </> : <>
                   <Text style={s.profileDisplayName}>{profileName || session.user.email || 'Traveller'}</Text>
+                  {!!profileUsername && <Text style={s.profileEmail}>@{profileUsername}</Text>}
                   <Text style={s.profileEmail}>{session.user.email}</Text>
                   <Text style={s.profileBio}>{profileBio || 'Your next great story is waiting to be written.'}</Text>
-                  <TouchableOpacity style={s.editProfileButton} onPress={() => { setEditProfileName(profileName); setEditProfileBio(profileBio); setEditingProfile(true); setProfileMessage(''); }}><Text style={s.editProfileText}>Edit profile  ↗</Text></TouchableOpacity>
+                  <TouchableOpacity style={s.editProfileButton} onPress={() => { setEditProfileName(profileName); setEditProfileUsername(profileUsername); setEditProfileBio(profileBio); setEditingProfile(true); setProfileMessage(''); }}><Text style={s.editProfileText}>Edit profile  ↗</Text></TouchableOpacity>
                 </>}
               </View>
               <View style={{flexDirection:'row', gap:10, marginBottom:12}}>
