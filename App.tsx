@@ -9,7 +9,7 @@ type Explorer = { id: string; username: string | null; display_name: string | nu
 type AuthMode = 'signIn' | 'signUp';
 type City = { id: string; name: string; country: string; slug: string; activityCount: number };
 type Activity = { id: string; cityId: string; title: string; description: string | null; category: string | null; estimated_minutes: number | null; cityName: string; country: string; revealedAt?: string | null; rewardPoints?: number; rewardRevealedAt?: string | null; story?: string | null; photoPath?: string | null; photoUrl?: string | null; rating?: number | null; visitedOn?: string | null; sharedWithFollowers?: boolean };
-type CommunityPost = { id: string; authorId: string; authorName: string; username: string | null; avatarUrl: string | null; postType: 'completed_experience' | 'upcoming_adventure' | 'discovery' | 'recommendation' | 'travel_story' | 'inspired_by'; title: string | null; body: string; imageUrl: string | null; visibility: 'public' | 'followers' | 'private'; createdAt: string };
+type CommunityPost = { id: string; authorId: string; authorName: string; username: string | null; avatarUrl: string | null; postType: 'completed_experience' | 'upcoming_adventure' | 'discovery' | 'recommendation' | 'travel_story' | 'inspired_by'; title: string | null; body: string; imageUrl: string | null; visibility: 'public' | 'followers' | 'private'; createdAt: string; likesCount: number; likedByMe: boolean };
 type PublicProfile = { id: string; display_name: string | null; username: string | null; bio: string | null; avatar_path: string | null; avatarUrl?: string | null; followers: number; followingCount: number; following: boolean };
 type ProfileConnection = { id: string; display_name: string | null; username: string | null; bio: string | null };
 type Badge = { badge_key: string; name: string; description: string; icon: string; earned_at: string };
@@ -135,6 +135,7 @@ export default function App() {
   const [messageDraft, setMessageDraft] = useState('');
   const [sendingMessage, setSendingMessage] = useState(false);
   const [communityFeed, setCommunityFeed] = useState<CommunityPost[]>([]);
+  const [communityLikeBusyId, setCommunityLikeBusyId] = useState<string | null>(null);
   const [communityFeedRefresh, setCommunityFeedRefresh] = useState(0);
   const [newCommunityPostType, setNewCommunityPostType] = useState<CommunityPost['postType']>('travel_story');
   const [newCommunityPostTitle, setNewCommunityPostTitle] = useState('');
@@ -1089,6 +1090,36 @@ export default function App() {
     return () => { active = false; };
   }, [tab, session, communitySearch]);
 
+  async function toggleCommunityPostLike(post: CommunityPost) {
+    if (!supabase || !session?.user || communityLikeBusyId === post.id) return;
+    setCommunityLikeBusyId(post.id);
+    try {
+      if (post.likedByMe) {
+        const { error } = await supabase.from('community_post_likes')
+          .delete()
+          .eq('post_id', post.id)
+          .eq('user_id', session.user.id);
+        if (error) throw error;
+        setCommunityFeed((current) => current.map((item) => item.id === post.id
+          ? { ...item, likedByMe: false, likesCount: Math.max(0, item.likesCount - 1) }
+          : item));
+      } else {
+        const { error } = await supabase.from('community_post_likes').insert({
+          post_id: post.id,
+          user_id: session.user.id,
+        });
+        if (error) throw error;
+        setCommunityFeed((current) => current.map((item) => item.id === post.id
+          ? { ...item, likedByMe: true, likesCount: item.likesCount + 1 }
+          : item));
+      }
+    } catch (error) {
+      Alert.alert('Could not update like', error instanceof Error ? error.message : 'Please try again.');
+    } finally {
+      setCommunityLikeBusyId(null);
+    }
+  }
+
   async function createCommunityPost() {
     if (!supabase || !session?.user || !newCommunityPostBody.trim() || creatingCommunityPost) return;
     setCreatingCommunityPost(true);
@@ -1128,6 +1159,17 @@ export default function App() {
       if (result.error) throw result.error;
       const rows = result.data || [];
       const authorIds = [...new Set(rows.map((row: any) => row.author_id))];
+      const likesResult = rows.length
+        ? await supabase!.from('community_post_likes').select('post_id, user_id').in('post_id', rows.map((row: any) => row.id))
+        : { data: [], error: null };
+      if (likesResult.error) throw likesResult.error;
+      const likesByPost = new Map<string, { count: number; likedByMe: boolean }>();
+      (likesResult.data || []).forEach((like: any) => {
+        const current = likesByPost.get(like.post_id) || { count: 0, likedByMe: false };
+        current.count += 1;
+        if (like.user_id === session!.user.id) current.likedByMe = true;
+        likesByPost.set(like.post_id, current);
+      });
       if (!authorIds.length) {
         if (active) { setCommunityFeed([]); setFeedLoading(false); }
         return;
@@ -1162,6 +1204,8 @@ export default function App() {
           imageUrl,
           visibility: row.visibility,
           createdAt: row.created_at,
+          likesCount: likesByPost.get(row.id)?.count || 0,
+          likedByMe: likesByPost.get(row.id)?.likedByMe || false,
         } as CommunityPost;
       }));
       if (active) { setCommunityFeed(posts); setFeedLoading(false); }
@@ -2058,6 +2102,12 @@ export default function App() {
                     {!!post.title && <Text style={s.activityTitle}>{post.title}</Text>}
                     <Text style={{color:'#555A53',fontSize:11,lineHeight:17,marginTop:5}} numberOfLines={5}>{post.body}</Text>
                   </View>
+                </View>
+                <View style={{flexDirection:'row',alignItems:'center',gap:18,borderTopWidth:1,borderTopColor:'#F0EDE7',marginTop:13,paddingTop:10}}>
+                  <TouchableOpacity onPress={() => void toggleCommunityPostLike(post)} disabled={communityLikeBusyId === post.id} style={{flexDirection:'row',alignItems:'center',gap:6,paddingVertical:4}}>
+                    <Text style={{fontSize:16,color:post.likedByMe?'#C96E4F':'#7A8179'}}>{post.likedByMe?'♥':'♡'}</Text>
+                    <Text style={{fontSize:10,fontWeight:'800',color:post.likedByMe?'#C96E4F':'#68736F'}}>{communityLikeBusyId===post.id?'…':post.likesCount===1?'1 like':`${post.likesCount} likes`}</Text>
+                  </TouchableOpacity>
                 </View>
               </View>)}
             </View>
