@@ -1978,15 +1978,24 @@ export default function App() {
             })()}
             <Text style={s.footer}>Your journey. Your list. Your stories.</Text>
           </> : tab === 'Community' ? <View style={s.listPage}>
-            <Text style={s.sectionTitle}>Community</Text>
-            <Text style={s.sub}>A place to catch up on the adventures, discoveries and stories of fellow explorers.</Text>
-            <View style={{flexDirection:'row', gap:10, marginVertical:12}}>
-              <View style={[s.profileStatTile, {flex:1}]}><Text style={s.profileStatNumber}>{followerCount}</Text><Text style={s.profileStatLabel}>FOLLOWERS</Text></View>
-              <View style={[s.profileStatTile, {flex:1}]}><Text style={s.profileStatNumber}>{followingCount}</Text><Text style={s.profileStatLabel}>FOLLOWING</Text></View>
+            <View style={{backgroundColor:'#263B35',borderRadius:22,padding:22,marginBottom:18,overflow:'hidden'}}>
+              <Text style={{color:'#E6B58F',fontSize:9,fontWeight:'900',letterSpacing:1.8}}>SCRATCH THE CITY COMMUNITY</Text>
+              <Text style={{color:'#FFF9F1',fontSize:30,lineHeight:36,fontWeight:'900',letterSpacing:-0.8,marginTop:10}}>The world is waiting.</Text>
+              <Text style={{color:'#E1EBE5',fontSize:13,lineHeight:20,marginTop:9}}>Discover adventures, share stories and find inspiration in the journeys of others.</Text>
+              <View style={{flexDirection:'row',gap:10,marginTop:20}}>
+                <View style={{flex:1,borderTopWidth:1,borderTopColor:'rgba(255,255,255,0.2)',paddingTop:12}}>
+                  <Text style={{color:'#FFF9F1',fontSize:23,fontWeight:'900'}}>{followerCount}</Text>
+                  <Text style={{color:'#D6B99D',fontSize:8,fontWeight:'800',letterSpacing:1}}>FOLLOWERS</Text>
+                </View>
+                <View style={{flex:1,borderTopWidth:1,borderTopColor:'rgba(255,255,255,0.2)',paddingTop:12}}>
+                  <Text style={{color:'#FFF9F1',fontSize:23,fontWeight:'900'}}>{followingCount}</Text>
+                  <Text style={{color:'#D6B99D',fontSize:8,fontWeight:'800',letterSpacing:1}}>FOLLOWING</Text>
+                </View>
+              </View>
             </View>
             <View style={s.profileSection}>
-              <Text style={s.sectionTitle}>The latest from your community</Text>
-              <Text style={s.sub}>See what the people you follow have been discovering and experiencing.</Text>
+              <Text style={s.sectionTitle}>From your community</Text>
+              <Text style={s.sub}>Real adventures. Real people. Real inspiration.</Text>
               {feedLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading community posts…</Text></View> : feedError ? <Text style={s.catalogueError}>{feedError}</Text> : communityFeed.length === 0 ? <View style={s.profileEmptyCard}><Text style={s.profileEmptyIcon}>✈</Text><Text style={s.profileEmptyTitle}>Your feed is ready for its first story</Text><Text style={s.profileCopy}>When people you follow share a completed experience, it will appear here. Their private memories stay private.</Text></View> : communityFeed.map((post) => <View key={post.ownerId + post.id + post.completedAt} style={s.profileCard}>
                 <View style={{flexDirection:'row',alignItems:'center',gap:10,marginBottom:10}}>
                   {post.ownerAvatarUrl ? <Image source={{uri:post.ownerAvatarUrl}} style={s.activityIcon} /> : <View style={s.activityIcon}><Text style={{fontSize:22}}>✦</Text></View>}
@@ -2000,7 +2009,18 @@ export default function App() {
                 {!!post.story?.trim() && <Text style={s.memoryStory}>{post.story.trim()}</Text>}
               </View>)}
             </View>
-            <Text style={s.sectionTitle}>Find your people</Text><Text style={s.sub}>Discover explorers to follow and bring more adventures into your feed.</Text>
+            <View style={{marginTop:24,marginBottom:8}}>
+              <Text style={s.sectionTitle}>A little inspiration</Text>
+              <Text style={s.sub}>Extraordinary experiences already waiting to be discovered.</Text>
+              {featuredActivities.length === 0 ? <View style={s.profileEmptyCard}><Text style={s.profileEmptyIcon}>✦</Text><Text style={s.profileCopy}>Discover inspiring experiences in Explore and save the ones that catch your imagination.</Text></View> : featuredActivities.slice(0,3).map((activity) => <TouchableOpacity key={activity.id} activeOpacity={0.86} style={[s.activity,{marginTop:10}]} onPress={() => { setSelectedActivity(activity); setSaveMessage(''); setScreen('activity'); }}>
+                <View style={s.activityIcon}><Text style={{fontSize:25}}>{activity.category === 'Food & Drink' ? '🍜' : activity.category === 'Culture' ? '🏛️' : activity.category === 'Outdoors' ? '🌳' : activity.category === 'Adventure' ? '🧗' : '🌇'}</Text></View>
+                <View style={s.activityInfo}><Text style={s.tag}>{(activity.category || 'EXPERIENCE').toUpperCase()}</Text><Text style={s.activityTitle}>{activity.title}</Text><Text style={s.activityLocation}>{activity.cityName} · {activity.country}</Text></View>
+                <View style={s.activityArrow}><Text style={s.activityArrowText}>↗</Text></View>
+              </TouchableOpacity>)}
+            </View>
+            <View style={{marginTop:24}}>
+              <Text style={s.sectionTitle}>Find your people</Text><Text style={s.sub}>Meet the explorers who inspire you. Search, follow and connect with other members.</Text>
+            </View>
             <TextInput style={[s.input, {marginBottom:14}]} value={communitySearch} onChangeText={setCommunitySearch} placeholder="Search by name or username" placeholderTextColor="#969991" autoCapitalize="none" />
             {!!communityError && <Text style={s.catalogueError}>{communityError}</Text>}
             {communityLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Finding explorers…</Text></View> : explorers.length === 0 ? <View style={s.empty}><Text style={{fontSize:48, marginBottom:16}}>🌍</Text><Text style={s.emptyText}>{communitySearch.trim() ? 'No public explorers matched that search.' : 'No public explorers to show just yet. Invite a friend to make their profile public and find them here.'}</Text></View> : explorers.map((explorer) => <View key={explorer.id} style={s.activity}>
