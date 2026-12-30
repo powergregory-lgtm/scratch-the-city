@@ -1891,7 +1891,7 @@ export default function App() {
                           <View style={{flexDirection:'row',justifyContent:'center',gap:8}}>
                             {([
                               {key:'hour',values:Array.from({length:12},(_,index)=>index+1),value:timePicker.hour},
-                              {key:'minute',values:Array.from({length:12},(_,index)=>index*5),value:timePicker.minute},
+                              {key:'minute',values:Array.from({length:60},(_,index)=>index),value:timePicker.minute},
                               {key:'period',values:['AM','PM'],value:timePicker.period}
                             ] as const).map((column) => <View key={column.key} style={{width:column.key==='period'?74:68,height:116,backgroundColor:'#FFFFFF',borderRadius:10,overflow:'hidden',borderWidth:1,borderColor:'#E8E1D6'}}>
                               <ScrollView nestedScrollEnabled snapToInterval={34} decelerationRate="fast" showsVerticalScrollIndicator={false} contentContainerStyle={{paddingVertical:41}} onMomentumScrollEnd={(event) => {
