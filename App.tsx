@@ -1155,9 +1155,8 @@ export default function App() {
 
   async function deleteCommunityComment(postId: string, commentId: string) {
     if (!supabase || !session?.user) return;
-    const result = await supabase.from('community_post_comments').update({ deleted_at: new Date().toISOString() }).eq('id', commentId).select('id').maybeSingle();
+    const result = await supabase.rpc('soft_delete_community_comment', { p_comment_id: commentId });
     if (result.error) { Alert.alert('Could not delete comment', result.error.message); return; }
-    if (!result.data) { Alert.alert('Comment not deleted', 'The database did not confirm the update. Please check that the latest community comment soft-delete migration has been run in Supabase.'); return; }
     await loadCommunityComments(postId);
     setCommunityFeedRefresh((value) => value + 1);
   }
@@ -1888,7 +1887,7 @@ export default function App() {
                 setActiveTravelPlan(null); setMyListSection('plans'); setFocusedPlanInvitationId(notice.travelPlanMemberId); setTravelPlanRefresh((value) => value + 1); setTab('My Lists');
               } else if (notice.notificationType === 'community_comment' || notice.notificationType === 'community_like') {
                 setNotificationScreen(false); setViewedProfileId(null); setViewedProfile(null); setTab('Community');
-                if (notice.postId) { setExpandedCommentsPostId(notice.postId); void loadCommunityComments(notice.postId); }
+                if (notice.notificationType === 'community_comment' && notice.postId) { setExpandedCommentsPostId(notice.postId); void loadCommunityComments(notice.postId); }
               } else {
                 setNotificationScreen(false); setViewedProfileId(notice.actorId); setViewedProfile(null); setTab('Community');
               }
