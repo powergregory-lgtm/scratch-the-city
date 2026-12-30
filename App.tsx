@@ -858,6 +858,12 @@ export default function App() {
         tokenUserId: verifiedAuth.user?.id ?? null,
         authError: verifiedAuthError?.message ?? null
       });
+      const { data: requestAuthDiagnostic, error: requestAuthDiagnosticError } = await supabase.rpc('debug_travel_plan_auth');
+      console.log('Travel plan request auth diagnostic:', {
+        ownerIdBeingSubmitted: session.user.id,
+        databaseRequestContext: requestAuthDiagnostic,
+        diagnosticError: requestAuthDiagnosticError?.message ?? null
+      });
       const normalizedDestination = newPlanDestination.trim().toLowerCase();
       const matchedCity = cities.find((city) => city.name.trim().toLowerCase() === normalizedDestination);
       const knownCountries: Record<string, string> = { 'los angeles':'United States', 'san francisco':'United States', 'chicago':'United States', 'miami':'United States', 'las vegas':'United States', 'seattle':'United States', 'boston':'United States', 'washington dc':'United States', 'washington, dc':'United States', 'toronto':'Canada', 'vancouver':'Canada', 'montreal':'Canada', 'ottawa':'Canada', 'london':'United Kingdom', 'edinburgh':'United Kingdom', 'manchester':'United Kingdom', 'rome':'Italy', 'milan':'Italy', 'florence':'Italy', 'barcelona':'Spain', 'madrid':'Spain', 'amsterdam':'Netherlands', 'berlin':'Germany', 'lisbon':'Portugal', 'tokyo':'Japan', 'kyoto':'Japan', 'osaka':'Japan', 'sydney':'Australia', 'melbourne':'Australia' };
