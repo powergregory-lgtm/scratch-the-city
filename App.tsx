@@ -481,14 +481,15 @@ export default function App() {
   useEffect(() => {
     if (tab !== 'My Lists' || myListSection !== 'plans' || !session?.user || !supabase) return;
     let active = true;
+    const client = supabase;
     const loadInvitations = async () => {
       try {
-        const { data, error } = await supabase.from('travel_plan_members').select('id, plan_id, invited_by, created_at').eq('user_id', session.user.id).eq('status', 'pending').order('created_at', { ascending: false });
+        const { data, error } = await client.from('travel_plan_members').select('id, plan_id, invited_by, created_at').eq('user_id', session.user.id).eq('status', 'pending').order('created_at', { ascending: false });
         if (error) throw error;
         const invitations = data || [];
         if (!active) return;
         if (!invitations.length) { setPendingPlanInvitations([]); return; }
-        const { data: plans, error: plansError } = await supabase.from('travel_plans').select('id, name, destination_name').in('id', invitations.map((item) => item.plan_id));
+        const { data: plans, error: plansError } = await client.from('travel_plans').select('id, name, destination_name').in('id', invitations.map((item) => item.plan_id));
         if (plansError) throw plansError;
         if (!active) return;
         const planById = new Map((plans || []).map((plan) => [plan.id, plan]));
