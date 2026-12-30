@@ -2081,7 +2081,7 @@ export default function App() {
                     if (Platform.OS === 'web') {
                       return React.createElement('div' as any, {
                         key:area.id,
-                        onMouseDown:(event:any)=>{if(editingAreaId===area.id)return;event.preventDefault();draggedTravelPlanAreaId.current=area.id;setDraggingTravelPlanAreaId(area.id);},
+                        onMouseDown:(event:any)=>{if(editingAreaId===area.id||event.target?.closest?.('button,input,textarea'))return;event.preventDefault();draggedTravelPlanAreaId.current=area.id;setDraggingTravelPlanAreaId(area.id);},
                         onMouseUp:(event:any)=>{event.preventDefault();const sourceId=draggedTravelPlanAreaId.current;draggedTravelPlanAreaId.current=null;setDraggingTravelPlanAreaId(null);if(sourceId&&sourceId!==area.id)void moveTravelPlanArea(sourceId,area.id);},
                         style:{cursor:editingAreaId===area.id?'default':draggingTravelPlanAreaId===area.id?'grabbing':'grab',userSelect:'none',opacity:draggingTravelPlanAreaId===area.id?0.6:1}
                       },areaCardContent);
