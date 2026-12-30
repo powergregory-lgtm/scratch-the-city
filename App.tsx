@@ -146,6 +146,14 @@ export default function App() {
   const [communityCommentDraft, setCommunityCommentDraft] = useState('');
   const [communityCommentBusy, setCommunityCommentBusy] = useState(false);
   const [communityDeleteConfirmation, setCommunityDeleteConfirmation] = useState<{ type: 'post'; post: CommunityPost } | { type: 'comment'; postId: string; commentId: string } | null>(null);
+  const [editingCommunityPostId, setEditingCommunityPostId] = useState<string | null>(null);
+  const [communityPostEditTitle, setCommunityPostEditTitle] = useState('');
+  const [communityPostEditBody, setCommunityPostEditBody] = useState('');
+  const [communityPostEditBusy, setCommunityPostEditBusy] = useState(false);
+  const [editingCommunityCommentId, setEditingCommunityCommentId] = useState<string | null>(null);
+  const [communityCommentEditDraft, setCommunityCommentEditDraft] = useState('');
+  const [communityCommentEditBusy, setCommunityCommentEditBusy] = useState(false);
+  const [communityEditError, setCommunityEditError] = useState('');
   const [communityFeedRefresh, setCommunityFeedRefresh] = useState(0);
   const [newCommunityPostType, setNewCommunityPostType] = useState<CommunityPost['postType']>('travel_story');
   const [newCommunityPostTitle, setNewCommunityPostTitle] = useState('');
@@ -1172,6 +1180,70 @@ export default function App() {
     setCommunityDeleteConfirmation(null);
     if (pending.type === 'post') await deleteCommunityPost(pending.post);
     else await deleteCommunityComment(pending.postId, pending.commentId);
+  }
+
+  function startEditingCommunityPost(post: CommunityPost) {
+    setCommunityEditError('');
+    setEditingCommunityPostId(post.id);
+    setCommunityPostEditTitle(post.title || '');
+    setCommunityPostEditBody(post.body);
+  }
+
+  async function saveCommunityPost(post: CommunityPost) {
+    if (!supabase || !session?.user || post.authorId !== session.user.id || !communityPostEditBody.trim() || communityPostEditBusy) return;
+    setCommunityPostEditBusy(true);
+    setCommunityEditError('');
+    try {
+      const { data, error } = await supabase.from('community_posts')
+        .update({ title: communityPostEditTitle.trim() || null, body: communityPostEditBody.trim(), updated_at: new Date().toISOString() })
+        .eq('id', post.id)
+        .eq('author_id', session.user.id)
+        .select('id,title,body,updated_at')
+        .maybeSingle();
+      if (error) throw error;
+      if (!data) throw new Error('The post could not be updated. Please refresh and try again.');
+      setCommunityFeed((current) => current.map((item) => item.id === post.id
+        ? { ...item, title: data.title, body: data.body }
+        : item));
+      setEditingCommunityPostId(null);
+    } catch (error) {
+      setCommunityEditError(error instanceof Error ? error.message : 'Could not update this post.');
+    } finally {
+      setCommunityPostEditBusy(false);
+    }
+  }
+
+  function startEditingCommunityComment(comment: CommunityComment) {
+    setCommunityEditError('');
+    setEditingCommunityCommentId(comment.id);
+    setCommunityCommentEditDraft(comment.body);
+  }
+
+  async function saveCommunityComment(postId: string, comment: CommunityComment) {
+    if (!supabase || !session?.user || comment.authorId !== session.user.id || !communityCommentEditDraft.trim() || communityCommentEditBusy) return;
+    setCommunityCommentEditBusy(true);
+    setCommunityEditError('');
+    try {
+      const { data, error } = await supabase.from('community_post_comments')
+        .update({ body: communityCommentEditDraft.trim(), updated_at: new Date().toISOString() })
+        .eq('id', comment.id)
+        .eq('author_id', session.user.id)
+        .is('deleted_at', null)
+        .select('id,body,updated_at')
+        .maybeSingle();
+      if (error) throw error;
+      if (!data) throw new Error('The comment could not be updated. It may have been deleted.');
+      setCommunityComments((current) => ({
+        ...current,
+        [postId]: (current[postId] || []).map((item) => item.id === comment.id ? { ...item, body: data.body } : item),
+      }));
+      setEditingCommunityCommentId(null);
+      setCommunityCommentEditDraft('');
+    } catch (error) {
+      setCommunityEditError(error instanceof Error ? error.message : 'Could not update this comment.');
+    } finally {
+      setCommunityCommentEditBusy(false);
+    }
   }
 
   async function deleteCommunityComment(postId: string, commentId: string) {
@@ -2242,7 +2314,7 @@ export default function App() {
               <Text style={s.sectionTitle}>From your community</Text>
               <Text style={s.sub}>Real adventures. Real people. Real inspiration.</Text>
               {feedLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading community posts…</Text></View> : feedError ? <Text style={s.catalogueError}>{feedError}</Text> : communityFeed.length === 0 ? <View style={s.profileEmptyCard}><Text style={s.profileEmptyIcon}>✈</Text><Text style={s.profileEmptyTitle}>Your feed is ready for its first story</Text><Text style={s.profileCopy}>Share your first adventure above, or follow other explorers to see what inspires them.</Text></View> : communityFeed.map((post) => <View key={post.id} style={[s.profileCard,{padding:13}]}>
-                {post.authorId===session?.user?.id && <TouchableOpacity onPress={() => setCommunityDeleteConfirmation({type:'post',post})} style={{alignSelf:'flex-end',paddingVertical:3,paddingHorizontal:5,marginBottom:4}}><Text style={{fontSize:9,fontWeight:'800',color:'#A45F48'}}>Delete post</Text></TouchableOpacity>}
+                {post.authorId===session?.user?.id && <View style={{flexDirection:'row',justifyContent:'flex-end',gap:14,marginBottom:4}}><TouchableOpacity onPress={() => startEditingCommunityPost(post)} style={{paddingVertical:3,paddingHorizontal:5}}><Text style={{fontSize:9,fontWeight:'800',color:'#39758A'}}>Edit post</Text></TouchableOpacity><TouchableOpacity onPress={() => setCommunityDeleteConfirmation({type:'post',post})} style={{paddingVertical:3,paddingHorizontal:5}}><Text style={{fontSize:9,fontWeight:'800',color:'#A45F48'}}>Delete post</Text></TouchableOpacity></View>}
                 <View style={{flexDirection:'row',alignItems:'center',gap:9,marginBottom:11}}>
                   {post.avatarUrl ? <Image source={{uri:post.avatarUrl}} style={s.activityIcon} /> : <View style={s.activityIcon}><Text style={{fontSize:22}}>✦</Text></View>}
                   <TouchableOpacity style={{flex:1}} onPress={() => { if (post.authorId !== session?.user?.id) { setViewedProfileId(post.authorId); setTab('Community'); } }}>
@@ -2254,8 +2326,18 @@ export default function App() {
                   {post.imageUrl ? <Image source={{uri:post.imageUrl}} style={{width:88,height:88,borderRadius:12,backgroundColor:'#EEEAE3'}} /> : <View style={{width:88,height:88,borderRadius:12,backgroundColor:'#EAF0EB',alignItems:'center',justifyContent:'center'}}><Text style={{fontSize:31}}>{post.postType==='upcoming_adventure'?'🧭':post.postType==='completed_experience'?'✦':post.postType==='recommendation'?'📍':post.postType==='discovery'?'🔎':post.postType==='inspired_by'?'✨':'🌍'}</Text><Text style={{fontSize:7,fontWeight:'900',letterSpacing:0.7,color:'#587064',marginTop:4}}>SCRATCH THE CITY</Text></View>}
                   <View style={{flex:1}}>
                     <Text style={s.tag}>{post.postType==='completed_experience'?"I'VE DONE THIS":post.postType==='upcoming_adventure'?'ON MY LIST':post.postType==='discovery'?'MY DISCOVERY':post.postType==='recommendation'?'RECOMMENDATION':post.postType==='inspired_by'?'INSPIRED BY':'MY ADVENTURE'}</Text>
-                    {!!post.title && <Text style={s.activityTitle}>{post.title}</Text>}
-                    <Text style={{color:'#555A53',fontSize:11,lineHeight:17,marginTop:5}} numberOfLines={5}>{post.body}</Text>
+                    {editingCommunityPostId===post.id ? <>
+                      <TextInput value={communityPostEditTitle} onChangeText={setCommunityPostEditTitle} placeholder="Post title (optional)" placeholderTextColor="#969991" maxLength={100} style={[s.input,{marginTop:7,fontSize:11}]} />
+                      <TextInput value={communityPostEditBody} onChangeText={setCommunityPostEditBody} placeholder="Share your story…" placeholderTextColor="#969991" multiline maxLength={3000} style={[s.input,{minHeight:105,textAlignVertical:'top',marginTop:7,fontSize:11}]} />
+                      {!!communityEditError && <Text style={s.catalogueError}>{communityEditError}</Text>}
+                      <View style={{flexDirection:'row',gap:8,marginTop:8}}>
+                        <TouchableOpacity onPress={() => void saveCommunityPost(post)} disabled={!communityPostEditBody.trim()||communityPostEditBusy} style={{backgroundColor:'#263B35',borderRadius:9,paddingVertical:9,paddingHorizontal:13,opacity:!communityPostEditBody.trim()||communityPostEditBusy?0.5:1}}><Text style={{fontSize:9,fontWeight:'900',color:'#FFF9F1'}}>{communityPostEditBusy?'Saving…':'Save'}</Text></TouchableOpacity>
+                        <TouchableOpacity onPress={() => {setEditingCommunityPostId(null);setCommunityEditError('');}} style={{paddingVertical:9,paddingHorizontal:10}}><Text style={{fontSize:9,fontWeight:'800',color:'#8A7568'}}>Cancel</Text></TouchableOpacity>
+                      </View>
+                    </> : <>
+                      {!!post.title && <Text style={s.activityTitle}>{post.title}</Text>}
+                      <Text style={{color:'#555A53',fontSize:11,lineHeight:17,marginTop:5}} numberOfLines={5}>{post.body}</Text>
+                    </>}
                   </View>
                 </View>
                 <View style={{flexDirection:'row',alignItems:'center',gap:18,borderTopWidth:1,borderTopColor:'#F0EDE7',marginTop:13,paddingTop:10}}>
@@ -2271,8 +2353,18 @@ export default function App() {
                 {expandedCommentsPostId===post.id && <View style={{backgroundColor:'#F8F7F3',borderRadius:12,padding:11,marginTop:8}}>
                   {communityCommentsLoading===post.id ? <ActivityIndicator color="#C96E4F" /> : (communityComments[post.id] || []).length===0 ? <Text style={{fontSize:10,color:'#7A8179',marginBottom:9}}>Be the first to leave a comment.</Text> : (communityComments[post.id] || []).map((comment) => <View key={comment.id} style={{marginBottom:10}}>
                     <View style={{flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:8}}><Text style={{fontSize:10,fontWeight:'900',color:'#263B35',flex:1}}>{comment.authorName}</Text><Text style={{fontSize:8,color:'#898C85'}}>{new Date(comment.createdAt).toLocaleString()}</Text></View>
-                    <Text style={{fontSize:11,lineHeight:16,color:comment.deletedAt?'#898C85':'#555A53',marginTop:3,fontStyle:comment.deletedAt?'italic':'normal'}}>{comment.deletedAt?'Comment deleted':comment.body}</Text>
-                     {!comment.deletedAt && (comment.authorId===session?.user?.id || post.authorId===session?.user?.id) && <TouchableOpacity onPress={() => setCommunityDeleteConfirmation({type:'comment',postId:post.id,commentId:comment.id})} style={{alignSelf:'flex-start',paddingVertical:5}}><Text style={{fontSize:9,fontWeight:'800',color:'#A45F48'}}>Delete</Text></TouchableOpacity>}
+                    {editingCommunityCommentId===comment.id ? <>
+                      <TextInput value={communityCommentEditDraft} onChangeText={setCommunityCommentEditDraft} multiline maxLength={1000} style={[s.input,{minHeight:65,textAlignVertical:'top',marginTop:5,marginBottom:5,fontSize:11}]} />
+                      {!!communityEditError && <Text style={s.catalogueError}>{communityEditError}</Text>}
+                      <View style={{flexDirection:'row',gap:8}}>
+                        <TouchableOpacity onPress={() => void saveCommunityComment(post.id,comment)} disabled={!communityCommentEditDraft.trim()||communityCommentEditBusy} style={{backgroundColor:'#263B35',borderRadius:8,paddingVertical:7,paddingHorizontal:11,opacity:!communityCommentEditDraft.trim()||communityCommentEditBusy?0.5:1}}><Text style={{fontSize:9,fontWeight:'900',color:'#FFF9F1'}}>{communityCommentEditBusy?'Saving…':'Save'}</Text></TouchableOpacity>
+                        <TouchableOpacity onPress={() => {setEditingCommunityCommentId(null);setCommunityCommentEditDraft('');setCommunityEditError('');}} style={{paddingVertical:7,paddingHorizontal:8}}><Text style={{fontSize:9,fontWeight:'800',color:'#8A7568'}}>Cancel</Text></TouchableOpacity>
+                      </View>
+                    </> : <>
+                      <Text style={{fontSize:11,lineHeight:16,color:comment.deletedAt?'#898C85':'#555A53',marginTop:3,fontStyle:comment.deletedAt?'italic':'normal'}}>{comment.deletedAt?'Comment deleted':comment.body}</Text>
+                      {!comment.deletedAt && comment.authorId===session?.user?.id && <TouchableOpacity onPress={() => startEditingCommunityComment(comment)} style={{alignSelf:'flex-start',paddingVertical:5}}><Text style={{fontSize:9,fontWeight:'800',color:'#39758A'}}>Edit</Text></TouchableOpacity>}
+                      {!comment.deletedAt && (comment.authorId===session?.user?.id || post.authorId===session?.user?.id) && <TouchableOpacity onPress={() => setCommunityDeleteConfirmation({type:'comment',postId:post.id,commentId:comment.id})} style={{alignSelf:'flex-start',paddingVertical:5}}><Text style={{fontSize:9,fontWeight:'800',color:'#A45F48'}}>Delete</Text></TouchableOpacity>}
+                    </>}
                   </View>)}
                   <View style={{flexDirection:'row',alignItems:'center',gap:7,marginTop:4}}>
                     <TextInput value={communityCommentDraft} onChangeText={setCommunityCommentDraft} placeholder="Write a comment…" placeholderTextColor="#969991" maxLength={1000} style={[s.input,{flex:1,minHeight:39,paddingVertical:9,marginBottom:0,fontSize:11}]} />
