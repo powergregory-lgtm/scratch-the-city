@@ -618,6 +618,44 @@ create trigger community_posts_personal_experience_owner_check
   for each row
   execute function public.validate_community_personal_experience_owner();
 
+-- The main-project preflight found TRUNCATE granted to both client roles on
+-- existing tables, even where row-level DELETE was denied. Explicitly remove
+-- the whole-table privilege on every new foundation table; RLS cannot guard it.
+revoke truncate on table
+  public.catalogue_admins,
+  public.catalogue_contributors,
+  public.catalogue_submissions,
+  public.catalogue_collections,
+  public.catalogue_collection_activities,
+  public.user_saved_cities,
+  public.user_city_visits,
+  public.user_saved_collections,
+  public.personal_experiences
+from public, anon, authenticated;
+
+-- Fail transactionally if indirect grants still permit whole-table removal.
+do $check$
+begin
+  if exists (
+    select 1
+    from pg_catalog.pg_class c
+    join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+    cross join pg_catalog.pg_roles r
+    where n.nspname = 'public'
+      and c.relname in (
+        'cities', 'activities', 'catalogue_admins', 'catalogue_contributors',
+        'catalogue_submissions', 'catalogue_collections',
+        'catalogue_collection_activities', 'user_saved_cities', 'user_city_visits',
+        'user_saved_collections', 'personal_experiences'
+      )
+      and r.rolname in ('anon', 'authenticated')
+      and has_table_privilege(r.oid, c.oid, 'TRUNCATE')
+  ) then
+    raise exception 'A client role still inherits TRUNCATE access; review grants before continuing.';
+  end if;
+end;
+$check$;
+
 notify pgrst, 'reload schema';
 
 commit;
