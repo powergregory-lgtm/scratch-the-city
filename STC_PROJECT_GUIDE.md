@@ -163,7 +163,7 @@ Personal experiences are private by default. Examples: 100 sit-ups, hike daily f
 
 **Repository file:** [202612300010_catalogue_and_personal_lists_foundation.sql](supabase/migrations/202612300010_catalogue_and_personal_lists_foundation.sql)
 
-The SQL file exists on the working branch (inspected 30 December 2026, blob `a91a83657380eb37a31889e7014fa7dd5fdc8e20`). It is a proposed foundation, not a confirmed deployment. The founder has only the main Supabase project. **Do not run it on that database yet.**
+The SQL file exists on the working branch (hardened 30 December 2026, commit `b12d445`, blob `291c1cc74701c2cae1970ebb4152d96a9caf7c18`). It is a proposed foundation, not a confirmed deployment. The founder has only the main Supabase project. **Do not run it on that database yet.** The draft was edited in place on the understanding that it has not been applied; if schema inspection shows otherwise, stop and prepare a new incremental migration instead.
 
 It introduces:
 - Activity publication and verification fields; existing items remain published/unverified.
@@ -180,14 +180,14 @@ This migration does not establish that all review screens, app interactions, or 
 
 Before applying the migration, address the following review items:
 
-1. Remove routine direct catalogue activity/collection DELETE access. Audit original foreign keys and all dependent tables/arrays; restrict unsafe cascades. Establish archival behaviour and preserve reads needed for member history. Plan any exceptional hard-delete operation separately.
-2. Strengthen saved-collection completion protection: the current INSERT policy permits a member to supply completion fields directly. Block that path, explicitly require a non-null positive item count when completed, review effective INSERT/UPDATE/EXECUTE privileges and ensure only validated completion logic can produce the snapshot. Preserve an existing achievement when a collection changes; account for concurrent changes and archived items.
+1. **First draft safeguards committed:** routine catalogue city/activity/collection DELETE and TRUNCATE privileges removed, restrictive delete policies added and database triggers block hard removal even through cascading deletes or privileged SQL. This intentionally also blocks city deletion and catalogue reset operations until a controlled dependency-aware workflow exists. City archival itself remains a separate future design. Still audit original foreign keys and dependencies, and design archival read access for member history.
+2. **First draft safeguards committed:** saved-collection INSERT privileges limited to identity columns, RLS requires null achievement fields and the completion constraint requires a real positive count. The confirmation function locks the member's save, returns a previously earned snapshot, and evaluates the counts together. Review effective database privileges; decide the precise archived/seasonal eligibility rule and whether achievements must survive voluntarily unsaving a collection. Validate concurrent edits and all cases in a test database.
 3. Review all permissions, existing policies, grants, functions and storage constraints against the actual current database. Check unauthenticated/member/contributor/admin roles, protected fields, author ownership, and public vs private visibility. Make sure legacy save/completion/share paths cannot add unpublished items or expose private goals. Define how archived catalogue content remains visible within existing personal histories without returning to public discovery.
 4. Define approved/verified eligibility for new public links and saves without breaking existing published, unverified catalogue items or old posts. Add editorial duplicate review and a safe admin publication workflow.
 5. Inspect the applied migration history and relevant schema read-only; establish a usable backup/recovery plan. Prefer validation in an isolated test database if feasible, rather than experimenting on the sole main project.
 6. Review the resulting SQL and test permissions and regressions. Obtain the founder's explicit approval to apply the reviewed migration to the main project only after these checks. Verify the application remains working immediately afterward.
 
-**No main database changes were made in creating this guide.** Any reported TypeScript or prior UI checks are not proof that this migration is applied or safe.
+**No main database changes were made in creating or updating this guide.** The GitHub SQL revision was read back and matched the intended changes; checks were source-level only. No PostgreSQL execution or role-based integration test has been run. Any reported TypeScript or prior UI checks are not proof that this migration is applied or safe. The next concrete step is a read-only schema and privilege inventory, then isolated validation and a recovery plan before live approval.
 
 ## 7. Ordered roadmap after the foundation
 
@@ -222,5 +222,6 @@ Read this file at the start of new STC development chats. After a meaningful mil
 | Date | Checkpoint | Next action |
 |---|---|---|
 | 2026-12-30 | Initial guide created from available project history and inspected catalogue migration. Archive-first catalogue policy and independent cities/collections/personal goals recorded. No database migration applied as part of this work. | Harden and validate the existing foundation before any live database change. |
+| 2026-12-30 | Draft migration hardening committed (`b12d445`): block city/activity/collection hard removal and protect collection completion snapshots. Read-back and static checks passed; SQL not executed, no live database changes. | Read-only schema/privilege inventory and compatibility/role tests in isolation. |
 
 **Guiding question:** Does this change help people do more, see more and live more while protecting the experiences and trust they have already built?
