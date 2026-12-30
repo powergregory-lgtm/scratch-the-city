@@ -192,6 +192,7 @@ export default function App() {
   const [openDatePickerItemId, setOpenDatePickerItemId] = useState<string | null>(null);
   const [calendarMonth, setCalendarMonth] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1));
   const [timePicker, setTimePicker] = useState<{itemId:string;hour:number;minute:number;period:'AM'|'PM'} | null>(null);
+  const timePickerScrollTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const [draggingTravelPlanItemId, setDraggingTravelPlanItemId] = useState<string | null>(null);
   const [savedListGrouping, setSavedListGrouping] = useState<SavedListGrouping>('continent');
   const [expandedSavedGroups, setExpandedSavedGroups] = useState<Record<string, boolean>>({});
@@ -1910,24 +1911,46 @@ export default function App() {
                               {key:'hour',values:Array.from({length:12},(_,index)=>index+1),value:timePicker.hour},
                               {key:'minute',values:Array.from({length:60},(_,index)=>index),value:timePicker.minute},
                               {key:'period',values:['AM','PM'],value:timePicker.period}
-                            ] as const).map((column) => <View key={column.key} style={{width:column.key==='period'?74:68,height:116,backgroundColor:'#FFFFFF',borderRadius:10,overflow:'hidden',borderWidth:1,borderColor:'#E8E1D6'}}>
-                              <ScrollView nestedScrollEnabled snapToInterval={34} decelerationRate="fast" showsVerticalScrollIndicator={false} contentOffset={{x:0,y:Math.max(0,column.values.findIndex((value)=>value===column.value))*34}} scrollEventThrottle={16} contentContainerStyle={{paddingVertical:41}} onScroll={(event) => {
-                                const index=Math.max(0,Math.min(column.values.length-1,Math.round(event.nativeEvent.contentOffset.y/34)));
-                                const value=column.values[index];
-                                setTimePicker((current)=>current&&current.itemId===item.id?{...current,[column.key]:value} as typeof current:current);
-                              }} onMomentumScrollEnd={(event) => {
-                                const index=Math.max(0,Math.min(column.values.length-1,Math.round(event.nativeEvent.contentOffset.y/34)));
-                                const value=column.values[index];
-                                setTimePicker((current)=>current&&current.itemId===item.id?{...current,[column.key]:value} as typeof current:current);
-                              }} onScrollEndDrag={(event) => {
-                                const index=Math.max(0,Math.min(column.values.length-1,Math.round(event.nativeEvent.contentOffset.y/34)));
-                                const value=column.values[index];
-                                setTimePicker((current)=>current&&current.itemId===item.id?{...current,[column.key]:value} as typeof current:current);
-                              }}>
-                                {column.values.map((value)=><View key={String(value)} style={{height:34,alignItems:'center',justifyContent:'center'}}><Text style={{fontSize:column.key==='period'?17:19,fontWeight:value===column.value?'900':'600',color:value===column.value?'#174B65':'#89938F'}}>{column.key==='minute'?String(value).padStart(2,'0'):value}</Text></View>)}
-                              </ScrollView>
-                              <View pointerEvents="none" style={{position:'absolute',top:41,left:0,right:0,height:34,borderTopWidth:1,borderBottomWidth:1,borderColor:'#B9D3D1',backgroundColor:'rgba(231,240,239,0.35)'}} />
-                            </View>)}
+                            ] as const).map((column) => {
+                              const selectedIndex = Math.max(0,column.values.findIndex((value)=>value===column.value));
+                              const columnWidth = column.key==='period'?74:68;
+                              const renderValue = (value: number | string) => <Text style={{fontSize:column.key==='period'?17:19,fontWeight:value===column.value?'900':'600',color:value===column.value?'#174B65':'#89938F'}}>{column.key==='minute'?String(value).padStart(2,'0'):value}</Text>;
+                              if (Platform.OS === 'web') {
+                                const columnId = `${item.id}-${column.key}`;
+                                return React.createElement('div' as any, {
+                                  key:column.key,
+                                  'data-picker-column':columnId,
+                                  ref:(node:any)=>{if(node && node.dataset.initialized!=='true'){node.scrollTop=selectedIndex*34;node.dataset.initialized='true';}},
+                                  onScroll:(event:any)=>{
+                                    const node=event.currentTarget;
+                                    const timerKey=columnId;
+                                    if(timePickerScrollTimers.current[timerKey])clearTimeout(timePickerScrollTimers.current[timerKey]);
+                                    timePickerScrollTimers.current[timerKey]=setTimeout(()=>{
+                                      const index=Math.max(0,Math.min(column.values.length-1,Math.round(node.scrollTop/34)));
+                                      const value=column.values[index];
+                                      setTimePicker((current)=>current&&current.itemId===item.id?{...current,[column.key]:value} as typeof current:current);
+                                    },120);
+                                  },
+                                  style:{width:columnWidth,height:116,overflowY:'auto',overflowX:'hidden',scrollSnapType:'y mandatory',scrollBehavior:'smooth',overscrollBehavior:'contain',backgroundColor:'#FFFFFF',borderRadius:10,border:'1px solid #E8E1D6',boxSizing:'border-box',paddingTop:41,paddingBottom:41,scrollbarWidth:'none',touchAction:'pan-y'}
+                                }, column.values.map((value)=>
+                                  React.createElement('div' as any,{key:String(value),style:{height:34,minHeight:34,display:'flex',alignItems:'center',justifyContent:'center',scrollSnapAlign:'center',scrollSnapStop:'always',boxSizing:'border-box'}},renderValue(value))
+                                ));
+                              }
+                              return <View key={column.key} style={{width:columnWidth,height:116,backgroundColor:'#FFFFFF',borderRadius:10,overflow:'hidden',borderWidth:1,borderColor:'#E8E1D6'}}>
+                                <ScrollView nestedScrollEnabled snapToInterval={34} decelerationRate="fast" showsVerticalScrollIndicator={false} contentOffset={{x:0,y:selectedIndex*34}} scrollEventThrottle={16} contentContainerStyle={{paddingVertical:41}} onMomentumScrollEnd={(event) => {
+                                  const index=Math.max(0,Math.min(column.values.length-1,Math.round(event.nativeEvent.contentOffset.y/34)));
+                                  const value=column.values[index];
+                                  setTimePicker((current)=>current&&current.itemId===item.id?{...current,[column.key]:value} as typeof current:current);
+                                }} onScrollEndDrag={(event) => {
+                                  const index=Math.max(0,Math.min(column.values.length-1,Math.round(event.nativeEvent.contentOffset.y/34)));
+                                  const value=column.values[index];
+                                  setTimePicker((current)=>current&&current.itemId===item.id?{...current,[column.key]:value} as typeof current:current);
+                                }}>
+                                  {column.values.map((value)=><View key={String(value)} style={{height:34,alignItems:'center',justifyContent:'center'}}>{renderValue(value)}</View>)}
+                                </ScrollView>
+                                <View pointerEvents="none" style={{position:'absolute',top:41,left:0,right:0,height:34,borderTopWidth:1,borderBottomWidth:1,borderColor:'#B9D3D1',backgroundColor:'rgba(231,240,239,0.35)'}} />
+                              </View>;
+                            })}
                           </View>
                           <View style={{flexDirection:'row',justifyContent:'flex-end',gap:8,marginTop:10}}>
                             <TouchableOpacity onPress={()=>setTimePicker(null)} style={{padding:9}}><Text style={{fontSize:11,color:'#78817E',fontWeight:'800'}}>Cancel</Text></TouchableOpacity>
