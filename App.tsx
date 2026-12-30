@@ -867,9 +867,17 @@ export default function App() {
       const normalizedDestination = newPlanDestination.trim().toLowerCase();
       const matchedCity = cities.find((city) => city.name.trim().toLowerCase() === normalizedDestination);
       const knownCountries: Record<string, string> = { 'los angeles':'United States', 'san francisco':'United States', 'chicago':'United States', 'miami':'United States', 'las vegas':'United States', 'seattle':'United States', 'boston':'United States', 'washington dc':'United States', 'washington, dc':'United States', 'toronto':'Canada', 'vancouver':'Canada', 'montreal':'Canada', 'ottawa':'Canada', 'london':'United Kingdom', 'edinburgh':'United Kingdom', 'manchester':'United Kingdom', 'rome':'Italy', 'milan':'Italy', 'florence':'Italy', 'barcelona':'Spain', 'madrid':'Spain', 'amsterdam':'Netherlands', 'berlin':'Germany', 'lisbon':'Portugal', 'tokyo':'Japan', 'kyoto':'Japan', 'osaka':'Japan', 'sydney':'Australia', 'melbourne':'Australia' };
-      const { data, error } = await supabase.from('travel_plans').insert({ owner_id: session.user.id, name: newPlanName.trim(), destination_name: matchedCity?.name || newPlanDestination.trim(), destination_country: matchedCity?.country || knownCountries[normalizedDestination] || null, destination_city_id: matchedCity?.id || null })
-        .select('id, name, destination_name, destination_country, description, start_date, end_date, created_at').single();
-      if (error) throw error;
+      const { error: insertError } = await supabase.from('travel_plans').insert({ owner_id: session.user.id, name: newPlanName.trim(), destination_name: matchedCity?.name || newPlanDestination.trim(), destination_country: matchedCity?.country || knownCountries[normalizedDestination] || null, destination_city_id: matchedCity?.id || null });
+      console.log('Travel plan INSERT-only result:', { insertError: insertError?.message ?? null, insertCode: insertError?.code ?? null });
+      if (insertError) throw insertError;
+      const { data, error: readBackError } = await supabase.from('travel_plans')
+        .select('id, name, destination_name, destination_country, description, start_date, end_date, created_at')
+        .eq('owner_id', session.user.id)
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .single();
+      console.log('Travel plan read-back result:', { readBackError: readBackError?.message ?? null, readBackCode: readBackError?.code ?? null });
+      if (readBackError) throw readBackError;
       setTravelPlans((current) => [data as TravelPlan, ...current]);
       setNewPlanName(''); setNewPlanDestination(''); setShowCreatePlan(false);
     } catch (error) {
