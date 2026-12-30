@@ -58,6 +58,20 @@ create trigger travel_plan_invitation_notification
   when (new.status = 'pending')
   execute function public.notify_travel_plan_invitation();
 
+-- Pending invitees can read the basic plan details needed to review their invitation.
+drop policy if exists "Pending invitees can view their invited travel plans" on public.travel_plans;
+create policy "Pending invitees can view their invited travel plans"
+  on public.travel_plans for select to authenticated
+  using (
+    exists (
+      select 1
+      from public.travel_plan_members m
+      where m.plan_id = travel_plans.id
+        and m.user_id = auth.uid()
+        and m.status = 'pending'
+    )
+  );
+
 -- Invitees may decline their own pending invitations; owners retain their existing removal permission.
 drop policy if exists "Invited users can decline their pending invitations" on public.travel_plan_members;
 create policy "Invited users can decline their pending invitations"
