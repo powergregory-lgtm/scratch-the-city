@@ -209,6 +209,7 @@ export default function App() {
   const [openDatePickerItemId, setOpenDatePickerItemId] = useState<string | null>(null);
   const [calendarMonth, setCalendarMonth] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1));
   const [timePicker, setTimePicker] = useState<{itemId:string;hour:number;minute:number;period:'AM'|'PM'} | null>(null);
+  const [dayTimePickerItemId, setDayTimePickerItemId] = useState<string | null>(null);
   const timePickerScrollTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const timePickerPointerDrags = useRef<Record<string, {pointerId:number;startY:number;startScrollTop:number}>>({});
   const [draggingTravelPlanItemId, setDraggingTravelPlanItemId] = useState<string | null>(null);
@@ -703,6 +704,7 @@ export default function App() {
     } else setTravelPlanItems(updatedItems);
     setTravelPlansError('');
     setTimePicker(null);
+    setDayTimePickerItemId(null);
   }
 
   function getTravelPlanDeletionBlockMessage(items = travelPlanItems) {
@@ -2196,12 +2198,13 @@ export default function App() {
                             const match = item.planned_time?.match(/^(\d{2}):(\d{2})/);
                             const hour24 = match ? Number(match[1]) : 9;
                             setTimePicker({itemId:item.id,hour:hour24%12||12,minute:match?Number(match[2]):0,period:hour24>=12?'PM':'AM'});
+                            setDayTimePickerItemId(null);
                           }} style={{paddingVertical:9,paddingHorizontal:12,backgroundColor:item.planned_time?'#E7F0EF':'#F7F5ED',borderRadius:9,borderWidth:1,borderColor:'#E8E1D6'}}>
                             <Text style={{fontSize:11,color:'#39758A',fontWeight:'800'}}>{item.planned_time ? (() => { const [h,m]=item.planned_time!.slice(0,5).split(':').map(Number); return `${h%12||12}:${String(m).padStart(2,'0')} ${h>=12?'PM':'AM'}`; })() : '＋ Add time'}</Text>
                           </TouchableOpacity>
                           {item.planned_time && <TouchableOpacity onPress={() => {void supabase?.from('travel_plan_activities').update({planned_time:null}).eq('id',item.id).eq('plan_id',activeTravelPlan.id).then(({error})=>{if(error)setTravelPlansError(error.message);else setTravelPlanItems((items)=>items.map((entry)=>entry.id===item.id?{...entry,planned_time:null}:entry));});}}><Text style={{fontSize:10,color:'#A45F48',fontWeight:'800'}}>Clear time</Text></TouchableOpacity>}
                         </View>
-                        {timePicker?.itemId === item.id && <View style={{marginTop:10,padding:12,backgroundColor:'#F7F5ED',borderRadius:13,borderWidth:1,borderColor:'#E8E1D6'}}>
+                        {timePicker?.itemId === item.id && dayTimePickerItemId !== item.id && <View style={{marginTop:10,padding:12,backgroundColor:'#F7F5ED',borderRadius:13,borderWidth:1,borderColor:'#E8E1D6'}}>
                           <Text style={{fontSize:11,fontWeight:'900',color:'#263238',marginBottom:8}}>Choose a time</Text>
                           <View style={{flexDirection:'row',justifyContent:'center',gap:8}}>
                             {([
@@ -2274,7 +2277,7 @@ export default function App() {
                             })}
                           </View>
                           <View style={{flexDirection:'row',justifyContent:'flex-end',gap:8,marginTop:10}}>
-                            <TouchableOpacity onPress={()=>setTimePicker(null)} style={{padding:9}}><Text style={{fontSize:11,color:'#78817E',fontWeight:'800'}}>Cancel</Text></TouchableOpacity>
+                            <TouchableOpacity onPress={()=>{setTimePicker(null);setDayTimePickerItemId(null);}} style={{padding:9}}><Text style={{fontSize:11,color:'#78817E',fontWeight:'800'}}>Cancel</Text></TouchableOpacity>
                             <TouchableOpacity onPress={()=>saveTravelPlanActivityTime(item.id)} style={{paddingVertical:9,paddingHorizontal:14,backgroundColor:'#174B65',borderRadius:9}}><Text style={{fontSize:11,color:'#FFFFFF',fontWeight:'900'}}>Save time</Text></TouchableOpacity>
                           </View>
                         </View>}
@@ -2361,15 +2364,105 @@ export default function App() {
                              {item.planned_time && <Text style={{fontSize:11,color:'#39758A',fontWeight:'800',marginTop:3}}>{(() => { const [h,m]=item.planned_time!.slice(0,5).split(':').map(Number); return `${h%12||12}:${String(m).padStart(2,'0')} ${h>=12?'PM':'AM'}`; })()}</Text>}
                            </View>
                          </View>;
+                         const dayTimeEditor = <View style={{paddingLeft:34,paddingTop:7,paddingBottom:9}}>
+                           <View style={{flexDirection:'row',alignItems:'center',gap:8,flexWrap:'wrap'}}>
+                             <TouchableOpacity onPress={() => {
+                               const match = item.planned_time?.match(/^(\\d{2}):(\\d{2})/);
+                               const hour24 = match ? Number(match[1]) : 9;
+                               setTimePicker({itemId:item.id,hour:hour24%12||12,minute:match?Number(match[2]):0,period:hour24>=12?'PM':'AM'});
+                               setDayTimePickerItemId(item.id);
+                             }} style={{paddingVertical:7,paddingHorizontal:10,backgroundColor:item.planned_time?'#E7F0EF':'#F7F5ED',borderRadius:9,borderWidth:1,borderColor:'#E8E1D6'}}>
+                               <Text style={{fontSize:10,color:'#39758A',fontWeight:'800'}}>{item.planned_time ? 'Edit time' : '＋ Add time'}</Text>
+                             </TouchableOpacity>
+                             {item.planned_time && <TouchableOpacity onPress={() => {void supabase?.from('travel_plan_activities').update({planned_time:null}).eq('id',item.id).eq('plan_id',activeTravelPlan.id).then(({error})=>{if(error)setTravelPlansError(error.message);else setTravelPlanItems((items)=>items.map((entry)=>entry.id===item.id?{...entry,planned_time:null}:entry));});}}><Text style={{fontSize:10,color:'#A45F48',fontWeight:'800'}}>Clear time</Text></TouchableOpacity>}
+                           </View>
+                                                   {timePicker?.itemId === item.id && dayTimePickerItemId === item.id && <View style={{marginTop:10,padding:12,backgroundColor:'#F7F5ED',borderRadius:13,borderWidth:1,borderColor:'#E8E1D6'}}>
+                          <Text style={{fontSize:11,fontWeight:'900',color:'#263238',marginBottom:8}}>Choose a time</Text>
+                          <View style={{flexDirection:'row',justifyContent:'center',gap:8}}>
+                            {([
+                              {key:'hour',values:Array.from({length:12},(_,index)=>index+1),value:timePicker.hour},
+                              {key:'minute',values:Array.from({length:60},(_,index)=>index),value:timePicker.minute},
+                              {key:'period',values:['AM','PM'],value:timePicker.period}
+                            ] as const).map((column) => {
+                              const selectedIndex = Math.max(0,column.values.findIndex((value)=>value===column.value));
+                              const columnWidth = column.key==='period'?74:68;
+                              const renderValue = (value: number | string) => <Text style={{fontSize:column.key==='period'?17:19,fontWeight:value===column.value?'900':'600',color:value===column.value?'#174B65':'#89938F'}}>{column.key==='minute'?String(value).padStart(2,'0'):value}</Text>;
+                              if (Platform.OS === 'web') {
+                                const columnId = `${item.id}-${column.key}`;
+                                return React.createElement('div' as any, {
+                                  key:column.key,
+                                  'data-picker-column':columnId,
+                                  ref:(node:any)=>{if(node && node.dataset.initialized!=='true'){node.scrollTop=selectedIndex*34;node.dataset.initialized='true';}},
+                                  onPointerDown:(event:any)=>{
+                                    if(event.pointerType==='mouse'&&event.button!==0)return;
+                                    event.preventDefault();
+                                    const node=event.currentTarget;
+                                    node.setPointerCapture?.(event.pointerId);
+                                    timePickerPointerDrags.current[columnId]={pointerId:event.pointerId,startY:event.clientY,startScrollTop:node.scrollTop};
+                                  },
+                                  onPointerMove:(event:any)=>{
+                                    const drag=timePickerPointerDrags.current[columnId];
+                                    if(!drag||drag.pointerId!==event.pointerId)return;
+                                    event.preventDefault();
+                                    event.currentTarget.scrollTop=drag.startScrollTop-(event.clientY-drag.startY);
+                                  },
+                                  onPointerUp:(event:any)=>{
+                                    const drag=timePickerPointerDrags.current[columnId];
+                                    if(!drag||drag.pointerId!==event.pointerId)return;
+                                    delete timePickerPointerDrags.current[columnId];
+                                    const node=event.currentTarget;
+                                    const snappedIndex=Math.max(0,Math.min(column.values.length-1,Math.round(node.scrollTop/34)));
+                                    node.scrollTo({top:snappedIndex*34,behavior:'smooth'});
+                                  },
+                                  onPointerCancel:(event:any)=>{
+                                    delete timePickerPointerDrags.current[columnId];
+                                  },
+                                  onScroll:(event:any)=>{
+                                    const node=event.currentTarget;
+                                    const timerKey=columnId;
+                                    if(timePickerScrollTimers.current[timerKey])clearTimeout(timePickerScrollTimers.current[timerKey]);
+                                    timePickerScrollTimers.current[timerKey]=setTimeout(()=>{
+                                      const index=Math.max(0,Math.min(column.values.length-1,Math.round(node.scrollTop/34)));
+                                      const value=column.values[index];
+                                      setTimePicker((current)=>current&&current.itemId===item.id?{...current,[column.key]:value} as typeof current:current);
+                                    },120);
+                                  },
+                                  style:{width:columnWidth,height:116,overflowY:'auto',overflowX:'hidden',scrollSnapType:'y mandatory',scrollBehavior:'smooth',overscrollBehavior:'contain',backgroundColor:'#FFFFFF',borderRadius:10,border:'1px solid #E8E1D6',boxSizing:'border-box',paddingTop:41,paddingBottom:41,scrollbarWidth:'none',touchAction:'none',cursor:'grab',userSelect:'none'}
+                                }, column.values.map((value)=>
+                                  React.createElement('div' as any,{key:String(value),style:{height:34,minHeight:34,display:'flex',alignItems:'center',justifyContent:'center',scrollSnapAlign:'center',scrollSnapStop:'always',boxSizing:'border-box'}},renderValue(value))
+                                ));
+                              }
+                              return <View key={column.key} style={{width:columnWidth,height:116,backgroundColor:'#FFFFFF',borderRadius:10,overflow:'hidden',borderWidth:1,borderColor:'#E8E1D6'}}>
+                                <ScrollView nestedScrollEnabled snapToInterval={34} decelerationRate="fast" showsVerticalScrollIndicator={false} contentOffset={{x:0,y:selectedIndex*34}} scrollEventThrottle={16} contentContainerStyle={{paddingVertical:41}} onMomentumScrollEnd={(event) => {
+                                  const index=Math.max(0,Math.min(column.values.length-1,Math.round(event.nativeEvent.contentOffset.y/34)));
+                                  const value=column.values[index];
+                                  setTimePicker((current)=>current&&current.itemId===item.id?{...current,[column.key]:value} as typeof current:current);
+                                }} onScrollEndDrag={(event) => {
+                                  const index=Math.max(0,Math.min(column.values.length-1,Math.round(event.nativeEvent.contentOffset.y/34)));
+                                  const value=column.values[index];
+                                  setTimePicker((current)=>current&&current.itemId===item.id?{...current,[column.key]:value} as typeof current:current);
+                                }}>
+                                  {column.values.map((value)=><View key={String(value)} style={{height:34,alignItems:'center',justifyContent:'center'}}>{renderValue(value)}</View>)}
+                                </ScrollView>
+                                <View pointerEvents="none" style={{position:'absolute',top:41,left:0,right:0,height:34,borderTopWidth:1,borderBottomWidth:1,borderColor:'#B9D3D1',backgroundColor:'rgba(231,240,239,0.35)'}} />
+                              </View>;
+                            })}
+                          </View>
+                          <View style={{flexDirection:'row',justifyContent:'flex-end',gap:8,marginTop:10}}>
+                            <TouchableOpacity onPress={()=>{setTimePicker(null);setDayTimePickerItemId(null);}} style={{padding:9}}><Text style={{fontSize:11,color:'#78817E',fontWeight:'800'}}>Cancel</Text></TouchableOpacity>
+                            <TouchableOpacity onPress={()=>saveTravelPlanActivityTime(item.id)} style={{paddingVertical:9,paddingHorizontal:14,backgroundColor:'#174B65',borderRadius:9}}><Text style={{fontSize:11,color:'#FFFFFF',fontWeight:'900'}}>Save time</Text></TouchableOpacity>
+                          </View>
+                        </View>}
+                         </View>;
                          if (Platform.OS === 'web') {
                            return activity ? React.createElement('div' as any, {
                              key:item.id, draggable:false, title:'Click and drag to reorder',
-                             onMouseDown:(event:any)=>{event.preventDefault();draggedTravelPlanItemId.current=item.id;setDraggingTravelPlanItemId(item.id);},
+                             onMouseDown:(event:any)=>{if(event.target?.closest?.('button,input,textarea,[role="button"],[data-no-day-drag]'))return;event.preventDefault();draggedTravelPlanItemId.current=item.id;setDraggingTravelPlanItemId(item.id);},
                              onMouseUp:(event:any)=>{event.preventDefault();const sourceId=draggedTravelPlanItemId.current;draggedTravelPlanItemId.current=null;setDraggingTravelPlanItemId(null);if(sourceId&&sourceId!==item.id){const dayItems=travelPlanItems.filter((entry)=>entry.planned_date===date).sort((a,b)=>a.position-b.position);const from=dayItems.findIndex((entry)=>entry.id===sourceId);const to=dayItems.findIndex((entry)=>entry.id===item.id);if(from>=0&&to>=0)void moveTravelPlanItem(sourceId,to-from);}},
                              style:{cursor:draggingTravelPlanItemId===item.id?'grabbing':'grab',userSelect:'none'}
-                           },rowContent) : null;
+                           },<>{rowContent}{dayTimeEditor}</>) : null;
                          }
-                         return activity ? <View key={item.id} {...dragResponder.panHandlers}>{rowContent}</View> : null;
+                         return activity ? <View key={item.id}><View {...dragResponder.panHandlers}>{rowContent}</View>{dayTimeEditor}</View> : null;
                        })}
                      </View>)}
                      {travelPlanItems.every((item) => !item.planned_date) && <Text style={s.sub}>No days planned yet. Assign dates to experiences in your neighbourhoods to build your itinerary.</Text>}
