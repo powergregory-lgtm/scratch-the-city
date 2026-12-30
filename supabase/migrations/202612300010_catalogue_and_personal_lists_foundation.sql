@@ -20,6 +20,11 @@ alter table public.activities
   add column verified_at timestamptz,
   add column verified_by uuid references auth.users(id) on delete set null;
 
+-- Preserve all existing catalogue entries as published, without claiming
+-- verification. New records must start as drafts unless an editor explicitly
+-- publishes them; publication (availability) is distinct from verification.
+alter table public.activities alter column publication_status set default 'draft';
+
 create index activities_publication_status_idx
   on public.activities (publication_status);
 create index activities_verification_status_idx
@@ -88,11 +93,13 @@ create policy "Published activities are publicly readable"
 
 -- Role records are not self-service. Initial administrators are bootstrapped
 -- manually by the project owner in the Supabase SQL Editor after this migration.
+revoke all on public.catalogue_admins from public, anon, authenticated;
 grant select on public.catalogue_admins to authenticated;
 create policy "Catalogue administrators can view administrator records"
   on public.catalogue_admins for select
   using (public.is_catalogue_admin());
 
+revoke all on public.catalogue_contributors from public, anon, authenticated;
 grant select, insert, update, delete on public.catalogue_contributors to authenticated;
 create policy "Catalogue administrators can view contributors"
   on public.catalogue_contributors for select
@@ -163,6 +170,7 @@ create index catalogue_submissions_review_queue_idx
   on public.catalogue_submissions (status, created_at);
 
 alter table public.catalogue_submissions enable row level security;
+revoke all on public.catalogue_submissions from public, anon, authenticated;
 grant select, insert, update on public.catalogue_submissions to authenticated;
 
 -- Member-created rows must enter the review queue as pending. Review metadata
@@ -269,9 +277,10 @@ create index catalogue_collection_activities_activity_idx
 alter table public.catalogue_collections enable row level security;
 alter table public.catalogue_collection_activities enable row level security;
 
-revoke delete, truncate on public.catalogue_collections from public, anon, authenticated;
-grant select, insert, update on public.catalogue_collections to authenticated;
-grant select, insert, update, delete on public.catalogue_collection_activities to authenticated;
+revoke all on public.catalogue_collections, public.catalogue_collection_activities from public, anon, authenticated;
+grant select on public.catalogue_collections, public.catalogue_collection_activities to anon, authenticated;
+grant insert, update on public.catalogue_collections to authenticated;
+grant insert, update, delete on public.catalogue_collection_activities to authenticated;
 
 create policy "Published collections are publicly readable"
   on public.catalogue_collections for select
@@ -379,6 +388,7 @@ create index user_city_visits_city_idx on public.user_city_visits (city_id);
 alter table public.user_saved_cities enable row level security;
 alter table public.user_city_visits enable row level security;
 
+revoke all on public.user_saved_cities, public.user_city_visits from public, anon, authenticated;
 grant select, insert, delete on public.user_saved_cities to authenticated;
 grant select, insert, update, delete on public.user_city_visits to authenticated;
 
@@ -444,6 +454,39 @@ create policy "Members can save published collections"
   );
 create policy "Members can remove their saved collections"
   on public.user_saved_collections for delete using (auth.uid() = user_id);
+
+-- Preserve the title and the earned snapshot in a member's existing save;
+-- archived collections are not available to newly save or discover.
+-- Use a narrow member-specific security-definer predicate: the saved-collection
+-- INSERT policy already reads catalogue_collections, so a reciprocal direct
+-- RLS subquery could cause recursive policy evaluation.
+create or replace function public.member_has_saved_catalogue_collection(p_collection_id uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $function$
+  select exists (
+    select 1 from public.user_saved_collections usc
+    where usc.collection_id = p_collection_id
+      and usc.user_id = (select auth.uid())
+  );
+$function$;
+
+revoke all on function public.member_has_saved_catalogue_collection(uuid)
+  from public, anon, authenticated;
+grant execute on function public.member_has_saved_catalogue_collection(uuid)
+  to authenticated;
+
+-- Discovery clients must filter explicitly to publication_status = 'published'
+-- before the application enables catalogue archival.
+create policy "Members can read archived collections already saved"
+  on public.catalogue_collections for select to authenticated
+  using (
+    publication_status = 'archived'
+    and public.member_has_saved_catalogue_collection(id)
+  );
 
 -- Collection completion is an explicit confirmation. It is permitted only
 -- when every currently included, published experience is in the member's
@@ -564,6 +607,7 @@ create index personal_experiences_user_idx
   on public.personal_experiences (user_id, created_at desc);
 
 alter table public.personal_experiences enable row level security;
+revoke all on public.personal_experiences from public, anon, authenticated;
 grant select, insert, update, delete on public.personal_experiences to authenticated;
 
 create policy "Members can view their private personal experiences"
@@ -617,6 +661,97 @@ create trigger community_posts_personal_experience_owner_check
   on public.community_posts
   for each row
   execute function public.validate_community_personal_experience_owner();
+
+-- ---------------------------------------------------------------------------
+-- 8. Compatibility with existing list, completion, travel and Community data
+-- ---------------------------------------------------------------------------
+
+-- The live preflight confirmed the SELECT policies of these existing tables
+-- limit access to a user's own saves, visible memories, member travel plans,
+-- and permitted Community posts. Reuse those existing restrictions; do not
+-- expose arbitrary draft activities or archived activities in public discovery.
+-- The application must filter its discovery queries to published activities
+-- before enabling archival (the existing app currently loads a shared list).
+create policy "Members can read archived activities in existing histories"
+  on public.activities for select to authenticated
+  using (
+    publication_status = 'archived'
+    and (
+      exists (
+        select 1 from public.list_activities la
+        join public.user_lists ul on ul.id = la.list_id
+        where la.activity_id = activities.id and ul.user_id = auth.uid()
+      )
+      or exists (
+        select 1 from public.completions co
+        where co.activity_id = activities.id
+      )
+      or exists (
+        select 1 from public.travel_plan_activities tpa
+        where tpa.activity_id = activities.id
+          and public.is_travel_plan_member(tpa.plan_id)
+      )
+      or exists (
+        select 1 from public.community_posts cp
+        where cp.activity_id = activities.id and cp.author_id = auth.uid()
+      )
+    )
+  );
+
+-- Historical references remain editable (journal text, travel ordering, post
+-- text). New references, including through a security-definer RPC, must point
+-- to an existing published activity. A published legacy/unverified activity
+-- remains eligible; verification is a separate editorial designation.
+-- A row lock serializes new reference creation with an archive/status change.
+create or replace function public.require_published_activity_reference()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $function$
+begin
+  if tg_op = 'UPDATE' then
+    if new.activity_id is not distinct from old.activity_id then
+      return new;
+    end if;
+  end if;
+  if new.activity_id is null then
+    return new;
+  end if;
+  perform 1
+  from public.activities a
+  where a.id = new.activity_id and a.publication_status = 'published'
+  for share;
+  if not found then
+    raise exception using
+      errcode = '23514',
+      message = 'This catalogue experience is not currently available to add.';
+  end if;
+  return new;
+end;
+$function$;
+
+create trigger list_activities_require_published_reference
+  before insert or update of activity_id on public.list_activities
+  for each row execute function public.require_published_activity_reference();
+create trigger completions_require_published_reference
+  before insert or update of activity_id on public.completions
+  for each row execute function public.require_published_activity_reference();
+create trigger travel_plan_activities_require_published_reference
+  before insert or update of activity_id on public.travel_plan_activities
+  for each row execute function public.require_published_activity_reference();
+create trigger community_posts_require_published_reference
+  before insert or update of activity_id on public.community_posts
+  for each row execute function public.require_published_activity_reference();
+
+revoke all on function public.require_published_activity_reference()
+  from public, anon, authenticated;
+
+-- Existing completion RPC is intended for signed-in members. The live
+-- preflight confirmed its exact signature and unnecessary anonymous EXECUTE.
+-- The insert trigger above also covers writes made inside its definer context.
+revoke execute on function public.complete_experience(uuid) from public, anon;
+grant execute on function public.complete_experience(uuid) to authenticated;
 
 -- The main-project preflight found TRUNCATE granted to both client roles on
 -- existing tables, even where row-level DELETE was denied. Explicitly remove
