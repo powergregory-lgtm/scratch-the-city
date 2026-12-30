@@ -163,7 +163,7 @@ Personal experiences are private by default. Examples: 100 sit-ups, hike daily f
 
 **Repository file:** [202612300010_catalogue_and_personal_lists_foundation.sql](supabase/migrations/202612300010_catalogue_and_personal_lists_foundation.sql)
 
-The SQL file exists on the working branch (hardened 30 December 2026, commit `b12d445`, blob `291c1cc74701c2cae1970ebb4152d96a9caf7c18`). It is a proposed foundation, not a confirmed deployment. The founder has only the main Supabase project. **Do not run it on that database yet.** The draft was edited in place on the understanding that it has not been applied; if schema inspection shows otherwise, stop and prepare a new incremental migration instead.
+The SQL file exists on the working branch (hardened 30 December 2026, commit `b1ee808`, blob `dae05599503b3e74681a24fb39d7330c9d208704`). It is a proposed foundation, not a confirmed deployment. The founder has only the main Supabase project. **Do not run it on that database yet.** The draft was edited in place on the understanding that it has not been applied; if schema inspection shows otherwise, stop and prepare a new incremental migration instead.
 
 It introduces:
 - Activity publication and verification fields; existing items remain published/unverified.
@@ -187,7 +187,7 @@ Before applying the migration, address the following review items:
 5. Inspect the applied migration history and relevant schema read-only; establish a usable backup/recovery plan. Prefer validation in an isolated test database if feasible, rather than experimenting on the sole main project.
 6. Review the resulting SQL and test permissions and regressions. Obtain the founder's explicit approval to apply the reviewed migration to the main project only after these checks. Verify the application remains working immediately afterward.
 
-**No main database changes were made in creating or updating this guide.** The GitHub SQL revision was read back and matched the intended changes; checks were source-level only. No PostgreSQL execution or role-based integration test has been run. Any reported TypeScript or prior UI checks are not proof that this migration is applied or safe. The next concrete step is a read-only schema and privilege inventory, then isolated validation and a recovery plan before live approval.
+**No main database changes were made in creating or updating this guide.** The GitHub SQL revision was read back and matched the intended changes; checks were source-level only. No PostgreSQL execution or role-based integration test has been run. Any reported TypeScript or prior UI checks are not proof that this migration is applied or safe. The first read-only schema and privilege inventory has now been run by the founder. See the checkpoint below; targeted permissions maintenance is awaiting the founder's execution and verification. Further policy review, isolated validation and a recovery plan remain necessary before live catalogue approval.
 
 ## 7. Ordered roadmap after the foundation
 
@@ -223,5 +223,15 @@ Read this file at the start of new STC development chats. After a meaningful mil
 |---|---|---|
 | 2026-12-30 | Initial guide created from available project history and inspected catalogue migration. Archive-first catalogue policy and independent cities/collections/personal goals recorded. No database migration applied as part of this work. | Harden and validate the existing foundation before any live database change. |
 | 2026-12-30 | Draft migration hardening committed (`b12d445`): block city/activity/collection hard removal and protect collection completion snapshots. Read-back and static checks passed; SQL not executed, no live database changes. | Read-only schema/privilege inventory and compatibility/role tests in isolation. |
+| 2026-12-30 | Founder executed read-only preflight. Foundation absent, legacy dependencies confirmed, unnecessary client TRUNCATE privileges found. Targeted maintenance prepared, draft migration updated (`b1ee808`), source read back; no permission or data changes made yet. | Owner executes targeted maintenance if approved, then verify output and remaining role policies. |
+
+### Live preflight findings (30 December 2026)
+
+The founder ran the [read-only preflight](supabase/checks/catalogue_preflight_read_only.sql) on the existing main Supabase project and supplied the output. All nine new foundation tables, five new columns and the listed new catalogue functions are absent; the migration history table was also absent. This confirms the inspected foundation objects are not deployed (not proof that every older migration is tracked).
+
+- Confirmed legacy foreign keys: activities → cities CASCADE; completions, list activities and travel-plan activities → activities CASCADE; Community links to activities/cities and the travel-plan destination link use SET NULL. These reinforce the archive-first policy.
+- All seven inspected existing tables have RLS enabled. Both anon and authenticated nevertheless have effective TRUNCATE privileges on all seven. This is an unnecessary whole-table privilege; it does not establish exploitability through the application or evidence of any data loss.
+- Prepared [targeted permission maintenance](supabase/maintenance/20261230_revoke_existing_client_truncate.sql), limited to those seven confirmed tables, with a transactional privilege assertion and a read-only inventory of remaining public tables. It does not execute TRUNCATE or change stored records or ordinary row-action grants. The founder must explicitly decide to run it and share the results; it is not yet applied or tested on the live database.
+- The pending catalogue migration now explicitly revokes client TRUNCATE privileges on all nine new foundation tables and checks for remaining effective privilege (including inherited grants). Do not apply the full catalogue migration yet.
 
 **Guiding question:** Does this change help people do more, see more and live more while protecting the experiences and trust they have already built?
