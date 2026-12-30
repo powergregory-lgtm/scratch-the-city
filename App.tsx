@@ -189,6 +189,8 @@ export default function App() {
   const [addingArea, setAddingArea] = useState(false);
   const [showPlanIdeas, setShowPlanIdeas] = useState(false);
   const [addingPlanActivity, setAddingPlanActivity] = useState<string | null>(null);
+  const [openDatePickerItemId, setOpenDatePickerItemId] = useState<string | null>(null);
+  const [calendarMonth, setCalendarMonth] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1));
   const [savedListGrouping, setSavedListGrouping] = useState<SavedListGrouping>('continent');
   const [expandedSavedGroups, setExpandedSavedGroups] = useState<Record<string, boolean>>({});
   const savedListGroups = useMemo<SavedListGroup[]>(() => {
@@ -501,17 +503,13 @@ export default function App() {
     } finally { setAddingPlanActivity(null); }
   }
 
-  async function updateTravelPlanActivityDate(itemId: string, rawDate: string) {
+  async function updateTravelPlanActivityDate(itemId: string, plannedDate: string | null) {
     if (!supabase || !activeTravelPlan) return;
-    const plannedDate = rawDate.trim() || null;
-    if (plannedDate && !/^\d{4}-\d{2}-\d{2}$/.test(plannedDate)) {
-      setTravelPlansError('Please use YYYY-MM-DD for a planned day, or leave it blank.');
-      return;
-    }
     setTravelPlansError('');
     const { error } = await supabase.from('travel_plan_activities').update({ planned_date: plannedDate }).eq('id', itemId).eq('plan_id', activeTravelPlan.id);
     if (error) { setTravelPlansError(error.message); return; }
     setTravelPlanItems((current) => current.map((item) => item.id === itemId ? { ...item, planned_date: plannedDate } : item));
+    setOpenDatePickerItemId(null);
   }
 
   async function createTravelPlan() {
@@ -1796,7 +1794,53 @@ export default function App() {
                     <View style={s.travelPlanAreaHeader}><View style={{flex:1}}><Text style={s.travelPlanAreaName}>{area.name}</Text><Text style={s.travelPlanAreaCount}>{travelPlanItems.filter((item) => item.area_id === area.id).length} experiences</Text></View><Text style={s.travelPlanAreaPin}>⌖</Text></View>
                     {travelPlanItems.filter((item) => item.area_id === area.id).map((item) => {
                       const activity = savedActivities.find((saved) => saved.id === item.activity_id);
-                      return activity ? <View key={item.id} style={[s.travelPlanLinkedItem,{flexWrap:'wrap'}]}><View style={{flex:1,minWidth:'55%'}}><Text style={s.travelPlanLinkedTitle}>{activity.title}</Text><Text style={s.sub}>{activity.cityName} · {activity.country}</Text></View><Text style={s.travelPlanLinkedCheck}>✓</Text><TextInput style={[s.input,{width:'100%',marginTop:7,marginBottom:0,paddingVertical:8}]} placeholder="Assign a day · YYYY-MM-DD" defaultValue={item.planned_date || ''} keyboardType="numbers-and-punctuation" onEndEditing={(event) => updateTravelPlanActivityDate(item.id,event.nativeEvent.text)} /></View> : null;
+                      const firstWeekday = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth(), 1).getDay();
+                      const daysInMonth = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() + 1, 0).getDate();
+                      const calendarCells = [...Array(firstWeekday).fill(null), ...Array.from({ length: daysInMonth }, (_, index) => index + 1)];
+                      return activity ? <View key={item.id} style={{paddingVertical:12,borderBottomWidth:1,borderBottomColor:'#F0EDE7'}}>
+                        <View style={{flexDirection:'row',alignItems:'center',gap:8}}>
+                          <View style={{flex:1}}>
+                            <Text style={s.travelPlanLinkedTitle}>{activity.title}</Text>
+                            <Text style={s.sub}>{activity.cityName} · {activity.country}</Text>
+                          </View>
+                          <Text style={s.travelPlanLinkedCheck}>✓</Text>
+                        </View>
+                        <TouchableOpacity
+                          style={{marginTop:9,alignSelf:'flex-start',backgroundColor:item.planned_date ? '#E7F0EF' : '#F7F5ED',borderRadius:10,paddingVertical:9,paddingHorizontal:12,borderWidth:1,borderColor:item.planned_date ? '#B9D3D1' : '#E8E1D6'}}
+                          onPress={() => {
+                            if (openDatePickerItemId === item.id) setOpenDatePickerItemId(null);
+                            else {
+                              const initial = item.planned_date ? new Date(item.planned_date + 'T12:00:00') : new Date();
+                              setCalendarMonth(new Date(initial.getFullYear(), initial.getMonth(), 1));
+                              setOpenDatePickerItemId(item.id);
+                            }
+                          }}>
+                          <Text style={{color:'#39758A',fontSize:11,fontWeight:'800'}}>{item.planned_date ? '▦  ' + new Date(item.planned_date + 'T12:00:00').toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'}) : '＋  Choose a day'}</Text>
+                        </TouchableOpacity>
+                        {openDatePickerItemId === item.id && <View style={{marginTop:10,padding:12,backgroundColor:'#F7F5ED',borderRadius:13,borderWidth:1,borderColor:'#E8E1D6'}}>
+                          <View style={{flexDirection:'row',alignItems:'center',justifyContent:'space-between',marginBottom:10}}>
+                            <TouchableOpacity onPress={() => setCalendarMonth(new Date(calendarMonth.getFullYear(),calendarMonth.getMonth()-1,1))} style={{padding:7}}><Text style={{fontSize:18,color:'#39758A',fontWeight:'800'}}>‹</Text></TouchableOpacity>
+                            <Text style={{fontSize:13,fontWeight:'900',color:'#263238'}}>{calendarMonth.toLocaleDateString(undefined,{month:'long',year:'numeric'})}</Text>
+                            <TouchableOpacity onPress={() => setCalendarMonth(new Date(calendarMonth.getFullYear(),calendarMonth.getMonth()+1,1))} style={{padding:7}}><Text style={{fontSize:18,color:'#39758A',fontWeight:'800'}}>›</Text></TouchableOpacity>
+                          </View>
+                          <View style={{flexDirection:'row',flexWrap:'wrap'}}>
+                            {['S','M','T','W','T','F','S'].map((day,index)=><View key={'weekday-'+index} style={{width:'14.2857%',alignItems:'center',paddingVertical:5}}><Text style={{fontSize:9,color:'#78817E',fontWeight:'800'}}>{day}</Text></View>)}
+                            {calendarCells.map((day,index) => {
+                              if (day === null) return <View key={'blank-'+index} style={{width:'14.2857%',height:38}} />;
+                              const dateValue = [calendarMonth.getFullYear(),String(calendarMonth.getMonth()+1).padStart(2,'0'),String(day).padStart(2,'0')].join('-');
+                              const selected = item.planned_date === dateValue;
+                              const today = new Date().toISOString().slice(0,10) === dateValue;
+                              return <TouchableOpacity key={dateValue} onPress={() => updateTravelPlanActivityDate(item.id,dateValue)} style={{width:'14.2857%',height:38,alignItems:'center',justifyContent:'center',borderRadius:19,backgroundColor:selected ? '#174B65' : today ? '#E8D8C6' : 'transparent'}}>
+                                <Text style={{fontSize:11,fontWeight:selected || today ? '900' : '600',color:selected ? '#FFF' : '#263238'}}>{day}</Text>
+                              </TouchableOpacity>;
+                            })}
+                          </View>
+                          <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center',marginTop:8,borderTopWidth:1,borderTopColor:'#E8E1D6',paddingTop:8}}>
+                            <TouchableOpacity onPress={() => updateTravelPlanActivityDate(item.id,null)}><Text style={{fontSize:10,color:'#A45F48',fontWeight:'800'}}>Clear date</Text></TouchableOpacity>
+                            <TouchableOpacity onPress={() => setOpenDatePickerItemId(null)}><Text style={{fontSize:10,color:'#39758A',fontWeight:'800'}}>Close calendar</Text></TouchableOpacity>
+                          </View>
+                        </View>}
+                      </View> : null;
                     })}
                     <TouchableOpacity style={s.travelPlanAddIdeaLink} onPress={() => setShowPlanIdeas(true)}><Text style={s.travelPlanAddIdeaText}>＋ Add an idea to {area.name}</Text></TouchableOpacity>
                     {showPlanIdeas && savedActivities.filter((activity) => !travelPlanItems.some((item) => item.activity_id === activity.id)).length > 0 && savedActivities.filter((activity) => !travelPlanItems.some((item) => item.activity_id === activity.id)).map((activity) => <TouchableOpacity key={activity.id} style={s.travelPlanPickerItem} disabled={addingPlanActivity === activity.id} onPress={() => addActivityToPlan(activity, area.id)}><View style={{flex:1}}><Text style={s.travelPlanLinkedTitle}>{activity.title}</Text><Text style={s.sub}>{activity.cityName} · {activity.country}</Text></View><Text style={s.travelPlanPickerAction}>{addingPlanActivity === activity.id ? 'Adding…' : 'Add ＋'}</Text></TouchableOpacity>)}
