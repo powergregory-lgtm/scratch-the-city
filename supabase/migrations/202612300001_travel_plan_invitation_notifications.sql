@@ -22,7 +22,7 @@ returns trigger
 language plpgsql
 security definer
 set search_path = public
-as $
+as $function$
 declare
   invited_plan_name text;
 begin
@@ -49,7 +49,7 @@ begin
 
   return new;
 end;
-$$;
+$function$;
 
 drop trigger if exists travel_plan_invitation_notification on public.travel_plan_members;
 create trigger travel_plan_invitation_notification
