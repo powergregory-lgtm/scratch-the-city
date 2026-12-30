@@ -2460,7 +2460,7 @@ export default function App() {
                              onMouseDown:(event:any)=>{if(event.target?.closest?.('button,input,textarea,[role="button"],[data-no-day-drag]'))return;event.preventDefault();draggedTravelPlanItemId.current=item.id;setDraggingTravelPlanItemId(item.id);},
                              onMouseUp:(event:any)=>{event.preventDefault();const sourceId=draggedTravelPlanItemId.current;draggedTravelPlanItemId.current=null;setDraggingTravelPlanItemId(null);if(sourceId&&sourceId!==item.id){const dayItems=travelPlanItems.filter((entry)=>entry.planned_date===date).sort((a,b)=>a.position-b.position);const from=dayItems.findIndex((entry)=>entry.id===sourceId);const to=dayItems.findIndex((entry)=>entry.id===item.id);if(from>=0&&to>=0)void moveTravelPlanItem(sourceId,to-from);}},
                              style:{cursor:draggingTravelPlanItemId===item.id?'grabbing':'grab',userSelect:'none'}
-                           },<>{rowContent}{dayTimeEditor}</>) : null;
+                           },<>{rowContent}{React.createElement('div' as any, {'data-no-day-drag':true}, dayTimeEditor)}</>) : null;
                          }
                          return activity ? <View key={item.id}><View {...dragResponder.panHandlers}>{rowContent}</View>{dayTimeEditor}</View> : null;
                        })}
