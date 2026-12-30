@@ -11,6 +11,8 @@ MIGRATION="$ROOT/supabase/migrations/202612300010_catalogue_and_personal_lists_f
 TESTS="$ROOT/supabase/tests/catalogue_regression.sql"
 DRAFT="$ROOT/supabase/maintenance/create_first_collection_draft.sql"
 PUBLISH="$ROOT/supabase/maintenance/publish_first_collection.sql"
+CITY_MIGRATION="$ROOT/supabase/migrations/202612300012_official_city_completion.sql"
+CITY_TESTS="$ROOT/supabase/tests/official_city_completion_regression.sql"
 DB="stc_catalogue_fixture"
 
 if ! command -v docker >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; then
@@ -18,7 +20,7 @@ if ! command -v docker >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; then
   echo "Do not substitute your main Supabase database."
   exit 1
 fi
-for file in "$FIXTURE" "$REWARDS" "$UNDO" "$RETURN" "$MIGRATION" "$TESTS" "$DRAFT" "$PUBLISH"; do
+for file in "$FIXTURE" "$REWARDS" "$UNDO" "$RETURN" "$MIGRATION" "$TESTS" "$DRAFT" "$PUBLISH" "$CITY_MIGRATION" "$CITY_TESTS"; do
   if [[ ! -f "$file" ]]; then
     echo "Missing test input: $file"
     exit 1
@@ -324,5 +326,27 @@ $$;
 reset role;
 SQL
 echo "PASS: first collection publication safeguards and independent saving"
+echo "Creating synthetic city-list fixture with existing completion..."
+run_inline <<'SQL'
+insert into public.cities(id,name,country) values
+ ('84000000-0000-4000-8000-000000000001','Official List Fixture City','Fixture Country'),
+ ('84000000-0000-4000-8000-000000000002','Empty Fixture City','Fixture Country');
+insert into public.activities(id,city_id,title,publication_status) values
+ ('85000000-0000-4000-8000-000000000001','84000000-0000-4000-8000-000000000001','Official fixture item A','published'),
+ ('85000000-0000-4000-8000-000000000002','84000000-0000-4000-8000-000000000001','Official fixture item B','published'),
+ ('85000000-0000-4000-8000-000000000003','84000000-0000-4000-8000-000000000001','Unpublished fixture item','draft');
+set role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',false);
+select public.complete_experience('85000000-0000-4000-8000-000000000001');
+reset role;
+SQL
+BEFORE_CITY_COUNTS="$(application_counts)"
+echo "Applying the official city completion migration to the disposable database..."
+run_sql "$CITY_MIGRATION"
+if [[ "$(application_counts)" != "$BEFORE_CITY_COUNTS" ]]; then
+  echo "FAIL: official city migration changed existing application row counts." >&2
+  exit 1
+fi
+run_sql "$CITY_TESTS"
 echo "PASS: disposable catalogue migration test completed."
 echo "No main database connection was made."
