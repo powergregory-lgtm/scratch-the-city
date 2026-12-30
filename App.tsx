@@ -1304,7 +1304,7 @@ export default function App() {
             author_id: session.user.id,
             post_type: 'completed_experience',
             title: selectedActivity.title,
-            body: memoryStory.trim() || `I completed ${selectedActivity.title} in ${selectedActivity.cityName}, ${selectedActivity.country}.`,
+            body: `${memoryStory.trim() || `I completed ${selectedActivity.title} in ${selectedActivity.cityName}, ${selectedActivity.country}.`}${memoryRating ? `\n\nMy rating: ${'★'.repeat(memoryRating)}${'☆'.repeat(5 - memoryRating)}` : ''}`,
             image_path: photoPath,
             activity_id: selectedActivity.id,
             city_id: selectedActivity.cityId,
