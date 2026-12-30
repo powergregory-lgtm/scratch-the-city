@@ -190,6 +190,8 @@ export default function App() {
   const [editingAreaId, setEditingAreaId] = useState<string | null>(null);
   const [editingAreaName, setEditingAreaName] = useState('');
   const [savingAreaName, setSavingAreaName] = useState(false);
+  const [draggingTravelPlanAreaId, setDraggingTravelPlanAreaId] = useState<string | null>(null);
+  const draggedTravelPlanAreaId = useRef<string | null>(null);
   const [showPlanIdeas, setShowPlanIdeas] = useState(false);
   const [addingPlanActivity, setAddingPlanActivity] = useState<string | null>(null);
   const [openDatePickerItemId, setOpenDatePickerItemId] = useState<string | null>(null);
@@ -481,6 +483,26 @@ export default function App() {
     });
     return () => { active = false; };
   }, [activeTravelPlan]);
+
+  async function moveTravelPlanArea(areaId: string, targetAreaId: string) {
+    if (!supabase || !activeTravelPlan || areaId === targetAreaId) return;
+    const reordered = [...travelPlanAreas].sort((a, b) => a.position - b.position);
+    const fromIndex = reordered.findIndex((area) => area.id === areaId);
+    const toIndex = reordered.findIndex((area) => area.id === targetAreaId);
+    if (fromIndex < 0 || toIndex < 0) return;
+    const [moved] = reordered.splice(fromIndex, 1);
+    reordered.splice(toIndex, 0, moved);
+    setTravelPlansError('');
+    for (let index = 0; index < reordered.length; index++) {
+      const { error } = await supabase.from('travel_plan_areas').update({ position: 100000 + index }).eq('id', reordered[index].id).eq('plan_id', activeTravelPlan.id);
+      if (error) { setTravelPlansError(error.message); return; }
+    }
+    for (let index = 0; index < reordered.length; index++) {
+      const { error } = await supabase.from('travel_plan_areas').update({ position: index }).eq('id', reordered[index].id).eq('plan_id', activeTravelPlan.id);
+      if (error) { setTravelPlansError(error.message); return; }
+    }
+    setTravelPlanAreas(reordered.map((area, index) => ({ ...area, position: index })));
+  }
 
   async function saveTravelPlanAreaName(areaId: string) {
     if (!supabase || !activeTravelPlan || !editingAreaName.trim()) return;
@@ -1901,7 +1923,8 @@ export default function App() {
                 {travelPlanDetailLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Opening your plan…</Text></View> : <>
                   <Text style={s.travelPlanSectionTitle}>Your neighbourhoods</Text>
                   <Text style={s.sub}>Group experiences by the areas you want to explore. You can add ideas from My Ideas to each one.</Text>
-                  {travelPlanAreas.map((area) => <View key={area.id} style={s.travelPlanAreaCard}>
+                  {travelPlanAreas.map((area) => {
+                    const areaCardContent = <>
                     <View style={s.travelPlanAreaHeader}>
                       <View style={{flex:1}}>
                         {editingAreaId === area.id ? <TextInput autoFocus style={[s.input,{marginBottom:7}]} value={editingAreaName} onChangeText={setEditingAreaName} placeholder="Neighbourhood name" /> : <Text style={s.travelPlanAreaName}>{area.name}</Text>}
@@ -2094,7 +2117,17 @@ export default function App() {
                          }
                          return activity ? <View key={item.id} {...dragResponder.panHandlers}>{rowContent}</View> : null;
                        })}
-                     </View>)}
+                      </>;
+                    if (Platform.OS === 'web') {
+                      return React.createElement('div' as any, {
+                        key:area.id,
+                        onMouseDown:(event:any)=>{if(editingAreaId===area.id)return;event.preventDefault();draggedTravelPlanAreaId.current=area.id;setDraggingTravelPlanAreaId(area.id);},
+                        onMouseUp:(event:any)=>{event.preventDefault();const sourceId=draggedTravelPlanAreaId.current;draggedTravelPlanAreaId.current=null;setDraggingTravelPlanAreaId(null);if(sourceId&&sourceId!==area.id)void moveTravelPlanArea(sourceId,area.id);},
+                        style:{cursor:editingAreaId===area.id?'default':draggingTravelPlanAreaId===area.id?'grabbing':'grab',userSelect:'none',opacity:draggingTravelPlanAreaId===area.id?0.6:1}
+                      },areaCardContent);
+                    }
+                    return <View key={area.id} style={s.travelPlanAreaCard}>{areaCardContent}</View>;
+                  })}}
                      {travelPlanItems.every((item) => !item.planned_date) && <Text style={s.sub}>No days planned yet. Assign dates to experiences in your neighbourhoods to build your itinerary.</Text>}
                    </View>
                   <View style={s.travelPlanForm}>
