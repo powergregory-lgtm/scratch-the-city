@@ -1929,7 +1929,7 @@ export default function App() {
                             <TouchableOpacity onPress={()=>setTimePicker(null)} style={{padding:9}}><Text style={{fontSize:11,color:'#78817E',fontWeight:'800'}}>Cancel</Text></TouchableOpacity>
                             <TouchableOpacity onPress={()=>saveTravelPlanActivityTime(item.id)} style={{paddingVertical:9,paddingHorizontal:14,backgroundColor:'#174B65',borderRadius:9}}><Text style={{fontSize:11,color:'#FFFFFF',fontWeight:'900'}}>Save time</Text></TouchableOpacity>
                           </View>
-                        </View>
+                        </View>}
                         <TouchableOpacity
                           style={{marginTop:9,alignSelf:'flex-start',backgroundColor:item.planned_date ? '#E7F0EF' : '#F7F5ED',borderRadius:10,paddingVertical:9,paddingHorizontal:12,borderWidth:1,borderColor:item.planned_date ? '#B9D3D1' : '#E8E1D6'}}
                           onPress={() => {
