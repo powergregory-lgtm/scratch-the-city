@@ -10,6 +10,7 @@ RETURN="$ROOT/supabase/migrations/202612280008_return_memory_to_list.sql"
 MIGRATION="$ROOT/supabase/migrations/202612300010_catalogue_and_personal_lists_foundation.sql"
 TESTS="$ROOT/supabase/tests/catalogue_regression.sql"
 DRAFT="$ROOT/supabase/maintenance/create_first_collection_draft.sql"
+PUBLISH="$ROOT/supabase/maintenance/publish_first_collection.sql"
 DB="stc_catalogue_fixture"
 
 if ! command -v docker >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; then
@@ -17,7 +18,7 @@ if ! command -v docker >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; then
   echo "Do not substitute your main Supabase database."
   exit 1
 fi
-for file in "$FIXTURE" "$REWARDS" "$UNDO" "$RETURN" "$MIGRATION" "$TESTS" "$DRAFT"; do
+for file in "$FIXTURE" "$REWARDS" "$UNDO" "$RETURN" "$MIGRATION" "$TESTS" "$DRAFT" "$PUBLISH"; do
   if [[ ! -f "$file" ]]; then
     echo "Missing test input: $file"
     exit 1
@@ -231,5 +232,97 @@ $$;
 reset role;
 SQL
 echo "PASS: first collection draft safeguards and visibility"
+echo "Checking guarded publication of the first collection..."
+expect_publication_failure() {
+  local expected="$1" output
+  if output="$(run_sql "$PUBLISH" 2>&1)"; then
+    echo "FAIL: publication unexpectedly succeeded." >&2
+    exit 1
+  fi
+  if [[ "$output" != *"$expected"* ]]; then
+    printf '%s\n' "$output" >&2
+    echo "FAIL: unexpected publication error." >&2
+    exit 1
+  fi
+  echo "PASS: publication refused $expected"
+}
+run_inline <<'SQL'
+update public.catalogue_collection_activities set position=6
+where collection_id='a137cf05-f6f1-4ff7-864b-71b042a5bac9' and position=5;
+SQL
+expect_publication_failure "Collection membership or order changed for Walk across the Sydney Harbour Bridge"
+run_inline <<'SQL'
+do $$
+begin
+  if not exists (select 1 from public.catalogue_collections
+                 where id='a137cf05-f6f1-4ff7-864b-71b042a5bac9'
+                   and publication_status='draft') then
+    raise exception 'FAIL: modified draft was published';
+  end if;
+end;
+$$;
+update public.catalogue_collection_activities set position=5
+where collection_id='a137cf05-f6f1-4ff7-864b-71b042a5bac9' and position=6;
+SQL
+BEFORE_COUNTS="$(application_counts)"
+run_sql "$PUBLISH"
+expect_publication_failure "Expected the original unverified draft"
+if [[ "$(application_counts)" != "$BEFORE_COUNTS" ]]; then
+  echo "FAIL: publication changed existing application row counts." >&2
+  exit 1
+fi
+run_inline <<'SQL'
+set role anon;
+do $$
+begin
+  if not exists (select 1 from public.catalogue_collections
+    where id='a137cf05-f6f1-4ff7-864b-71b042a5bac9'
+      and publication_status='published' and verification_status='unverified'
+      and verified_at is null and verified_by is null)
+    or (select count(*) from public.catalogue_collection_activities
+        where collection_id='a137cf05-f6f1-4ff7-864b-71b042a5bac9')<>5 then
+    raise exception 'FAIL: publication is not discoverable or altered verification';
+  end if;
+end;
+$$;
+reset role;
+set role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',false);
+do $$
+declare
+  v_id uuid := 'a137cf05-f6f1-4ff7-864b-71b042a5bac9';
+  v_saved_count integer := (select count(*) from public.list_activities);
+  v_completed_count integer := (select count(*) from public.completions where user_id=auth.uid());
+begin
+  if (select count(*) from public.catalogue_collection_activities where collection_id=v_id)<>5 then
+    raise exception 'FAIL: member cannot see all published collection links';
+  end if;
+  insert into public.user_saved_collections(user_id,collection_id) values(auth.uid(),v_id);
+  if (select count(*) from public.list_activities)<>v_saved_count
+    or (select count(*) from public.completions where user_id=auth.uid())<>v_completed_count then
+    raise exception 'FAIL: saving a published collection affected individual saves or completions';
+  end if;
+  begin
+    perform public.confirm_collection_completion(v_id);
+    raise exception using errcode='XX000',message='FAIL: incomplete new collection confirmed';
+  exception when raise_exception then
+    if SQLERRM <> 'Complete every experience in this collection before confirming it.' then
+      raise;
+    end if;
+  end;
+end;
+$$;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000002',false);
+do $$
+begin
+  if exists(select 1 from public.user_saved_collections
+    where collection_id='a137cf05-f6f1-4ff7-864b-71b042a5bac9') then
+    raise exception 'FAIL: another account can see the new collection save';
+  end if;
+end;
+$$;
+reset role;
+SQL
+echo "PASS: first collection publication safeguards and independent saving"
 echo "PASS: disposable catalogue migration test completed."
 echo "No main database connection was made."
