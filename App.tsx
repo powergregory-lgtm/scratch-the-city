@@ -1977,6 +1977,7 @@ export default function App() {
                        <Text style={s.travelPlanAreaName}>{new Date(date + 'T12:00:00').toLocaleDateString(undefined,{month:'long',day:'numeric',year:'numeric'})}</Text>
                        {travelPlanItems.filter((item) => item.planned_date === date).sort((a, b) => a.position - b.position).map((item) => {
                          const activity = savedActivities.find((saved) => saved.id === item.activity_id);
+                         if (!activity) return null;
                          const area = travelPlanAreas.find((entry) => entry.id === item.area_id);
                          const dragResponder = PanResponder.create({
                            onStartShouldSetPanResponder: () => false,
