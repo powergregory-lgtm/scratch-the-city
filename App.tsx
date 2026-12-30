@@ -23,6 +23,88 @@ function cityMembershipFromRows(rows: { city_id: string; cities: CityIdentity | 
   return [...result.values()];
 }
 type Activity = { id: string; cityId: string; title: string; description: string | null; category: string | null; estimated_minutes: number | null; cityName: string; country: string; revealedAt?: string | null; rewardPoints?: number; rewardRevealedAt?: string | null; story?: string | null; photoPath?: string | null; photoUrl?: string | null; rating?: number | null; visitedOn?: string | null; sharedWithFollowers?: boolean; publicationStatus?: 'draft' | 'published' | 'archived' };
+type CatalogueCollection = {
+  id: string; title: string; description: string | null; category: string | null;
+  publicationStatus: 'draft' | 'published' | 'archived' | 'unavailable';
+};
+type SavedCollection = { collection: CatalogueCollection; completedAt: string | null; completedItemCount: number | null };
+type CollectionData = { userId: string; published: CatalogueCollection[]; saved: SavedCollection[]; items: Record<string, Activity[]> };
+type CollectionAction = 'toggle' | 'confirm';
+
+function oneRelated<T>(value: T | T[] | null | undefined): T | null {
+  return Array.isArray(value) ? (value[0] ?? null) : (value ?? null);
+}
+
+function collectionFromRow(row: any): CatalogueCollection {
+  if (!row || typeof row.id !== 'string' || typeof row.title !== 'string'
+      || !['draft','published','archived'].includes(row.publication_status)) {
+    throw new Error('A collection could not be loaded.');
+  }
+  return {id:row.id,title:row.title,description:row.description ?? null,category:row.category ?? null,publicationStatus:row.publication_status};
+}
+
+function collectionProgress(items: Activity[], completedIds: ReadonlySet<string>) {
+  const eligible = new Set(items.filter((activity) => activity.publicationStatus === 'published').map((activity) => activity.id));
+  const done = [...eligible].filter((id) => completedIds.has(id)).length;
+  const total = eligible.size;
+  return {done,total,percent:total ? Math.round(done / total * 100) : 0,ready:total > 0 && done === total};
+}
+
+// Page even small result sets so a server row limit cannot silently truncate progress.
+async function readCataloguePages<T>(read: (from:number,to:number) => PromiseLike<{data:T[] | null;error:unknown}>): Promise<T[]> {
+  const result:T[] = [];
+  const pageSize = 100;
+  for (let from=0; ; from+=pageSize) {
+    const {data,error} = await read(from,from+pageSize-1);
+    if (error) throw error;
+    if (!data) throw new Error('The catalogue returned no data.');
+    result.push(...data);
+    if (data.length < pageSize) return result;
+  }
+}
+
+async function loadCollectionData(client: NonNullable<typeof supabase>, userId:string): Promise<CollectionData> {
+  const metadata = 'id,title,description,category,publication_status';
+  const [publishedRows,savedRows] = await Promise.all([
+    readCataloguePages<any>((from,to) => client.from('catalogue_collections').select(metadata)
+      .eq('publication_status','published').order('created_at',{ascending:false}).order('id').range(from,to)),
+    readCataloguePages<any>((from,to) => client.from('user_saved_collections')
+      .select('collection_id,completed_at,completed_item_count,catalogue_collections(id,title,description,category,publication_status)')
+      .eq('user_id',userId).order('saved_at',{ascending:false}).order('collection_id').range(from,to)),
+  ]);
+  const published = publishedRows.map(collectionFromRow);
+  const saved:SavedCollection[] = savedRows.map((row) => {
+    const related = oneRelated<any>(row.catalogue_collections);
+    if (related && related.id !== row.collection_id) throw new Error('A saved collection could not be matched.');
+    // A saved collection may have been archived; retain its title/snapshot.
+    const collection:CatalogueCollection = related ? collectionFromRow(related) :
+      {id:row.collection_id,title:'Unavailable collection',description:null,category:null,publicationStatus:'unavailable'};
+    return {collection,completedAt:row.completed_at ?? null,completedItemCount:row.completed_item_count ?? null};
+  });
+  const items:Record<string,Activity[]> = {};
+  const ids = [...new Set(published.map((collection) => collection.id))];
+  for (const id of ids) items[id] = [];
+  // Explicitly restrict to published collection and activity IDs even for admins.
+  for (let offset=0;offset<ids.length;offset+=40) {
+    const rows = await readCataloguePages<any>((from,to) => client.from('catalogue_collection_activities')
+      .select('collection_id,activity_id,position,activities!inner(id,city_id,title,description,category,estimated_minutes,publication_status,cities(name,country))')
+      .in('collection_id',ids.slice(offset,offset+40)).eq('activities.publication_status','published')
+      .order('collection_id').order('position').order('activity_id').range(from,to));
+    for (const row of rows) {
+      const activity = oneRelated<any>(row.activities);
+      const city = oneRelated<any>(activity?.cities);
+      if (!items[row.collection_id] || !activity || activity.id !== row.activity_id || !city
+          || activity.publication_status !== 'published') throw new Error('A collection experience could not be loaded.');
+      if (!items[row.collection_id].some((item) => item.id === activity.id)) {
+        items[row.collection_id].push({id:activity.id,cityId:activity.city_id,title:activity.title,
+          description:activity.description,category:activity.category,estimated_minutes:activity.estimated_minutes,
+          cityName:city.name,country:city.country,publicationStatus:'published'});
+      }
+    }
+  }
+  return {userId,published,saved,items};
+}
+
 type CommunityPost = { id: string; authorId: string; authorName: string; username: string | null; avatarUrl: string | null; postType: 'completed_experience' | 'upcoming_adventure' | 'discovery' | 'recommendation' | 'travel_story' | 'inspired_by'; title: string | null; body: string; imageUrl: string | null; visibility: 'public' | 'followers' | 'private'; createdAt: string; likesCount: number; likedByMe: boolean; commentsCount: number; linkedActivity: Activity | null };
 type LinkedExperienceDraft = { authorId: string; activity: Activity; body: string; postType: CommunityPost['postType']; visibility: CommunityPost['visibility']; photo: ImagePicker.ImagePickerAsset | null };
 type CommunityComment = { id: string; authorId: string; authorName: string; username: string | null; body: string; createdAt: string; updatedAt: string; deletedAt: string | null };
@@ -258,7 +340,7 @@ export default function App() {
   const [featuredActivities, setFeaturedActivities] = useState<Activity[]>([]);
   const [catalogueLoading, setCatalogueLoading] = useState(true);
   const [catalogueError, setCatalogueError] = useState('');
-  const [screen, setScreen] = useState<'home' | 'city' | 'activity'>('home');
+  const [screen, setScreen] = useState<'home' | 'city' | 'activity' | 'collection'>('home');
   const [selectedCity, setSelectedCity] = useState<City | null>(null);
   const [cityReturnTab, setCityReturnTab] = useState<'Explore' | 'My Lists'>('Explore');
   const [cityMembership, setCityMembership] = useState<CityMembership | null>(null);
@@ -270,6 +352,17 @@ export default function App() {
   const cityPendingRef = useRef<typeof cityPending>(null);
   const [cityActionError, setCityActionError] = useState<{userId:string;cityId:string;message:string} | null>(null);
   const [cityIdeasFilter, setCityIdeasFilter] = useState<'saved' | 'visited'>('saved');
+  const [collectionData,setCollectionData] = useState<CollectionData | null>(null);
+  const [collectionLoading,setCollectionLoading] = useState(false);
+  const [collectionError,setCollectionError] = useState<{userId:string;message:string} | null>(null);
+  const [collectionRefresh,setCollectionRefresh] = useState(0);
+  const collectionVersion = useRef(0);
+  const [collectionPending,setCollectionPending] = useState<{userId:string;collectionId:string;action:CollectionAction} | null>(null);
+  const collectionPendingRef = useRef<typeof collectionPending>(null);
+  const [collectionActionError,setCollectionActionError] = useState<{userId:string;collectionId:string;message:string} | null>(null);
+  const [selectedCollectionId,setSelectedCollectionId] = useState<string | null>(null);
+  const [collectionReturnTab,setCollectionReturnTab] = useState<'Explore' | 'My Lists'>('Explore');
+  const [activityCollectionReturnId,setActivityCollectionReturnId] = useState<string | null>(null);
   const [selectedActivity, setSelectedActivity] = useState<Activity | null>(null);
   const [saveMessage, setSaveMessage] = useState('');
   const [savedActivities, setSavedActivities] = useState<Activity[]>([]);
@@ -293,7 +386,15 @@ export default function App() {
   const visitedCityIds = new Set(visitedCities.map((city) => city.id));
   const cityLoadError = cityMembershipError?.userId === currentUserId ? cityMembershipError?.message || '' : '';
   const cityActionsDisabled = !cityMembershipReady || cityMembershipLoading || !!cityLoadError || !!cityPending;
-  const savedIdeaCount = (savedListReady ? savedActivities.length : 0) + savedCities.length;
+  const collectionDataReady = currentUserId !== null && collectionData?.userId === currentUserId;
+  const publishedCollections = collectionDataReady && collectionData ? collectionData.published : [];
+  const savedCollections = collectionDataReady && collectionData ? collectionData.saved : [];
+  const collectionItems = collectionDataReady && collectionData ? collectionData.items : {};
+  const collectionLoadError = collectionError?.userId === currentUserId ? collectionError?.message || '' : '';
+  const collectionActionsDisabled = !collectionDataReady || collectionLoading || !!collectionLoadError || !!collectionPending;
+  const savedCollectionMap = new Map(savedCollections.map((record) => [record.collection.id,record]));
+  const collectionCompletedIds = useMemo(() => new Set(savedListReady ? savedCompletionIds : []), [savedListReady,savedCompletionIds]);
+  const savedIdeaCount = (savedListReady ? savedActivities.length : 0) + savedCities.length + savedCollections.length;
   const savedDestinationCount = new Set([...(savedListReady ? savedActivities.map((activity) => activity.cityId) : []), ...savedCities.map((city) => city.id)]).size;
   const savedContinentCount = new Set([...(savedListReady ? savedActivities.map((activity) => continentForCountry(activity.country)) : []), ...savedCities.map((city) => continentForCountry(city.country))]).size;
   // Clear unsent drafts on account changes, not ordinary tab navigation.
@@ -302,6 +403,9 @@ export default function App() {
     setNewCommunityPostVisibility('public'); setNewCommunityPostPhoto(null); setCommunityComposerError('');
     setLinkedExperienceDraft(null); setLinkedShareMessage(null);
     setCityIdeasFilter('saved'); setCityActionError(null);
+    setCollectionActionError(null); setSelectedCollectionId(null); setActivityCollectionReturnId(null);
+    setCollectionReturnTab('Explore');
+    if (screen === 'collection' || activityCollectionReturnId) setScreen('home');
   }, [currentUserId]);
   const [myListSection, setMyListSection] = useState<'ideas' | 'plans'>('ideas');
   const [travelPlans, setTravelPlans] = useState<TravelPlan[]>([]);
@@ -597,6 +701,109 @@ export default function App() {
     return () => { active = false; };
   }, [tab,currentUserId,cityMembershipRefresh]);
 
+  // Collections have their own owner-scoped state. They never write list_activities.
+  useEffect(() => {
+    if (!currentUserId || !supabase) {
+      setCollectionData(null); setCollectionLoading(false); setCollectionError(null);
+      return;
+    }
+    const userId = currentUserId;
+    const client = supabase;
+    const version = collectionVersion.current;
+    let active = true;
+    const stillCurrent = () => active && currentUserIdRef.current === userId && collectionVersion.current === version;
+    setCollectionLoading(true);
+    setCollectionError(null);
+    void loadCollectionData(client,userId).then((data) => {
+      if (stillCurrent()) setCollectionData(data);
+    }).catch((error) => {
+      if (stillCurrent()) setCollectionError({userId,message:error && typeof error === 'object' && 'message' in error && typeof error.message === 'string'
+        ? error.message : 'Could not load collections. Please try again.'});
+    }).finally(() => {
+      if (stillCurrent()) setCollectionLoading(false);
+    });
+    return () => {active=false;};
+  }, [currentUserId,tab,collectionRefresh]);
+
+  function openCollection(collection:CatalogueCollection, from:'Explore' | 'My Lists') {
+    setSelectedCollectionId(collection.id);
+    setActivityCollectionReturnId(null);
+    setCollectionReturnTab(from);
+    setCollectionActionError(null);
+    setTab('Explore');
+    setScreen('collection');
+  }
+
+  function openCollectionActivity(activity:Activity, collectionId:string) {
+    setSelectedActivity(activity);
+    setActivityCollectionReturnId(collectionId);
+    setSaveMessage('');
+    setCompletionMessage('');
+    setShowMemoryComposer(false);
+    setScreen('activity');
+  }
+
+  function backFromCollectionActivity(fallback:'city' | 'profile') {
+    if (activityCollectionReturnId) {
+      setSelectedCollectionId(activityCollectionReturnId);
+      setActivityCollectionReturnId(null);
+      setScreen('collection');
+      return;
+    }
+    if (fallback === 'profile') {setTab('Profile');setScreen('home');}
+    else setScreen('city');
+  }
+
+  async function mutateCollection(collection:CatalogueCollection, action:CollectionAction) {
+    if (!supabase || !currentUserId || !collectionDataReady || collectionLoading || collectionLoadError || collectionPendingRef.current) return;
+    const userId = currentUserId;
+    const client = supabase;
+    const saved = savedCollectionMap.get(collection.id);
+    const published = publishedCollections.some((entry) => entry.id === collection.id);
+    if (action === 'confirm') {
+      if (!saved || saved.completedAt || !published || !savedListReady || listsLoading || listsError
+          || completingActivity || !collectionProgress(collectionItems[collection.id] || [],collectionCompletedIds).ready) return;
+    } else {
+      if (saved?.completedAt || (!saved && !published)) return;
+    }
+    const operation = {userId,collectionId:collection.id,action};
+    collectionPendingRef.current = operation;
+    setCollectionPending(operation);
+    setCollectionActionError(null);
+    try {
+      if (action === 'confirm') {
+        // The database, not the local progress bar, decides whether the achievement is valid.
+        const result = await client.rpc('confirm_collection_completion',{p_collection_id:collection.id});
+        if (result.error) throw result.error;
+        const achievement = result.data as {success?:boolean;completed_at?:string;completed_item_count?:number} | null;
+        if (!achievement?.success || !achievement.completed_at || !achievement.completed_item_count || achievement.completed_item_count < 1) {
+          throw new Error('Could not verify the collection achievement. Refresh to check your status.');
+        }
+      } else if (saved) {
+        // Never delete an earned achievement, even if a different device confirmed it after loading.
+        const result = await client.from('user_saved_collections').delete().eq('user_id',userId)
+          .eq('collection_id',collection.id).is('completed_at',null).select('collection_id').maybeSingle();
+        if (result.error) throw result.error;
+        if (!result.data) throw new Error('Your collection status changed. Refresh to check it.');
+      } else {
+        const result = await client.from('user_saved_collections')
+          .upsert({user_id:userId,collection_id:collection.id},{onConflict:'user_id,collection_id',ignoreDuplicates:true});
+        if (result.error) throw result.error;
+      }
+    } catch (error) {
+      if (currentUserIdRef.current === userId) setCollectionActionError({userId,collectionId:collection.id,
+        message:error && typeof error === 'object' && 'message' in error && typeof error.message === 'string'
+          ? error.message : 'Could not update your collection.'});
+    } finally {
+      if (collectionPendingRef.current === operation) {collectionPendingRef.current=null;setCollectionPending(null);}
+      if (currentUserIdRef.current === userId) {
+        collectionVersion.current += 1;
+        setCollectionLoading(true);
+        setCollectionRefresh((value) => value + 1);
+      }
+    }
+  }
+
   function openCity(city: CityIdentity, from: 'Explore' | 'My Lists') {
     const canonical = cities.find((item) => item.id === city.id);
     setSelectedCity(canonical || {...city,activityCount:publishedActivities.filter((activity) => activity.cityId === city.id).length});
@@ -828,6 +1035,142 @@ export default function App() {
         </View>;
       })}
     </View>;
+  }
+
+  function renderCollectionLoadError() {
+    return collectionLoadError && !collectionLoading ? <View style={s.catalogueStatus}>
+      <Text style={s.catalogueError} accessibilityRole="alert">Could not load collections. {collectionLoadError}</Text>
+      <TouchableOpacity accessibilityRole="button" onPress={() => setCollectionRefresh((value) => value + 1)}><Text style={s.seeAll}>Try again</Text></TouchableOpacity>
+    </View> : null;
+  }
+
+  function renderCollectionActionError(collection:CatalogueCollection) {
+    return collectionActionError?.userId === currentUserId && collectionActionError.collectionId === collection.id
+      ? <Text style={s.catalogueError} accessibilityRole="alert">{collectionActionError.message}</Text> : null;
+  }
+
+  function renderCollectionBucket(collection:CatalogueCollection) {
+    const record = savedCollectionMap.get(collection.id);
+    const saved = !!record;
+    const earned = !!record?.completedAt;
+    const canSave = publishedCollections.some((item) => item.id === collection.id);
+    const pending = collectionPending?.userId === currentUserId && collectionPending?.collectionId === collection.id;
+    const disabled = collectionActionsDisabled || earned || (!saved && !canSave);
+    return <TouchableOpacity accessibilityRole="button"
+      accessibilityLabel={earned ? collection.title + ' completed; kept in My Ideas' : saved ? 'Remove ' + collection.title + ' from My Ideas' : 'Save ' + collection.title + ' to My Ideas'}
+      accessibilityState={{selected:saved,disabled,busy:pending}}
+      onPress={() => void mutateCollection(collection,'toggle')} disabled={disabled}
+      style={[s.bucketButton,saved && s.bucketButtonSaved,disabled && !saved && s.bucketButtonDisabled]}>
+      {pending ? <ActivityIndicator size="small" color="#A97919" /> : earned ? <Text style={s.bucketCompleted}>✓</Text> : renderBucketGlyph(saved)}
+    </TouchableOpacity>;
+  }
+
+  function renderCollectionProgress(collection:CatalogueCollection) {
+    const snapshot = savedCollectionMap.get(collection.id);
+    const progress = collectionProgress(collectionItems[collection.id] || [],collectionCompletedIds);
+    const canShowProgress = collection.publicationStatus === 'published'
+      && collectionDataReady && !collectionLoading && !collectionLoadError
+      && savedListReady && !listsLoading && !listsError;
+    return <View style={s.collectionProgress}>
+      {snapshot?.completedAt && <Text style={s.collectionEarned}>✓ Completed! · {snapshot.completedItemCount} experiences when earned</Text>}
+      {collection.publicationStatus !== 'published' ?
+        <Text style={s.sub}>{collection.publicationStatus === 'archived' ? 'Archived collection' : 'Collection currently unavailable'}</Text> :
+        !canShowProgress ? <Text style={s.sub}>{collectionLoadError || listsError ? 'Progress unavailable. Try again.' : 'Updating your progress…'}</Text> :
+        progress.total === 0 ? <Text style={s.sub}>No published experiences yet.</Text> :
+        <>
+          <Text style={s.collectionProgressText}>{progress.done} of {progress.total} experiences completed · {progress.percent}%</Text>
+          <View style={s.collectionProgressTrack}>
+            <View style={[s.collectionProgressFill,{width:(progress.percent + '%') as `${number}%`}]} />
+          </View>
+        </>}
+    </View>;
+  }
+
+  function renderCollectionCard(collection:CatalogueCollection, from:'Explore' | 'My Lists') {
+    return <View key={collection.id} style={s.collectionCard}>
+      <View style={s.collectionCardRow}>
+        <TouchableOpacity style={s.activityDetailLink} accessibilityRole="button" accessibilityLabel={'Open collection ' + collection.title}
+          onPress={() => openCollection(collection,from)}>
+          <View style={[s.activityIcon,{backgroundColor:'#F2E7D7'}]}><Text style={{fontSize:25}}>🧭</Text></View>
+          <View style={{flex:1,paddingHorizontal:12}}>
+            {!!collection.category && <Text style={s.tag}>{collection.category.toUpperCase()}</Text>}
+            <Text style={s.activityTitle}>{collection.title}</Text>
+            {!!collection.description && <Text style={s.sub} numberOfLines={2}>{collection.description}</Text>}
+          </View>
+          <Text style={s.plus}>›</Text>
+        </TouchableOpacity>
+        {renderCollectionBucket(collection)}
+      </View>
+      {renderCollectionProgress(collection)}
+      {renderCollectionActionError(collection)}
+    </View>;
+  }
+
+  function renderCollectionSection(from:'Explore' | 'My Lists') {
+    const myIdeas = from === 'My Lists';
+    const entries = myIdeas ? savedCollections.map((record) => record.collection) : publishedCollections;
+    return <View style={myIdeas ? s.myListCitiesSection : s.collectionSection}>
+      <View style={s.collectionSectionHeading}><Text style={s.sectionTitle}>{myIdeas ? 'Your collections' : 'Collections'}</Text>
+        {collectionDataReady && !collectionLoadError && <Text style={s.seeAll}>{entries.length} {myIdeas ? 'saved' : 'collections'}</Text>}
+      </View>
+      {renderCollectionLoadError()}
+      {!collectionDataReady && !collectionLoadError ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading collections…</Text></View> :
+        entries.length > 0 ? entries.map((collection) => renderCollectionCard(collection,from)) :
+        !collectionLoadError && !collectionLoading ? <View style={s.myListCityEmpty}>
+          <Text style={s.sub}>{myIdeas ? 'Save an entire collection to track your progress.' : 'No published collections yet.'}</Text>
+          {myIdeas && <TouchableOpacity accessibilityRole="button" onPress={() => {setTab('Explore');setScreen('home');}}><Text style={s.seeAll}>Explore collections →</Text></TouchableOpacity>}
+        </View> : null}
+    </View>;
+  }
+
+  function renderCollectionDetail() {
+    const collection = publishedCollections.find((item) => item.id === selectedCollectionId)
+      || (selectedCollectionId ? savedCollectionMap.get(selectedCollectionId)?.collection : undefined);
+    const back = <TouchableOpacity accessibilityRole="button" onPress={() => {setScreen('home');setSelectedCollectionId(null);setTab(collectionReturnTab);}} style={s.backLink}><Text style={s.backText}>← Back to {collectionReturnTab === 'My Lists' ? 'My Ideas' : 'Explore'}</Text></TouchableOpacity>;
+    if (!collection) return <>{back}{renderCollectionLoadError()}
+      {collectionLoading || !collectionDataReady && !collectionLoadError ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading collection…</Text></View> :
+        !collectionLoadError && <Text style={s.sub}>This collection is no longer available.</Text>}</>;
+    const record = savedCollectionMap.get(collection.id);
+    const items = collectionItems[collection.id] || [];
+    const progress = collectionProgress(items,collectionCompletedIds);
+    const readyToConfirm = !!record && !record.completedAt && collection.publicationStatus === 'published'
+      && progress.ready && savedListReady && !listsLoading && !listsError && !completingActivity && !collectionActionsDisabled;
+    return <>
+      {back}
+      <View style={s.cityHero}>
+        <View style={s.collectionCardRow}><View style={{flex:1}}><Text style={s.cityHeroIcon}>🧭</Text><Text style={s.cityHeroTitle}>{collection.title}</Text></View>{renderCollectionBucket(collection)}</View>
+        {!!collection.description && <Text style={s.cityDescription}>{collection.description}</Text>}
+        <Text style={s.sub}>{record ? 'Saved to My Ideas' : 'Save this collection independently of its experiences.'}</Text>
+        {renderCollectionProgress(collection)}
+        {!!record?.completedAt && <Text style={s.sub}>Your earned achievement is retained even if the published collection changes.</Text>}
+        {collection.publicationStatus === 'published' && !record?.completedAt && progress.ready && savedListReady && !listsLoading && !listsError && !collectionLoading && !collectionLoadError &&
+          (record ? <TouchableOpacity accessibilityRole="button" accessibilityState={{disabled:!readyToConfirm}} style={[s.cta,s.saveButton,!readyToConfirm && s.disabled]} onPress={() => void mutateCollection(collection,'confirm')} disabled={!readyToConfirm}>
+            <Text style={s.ctaText}>{collectionPending?.action === 'confirm' ? 'Confirming…' : '✓ Confirm collection completion'}</Text>
+          </TouchableOpacity> : <Text style={s.sub}>Save this collection to confirm your achievement.</Text>)}
+        {renderCollectionActionError(collection)}
+      </View>
+      {renderCollectionLoadError()}
+      {renderSavedListError()}
+      {collection.publicationStatus === 'published' && <>
+        <View style={s.heading}><Text style={s.sectionTitle}>Experiences in this collection</Text></View>
+        {collectionLoading && items.length === 0 ? <ActivityIndicator color="#C96E4F" /> :
+          items.map((activity,index) => <View key={activity.id}>
+            <View style={s.activity}>
+              <TouchableOpacity accessibilityRole="button" accessibilityLabel={'Open ' + activity.title} style={s.activityDetailLink} onPress={() => openCollectionActivity(activity,collection.id)}>
+                <View style={[s.activityIcon,{backgroundColor:'#F2E7D7'}]}><Text style={s.collectionItemNumber}>{index+1}</Text></View>
+                <View style={{flex:1,paddingHorizontal:12}}>
+                  <Text style={s.activityTitle}>{activity.title}</Text>
+                  <Text style={s.sub}>{activity.cityName} · {activity.country}</Text>
+                  {savedListReady && collectionCompletedIds.has(activity.id) && <Text style={s.collectionEarned}>✓ Completed</Text>}
+                </View>
+                <Text style={s.plus}>›</Text>
+              </TouchableOpacity>
+              {renderBucketButton(activity)}
+            </View>
+            {renderBucketError(activity)}
+          </View>)}
+      </>}
+    </>;
   }
 
   function renderBucketError(activity: Activity) {
@@ -1305,13 +1648,12 @@ export default function App() {
     async function loadSavedActivities() {
       setListsLoading(true);
       setListsError('');
-      const [listsResult, completionResult] = await Promise.all([
+      const [listsResult, completionRows] = await Promise.all([
         client.from('user_lists').select('id').eq('user_id', userId).eq('is_default', true).maybeSingle(),
-        client.from('completions').select('activity_id').eq('user_id', userId),
+        readCataloguePages<{activity_id:string}>((from,to) => client.from('completions').select('activity_id').eq('user_id', userId).order('activity_id').range(from,to)),
       ]);
       if (listsResult.error) throw listsResult.error;
-      if (completionResult.error) throw completionResult.error;
-      const completedIds = (completionResult.data || []).map((row) => row.activity_id);
+      const completedIds = completionRows.map((row) => row.activity_id);
       if (!active || currentUserIdRef.current !== userId || savedListVersion.current !== version) return;
       if (!listsResult.data) {
         setSavedActivities([]); setSavedCompletionIds(completedIds); setSavedListOwner(userId); setListsLoading(false);
@@ -2185,6 +2527,7 @@ export default function App() {
       savedListVersion.current += 1;
       setSavedListRefresh((value) => value + 1);
       setSavedActivities((current) => current.some((item) => item.id === selectedActivity.id) ? current : [selectedActivity, ...current]);
+      setActivityCollectionReturnId(null);
       setCompletionMessage('Returned to My Lists. You can complete this experience again whenever you are ready.');
       setTab('My Lists');
       setScreen('home');
@@ -2454,7 +2797,7 @@ export default function App() {
     if (!supabase) return;
     const { error } = await supabase.auth.signOut();
     if (error) Alert.alert('Could not sign out', error.message);
-    else { setTab('Explore'); setScreen('home'); setSelectedActivity(null); setSelectedCity(null); setCityReturnTab('Explore'); setCityActionError(null); setSaveMessage(''); setBucketError(null); setLinkedExperienceDraft(null); setLinkedShareMessage(null); }
+    else { setTab('Explore'); setScreen('home'); setSelectedCollectionId(null); setActivityCollectionReturnId(null); setSelectedActivity(null); setSelectedCity(null); setCityReturnTab('Explore'); setCityActionError(null); setSaveMessage(''); setBucketError(null); setLinkedExperienceDraft(null); setLinkedShareMessage(null); }
   }
 
   if (!authReady) {
@@ -2635,7 +2978,7 @@ export default function App() {
                 </View>)}
               </View>
             </> : null}
-          </View> : tab === 'Explore' ? screen === 'city' && selectedCity ? <>
+          </View> : tab === 'Explore' ? screen === 'collection' ? renderCollectionDetail() : screen === 'city' && selectedCity ? <>
             <TouchableOpacity onPress={() => {setScreen('home');if(cityReturnTab==='My Lists')setTab('My Lists');}} style={s.backLink}><Text style={s.backText}>← Back to {cityReturnTab==='My Lists'?'My Ideas':'Explore'}</Text></TouchableOpacity>
             <View style={s.cityHero}>
               <Text style={s.cityHeroIcon}>{cityVisuals[selectedCity.slug]?.icon || '📍'}</Text>
@@ -2649,7 +2992,7 @@ export default function App() {
             {catalogueLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading experiences…</Text></View> : catalogueError ? <Text style={s.catalogueError}>{catalogueError}</Text> : publishedActivities.filter((activity) => activity.cityId === selectedCity.id).length===0 ? <Text style={s.sub}>No published experiences in this city yet.</Text> : publishedActivities.filter((activity) => activity.cityId === selectedCity.id).map((activity) =>
               <View key={activity.id}>
                 <View style={s.activity}>
-                  <TouchableOpacity style={s.activityDetailLink} onPress={() => { setSelectedActivity(activity); setSaveMessage(''); setScreen('activity'); }}>
+                  <TouchableOpacity style={s.activityDetailLink} onPress={() => { setActivityCollectionReturnId(null); setSelectedActivity(activity); setSaveMessage(''); setScreen('activity'); }}>
                     <View style={s.activityIcon}><Text style={{fontSize:27}}>{activity.category === 'Food & Drink' ? '🍜' : activity.category === 'Culture' ? '🏛️' : activity.category === 'Outdoors' ? '🌳' : '🌇'}</Text></View>
                     <View style={{flex:1, paddingHorizontal:12}}><Text style={s.tag}>{(activity.category || 'EXPERIENCE').toUpperCase()}</Text><Text style={s.activityTitle}>{activity.title}</Text><Text style={s.sub}>{activity.estimated_minutes ? `${activity.estimated_minutes} min` : 'Flexible timing'}</Text></View>
                     <Text style={s.plus}>›</Text>
@@ -2661,7 +3004,7 @@ export default function App() {
             )}
           </> : screen === 'activity' && selectedActivity ? <>
             {completedActivities.some((item) => item.id === selectedActivity.id) ? <>
-              <TouchableOpacity onPress={() => { setTab('Profile'); setScreen('home'); }} style={s.backLink}><Text style={s.backText}>← Back to Profile</Text></TouchableOpacity>
+              <TouchableOpacity onPress={() => backFromCollectionActivity('profile')} style={s.backLink}><Text style={s.backText}>← Back to {activityCollectionReturnId ? 'collection' : 'Profile'}</Text></TouchableOpacity>
               {(() => {
                 const memory = completedActivities.find((item) => item.id === selectedActivity.id)!;
                 return <View style={s.memoryDetail}>
@@ -2687,7 +3030,7 @@ export default function App() {
                 </View>;
               })()}
             </> : <>
-              <TouchableOpacity onPress={() => setScreen('city')} style={s.backLink}><Text style={s.backText}>← Back to {selectedActivity.cityName}</Text></TouchableOpacity>
+              <TouchableOpacity onPress={() => backFromCollectionActivity('city')} style={s.backLink}><Text style={s.backText}>← Back to {activityCollectionReturnId ? 'collection' : selectedActivity.cityName}</Text></TouchableOpacity>
               <View style={s.detailHero}>
                 <Text style={s.detailEmoji}>{selectedActivity.category === 'Food & Drink' ? '🍜' : selectedActivity.category === 'Culture' ? '🏛️' : selectedActivity.category === 'Outdoors' ? '🌳' : '🌇'}</Text>
                 <Text style={s.tag}>{(selectedActivity.category || 'EXPERIENCE').toUpperCase()}</Text>
@@ -2740,7 +3083,7 @@ export default function App() {
                 <TouchableOpacity style={s.cancelComposer} onPress={() => setShowMemoryComposer(false)}><Text style={s.secondaryButtonText}>Cancel</Text></TouchableOpacity>
               </View>}
             </> : <>
-              <TouchableOpacity onPress={() => { setTab('Profile'); setScreen('home'); }} style={s.viewListsLink}><Text style={s.backText}>← Back to Profile</Text></TouchableOpacity>
+              <TouchableOpacity onPress={() => backFromCollectionActivity('profile')} style={s.viewListsLink}><Text style={s.backText}>← Back to {activityCollectionReturnId ? 'collection' : 'Profile'}</Text></TouchableOpacity>
               {!!completedActivities.find((item) => item.id === selectedActivity.id)?.revealedAt && <TouchableOpacity style={[s.cta, s.saveButton]} onPress={shareSelectedMemory}>
                 <Text style={s.ctaText}>↗  Share this memory</Text>
               </TouchableOpacity>}
@@ -2796,7 +3139,7 @@ export default function App() {
                           <Text style={s.alleyCardLocation}>{activity.cityName} · {activity.country}</Text>
                           <View style={s.alleyCardBottom}>
                             <Text style={s.alleyCardHint}>A fresh idea for your next adventure</Text>
-                            <TouchableOpacity activeOpacity={0.75} onPress={() => { setSelectedActivity(activity); setSaveMessage(''); setScreen('activity'); }}>
+                            <TouchableOpacity activeOpacity={0.75} onPress={() => { setActivityCollectionReturnId(null); setSelectedActivity(activity); setSaveMessage(''); setScreen('activity'); }}>
                               <Text style={s.alleyCardLink}>See more  →</Text>
                             </TouchableOpacity>
                             {renderBucketButton(activity)}
@@ -2884,11 +3227,12 @@ export default function App() {
                     </View>;
                   })}
                 </ScrollView>
+                {renderCollectionSection('Explore')}
                 <View style={s.heading}><View><Text style={s.sectionTitle}>{exploreCategory === 'All' ? 'Worth the detour' : exploreCategory}</Text><Text style={s.sub}>{exploreCategory === 'All' ? 'Handpicked ideas for your next adventure' : 'Experiences in this category'}</Text></View></View>
                 {catalogueLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading experiences…</Text></View> : catalogueError ? <Text style={s.catalogueError}>We couldn’t load the catalogue: {catalogueError}</Text> : visibleActivities.length === 0 ? <View style={s.profileEmptyCard}><Text style={s.profileCopy}>No experiences in this category just yet. Try another interest.</Text></View> : visibleActivities.map((activity) =>
                   <View key={activity.id}>
                     <View style={s.activity}>
-                      <TouchableOpacity activeOpacity={0.86} style={s.activityDetailLink} onPress={() => { setSelectedActivity(activity); setSaveMessage(''); setScreen('activity'); }}>
+                      <TouchableOpacity activeOpacity={0.86} style={s.activityDetailLink} onPress={() => { setActivityCollectionReturnId(null); setSelectedActivity(activity); setSaveMessage(''); setScreen('activity'); }}>
                         <View style={s.activityIcon}><Text style={{fontSize:26}}>{activity.category === 'Food & Drink' ? '🍜' : activity.category === 'Culture' ? '🏛️' : activity.category === 'Outdoors' ? '🌳' : activity.category === 'Adventure' ? '🧗' : '🌇'}</Text></View>
                         <View style={s.activityInfo}><Text style={s.tag}>{(activity.category || 'EXPERIENCE').toUpperCase()}</Text><Text style={s.activityTitle}>{activity.title}</Text><Text style={s.activityLocation}>{activity.cityName} · {activity.country}</Text></View>
                         <View style={s.activityArrow}><Text style={s.activityArrowText}>↗</Text></View>
@@ -3147,7 +3491,7 @@ export default function App() {
                   <TouchableOpacity style={s.profileCancelButton} onPress={() => { setEditingWishlist(false); setProfileMessage(''); }}><Text style={s.profileCancelText}>Cancel</Text></TouchableOpacity>
                 </View>
               </> : wishlistActivityIds.length === 0 ? <View style={s.profileEmptyCard}><Text style={s.profileEmptyIcon}>✈</Text><Text style={s.profileEmptyTitle}>Dream a little bigger</Text><Text style={s.profileCopy}>Pin three experiences you'd most love to do next. They'll be featured right here.</Text></View> : <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.profileMemoryRow}>
-                {wishlistActivityIds.map((id) => savedActivities.find((item) => item.id === id)).filter(Boolean).map((item) => <TouchableOpacity key={item!.id} style={s.profileMemoryCard} onPress={() => { setSelectedActivity(item!); setSaveMessage(''); setTab('Explore'); setScreen('activity'); }}>
+                {wishlistActivityIds.map((id) => savedActivities.find((item) => item.id === id)).filter(Boolean).map((item) => <TouchableOpacity key={item!.id} style={s.profileMemoryCard} onPress={() => { setActivityCollectionReturnId(null); setSelectedActivity(item!); setSaveMessage(''); setTab('Explore'); setScreen('activity'); }}>
                   <View style={[s.profileMemoryPhoto, s.profileMemoryPhotoEmpty]}><Text style={s.profileMemoryEmoji}>✈</Text></View>
                   <Text style={s.profileMemoryTitle} numberOfLines={2}>{item!.title}</Text>
                   <Text style={s.profileMemoryLocation} numberOfLines={1}>{item!.cityName}, {item!.country}</Text>
@@ -3177,7 +3521,7 @@ export default function App() {
                   <TouchableOpacity style={s.profileCancelButton} onPress={() => { setEditingHighlights(false); setProfileMessage(''); }}><Text style={s.profileCancelText}>Cancel</Text></TouchableOpacity>
                 </View>
               </> : highlightActivityIds.length === 0 ? <View style={s.profileEmptyCard}><Text style={s.profileEmptyIcon}>✦</Text><Text style={s.profileEmptyTitle}>Make it yours</Text><Text style={s.profileCopy}>Pin up to three favourite experiences here so people can see the adventures that mean the most to you.</Text></View> : <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.profileMemoryRow}>
-                {highlightActivityIds.map((id) => completedActivities.find((memory) => memory.id === id)).filter(Boolean).map((memory) => <TouchableOpacity key={memory!.id} style={s.profileMemoryCard} onPress={() => { setSelectedActivity(memory!); setSaveMessage(''); setCompletionMessage('Experience completed! It is now in Memories.'); setTab('Explore'); setScreen('activity'); }}>
+                {highlightActivityIds.map((id) => completedActivities.find((memory) => memory.id === id)).filter(Boolean).map((memory) => <TouchableOpacity key={memory!.id} style={s.profileMemoryCard} onPress={() => { setActivityCollectionReturnId(null); setSelectedActivity(memory!); setSaveMessage(''); setCompletionMessage('Experience completed! It is now in Memories.'); setTab('Explore'); setScreen('activity'); }}>
                   {memory!.photoUrl ? <Image source={{ uri: memory!.photoUrl }} style={s.profileMemoryPhoto} /> : <View style={[s.profileMemoryPhoto, s.profileMemoryPhotoEmpty]}><Text style={s.profileMemoryEmoji}>✦</Text></View>}
                   <Text style={s.profileMemoryTitle} numberOfLines={2}>{memory!.title}</Text>
                   <Text style={s.profileMemoryLocation} numberOfLines={1}>{memory!.cityName}, {memory!.country}</Text>
@@ -3196,7 +3540,7 @@ export default function App() {
             <View style={s.profileSection}>
               <View style={s.profileSectionHeading}><View><Text style={s.sectionTitle}>Recent memories</Text><Text style={s.sub}>Your adventures, collected in one place.</Text></View></View>
               {progressLoading ? <Text style={s.profileCopy}>Loading your memories…</Text> : completedActivities.length === 0 ? <View style={s.profileEmptyCard}><Text style={s.profileEmptyIcon}>📸</Text><Text style={s.profileEmptyTitle}>Your story starts here</Text><Text style={s.profileCopy}>Completed experiences will appear here with your photos and stories.</Text></View> : <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.profileMemoryRow}>
-                {completedActivities.slice(0, 5).map((memory) => <TouchableOpacity key={memory.id} style={s.profileMemoryCard} onPress={() => { setSelectedActivity(memory); setSaveMessage(''); setCompletionMessage('Experience completed! It is now in Memories.'); setTab('Explore'); setScreen('activity'); }}>
+                {completedActivities.slice(0, 5).map((memory) => <TouchableOpacity key={memory.id} style={s.profileMemoryCard} onPress={() => { setActivityCollectionReturnId(null); setSelectedActivity(memory); setSaveMessage(''); setCompletionMessage('Experience completed! It is now in Memories.'); setTab('Explore'); setScreen('activity'); }}>
                   {memory.photoUrl ? <Image source={{ uri: memory.photoUrl }} style={s.profileMemoryPhoto} /> : <View style={[s.profileMemoryPhoto, s.profileMemoryPhotoEmpty]}><Text style={s.profileMemoryEmoji}>✦</Text></View>}
                   <Text style={s.profileMemoryTitle} numberOfLines={2}>{memory.title}</Text>
                   <Text style={s.profileMemoryLocation} numberOfLines={1}>{memory.cityName}, {memory.country}</Text>
@@ -3596,6 +3940,7 @@ export default function App() {
               </View>
             </View>
             {renderMyCities()}
+            {renderCollectionSection('My Lists')}
             <View style={s.heading}><View><Text style={s.sectionTitle}>Saved experiences</Text></View></View>
             <View style={s.myListControls}>
               <Text style={s.myListControlTitle}>ORGANISE YOUR ADVENTURES</Text>
@@ -3614,7 +3959,7 @@ export default function App() {
                 <View style={{flex:1}}><Text style={s.myListGroupTitle}>{group.label}</Text><Text style={s.myListGroupCount}>{group.items.length} {group.items.length === 1 ? 'experience' : 'experiences'}</Text></View>
                 <Text style={s.myListGroupChevron}>{expandedSavedGroups[group.key] === false ? '+' : '−'}</Text>
               </TouchableOpacity>
-              {expandedSavedGroups[group.key] !== false && group.items.map((activity) => <TouchableOpacity key={activity.id} style={s.myListActivity} onPress={() => { setSelectedActivity(activity); setSaveMessage('Saved to My Lists!'); setTab('Explore'); setScreen('activity'); }}>
+              {expandedSavedGroups[group.key] !== false && group.items.map((activity) => <TouchableOpacity key={activity.id} style={s.myListActivity} onPress={() => { setActivityCollectionReturnId(null); setSelectedActivity(activity); setSaveMessage('Saved to My Lists!'); setTab('Explore'); setScreen('activity'); }}>
                 <View style={s.myListActivityIcon}><Text style={{fontSize:22}}>♡</Text></View>
                 <View style={{flex:1,paddingHorizontal:12}}><Text style={s.tag}>{(activity.category || 'EXPERIENCE').toUpperCase()}</Text><Text style={s.activityTitle}>{activity.title}</Text><Text style={s.sub}>{activity.cityName} · {activity.country}</Text></View>
                 <Text style={s.plus}>›</Text>
@@ -3628,7 +3973,7 @@ export default function App() {
               <Text style={{fontSize:52, marginBottom:16}}>📸</Text>
               <Text style={s.emptyText}>Your completed experiences will appear here. When you've done something on your list, mark it as completed to keep the memory.</Text>
               <TouchableOpacity style={s.cta} onPress={() => { setTab('Explore'); setScreen('home'); }}><Text style={s.ctaText}>Discover experiences  →</Text></TouchableOpacity>
-            </View> : completedActivities.map((activity) => <TouchableOpacity key={activity.id} style={s.activity} onPress={() => { setSelectedActivity(activity); setSaveMessage(''); setCompletionMessage('Experience completed! It is now in Memories.'); setTab('Explore'); setScreen('activity'); }}>
+            </View> : completedActivities.map((activity) => <TouchableOpacity key={activity.id} style={s.activity} onPress={() => { setActivityCollectionReturnId(null); setSelectedActivity(activity); setSaveMessage(''); setCompletionMessage('Experience completed! It is now in Memories.'); setTab('Explore'); setScreen('activity'); }}>
               {activity.photoUrl ? <Image source={{uri:activity.photoUrl}} style={s.activityIcon} /> : <View style={[s.activityIcon, {backgroundColor:'#E7EFE7'}]}><Text style={{fontSize:27}}>✓</Text></View>}
               <View style={{flex:1,paddingHorizontal:12}}><Text style={s.tag}>COMPLETED</Text><Text style={s.activityTitle}>{activity.revealedAt ? activity.title : '✦ Tap to reveal your memory'}</Text><Text style={s.sub}>{activity.cityName} · {activity.country}</Text>{!!activity.story?.trim() && <Text style={s.memoryListStory} numberOfLines={2}>{activity.story.trim()}</Text>}</View>
               <Text style={s.plus}>›</Text>
@@ -3660,6 +4005,16 @@ export default function App() {
 }
 
 const s = StyleSheet.create({
+  collectionSection:{marginTop:28},
+  collectionSectionHeading:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',marginBottom:12},
+  collectionCard:{backgroundColor:'#FFF',borderRadius:17,borderWidth:1,borderColor:'#EAE5DB',padding:14,marginBottom:10},
+  collectionCardRow:{flexDirection:'row',alignItems:'center'},
+  collectionProgress:{marginTop:10,gap:7},
+  collectionProgressText:{fontSize:12,fontWeight:'700',color:'#536C62'},
+  collectionProgressTrack:{height:6,borderRadius:3,backgroundColor:'#E5EAE5',overflow:'hidden'},
+  collectionProgressFill:{height:6,borderRadius:3,backgroundColor:'#397454'},
+  collectionEarned:{fontSize:12,fontWeight:'800',color:'#397454',marginTop:3},
+  collectionItemNumber:{fontSize:17,fontWeight:'800',color:'#6F604B'},
   safe:{flex:1,backgroundColor:'#F7F5ED'}, app:{flex:1,backgroundColor:'#F7F5ED'},
   authPage:{flex:1},authContent:{paddingHorizontal:26,paddingTop:44,paddingBottom:40},
   authHero:{backgroundColor:'#263B35',borderRadius:24,padding:23,marginTop:28,marginBottom:28},
