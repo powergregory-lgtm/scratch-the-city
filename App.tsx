@@ -870,6 +870,9 @@ export default function App() {
         .single();
       if (readBackError) throw readBackError;
       setTravelPlans((current) => [data as TravelPlan, ...current]);
+      setActiveTravelPlan(data as TravelPlan);
+      setShowManageTravelGroup(true);
+      setTravelPlanAreas([]); setTravelPlanItems([]);
       setNewPlanName(''); setNewPlanDestination(''); setShowCreatePlan(false);
     } catch (error) {
       const databaseError = error as { message?: unknown; details?: unknown; hint?: unknown; code?: unknown };
