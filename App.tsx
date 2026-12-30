@@ -1285,7 +1285,7 @@ export default function App() {
   }
 
   useEffect(() => {
-    if ((tab !== 'Memories' && tab !== 'Profile') || !session?.user || !supabase) return;
+    if ((tab !== 'Profile' && screen !== 'activity') || !session?.user || !supabase) return;
     let active = true;
     async function loadCompletedActivities() {
       const result = await supabase!
@@ -1309,7 +1309,7 @@ export default function App() {
       if (active) console.warn('Could not load completed experiences:', error);
     });
     return () => { active = false; };
-  }, [tab, session]);
+  }, [tab, screen, session]);
 
   async function returnSelectedMemoryToList() {
     if (!supabase || !selectedActivity) return;
@@ -1761,7 +1761,7 @@ export default function App() {
             )}
           </> : screen === 'activity' && selectedActivity ? <>
             {completedActivities.some((item) => item.id === selectedActivity.id) ? <>
-              <TouchableOpacity onPress={() => setTab('Memories')} style={s.backLink}><Text style={s.backText}>← Back to Memories</Text></TouchableOpacity>
+              <TouchableOpacity onPress={() => { setTab('Profile'); setScreen('home'); }} style={s.backLink}><Text style={s.backText}>← Back to Profile</Text></TouchableOpacity>
               {(() => {
                 const memory = completedActivities.find((item) => item.id === selectedActivity.id)!;
                 return <View style={s.memoryDetail}>
@@ -1832,7 +1832,7 @@ export default function App() {
                 <TouchableOpacity style={s.cancelComposer} onPress={() => setShowMemoryComposer(false)}><Text style={s.secondaryButtonText}>Cancel</Text></TouchableOpacity>
               </View>}
             </> : <>
-              <TouchableOpacity onPress={() => setTab('Memories')} style={s.viewListsLink}><Text style={s.backText}>View all Memories →</Text></TouchableOpacity>
+              <TouchableOpacity onPress={() => { setTab('Profile'); setScreen('home'); }} style={s.viewListsLink}><Text style={s.backText}>← Back to Profile</Text></TouchableOpacity>
               {!!completedActivities.find((item) => item.id === selectedActivity.id)?.revealedAt && <TouchableOpacity style={[s.cta, s.saveButton]} onPress={shareSelectedMemory}>
                 <Text style={s.ctaText}>↗  Share this memory</Text>
               </TouchableOpacity>}
@@ -2136,7 +2136,7 @@ export default function App() {
             </View>
 
             <View style={s.profileSection}>
-              <View style={s.profileSectionHeading}><View><Text style={s.sectionTitle}>Recent memories</Text><Text style={s.sub}>Your adventures, collected in one place.</Text></View><TouchableOpacity onPress={() => setTab('Memories')}><Text style={s.seeAll}>See all  →</Text></TouchableOpacity></View>
+              <View style={s.profileSectionHeading}><View><Text style={s.sectionTitle}>Recent memories</Text><Text style={s.sub}>Your adventures, collected in one place.</Text></View></View>
               {progressLoading ? <Text style={s.profileCopy}>Loading your memories…</Text> : completedActivities.length === 0 ? <View style={s.profileEmptyCard}><Text style={s.profileEmptyIcon}>📸</Text><Text style={s.profileEmptyTitle}>Your story starts here</Text><Text style={s.profileCopy}>Completed experiences will appear here with your photos and stories.</Text></View> : <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.profileMemoryRow}>
                 {completedActivities.slice(0, 5).map((memory) => <TouchableOpacity key={memory.id} style={s.profileMemoryCard} onPress={() => { setSelectedActivity(memory); setSaveMessage(''); setCompletionMessage('Experience completed! It is now in Memories.'); setTab('Explore'); setScreen('activity'); }}>
                   {memory.photoUrl ? <Image source={{ uri: memory.photoUrl }} style={s.profileMemoryPhoto} /> : <View style={[s.profileMemoryPhoto, s.profileMemoryPhotoEmpty]}><Text style={s.profileMemoryEmoji}>✦</Text></View>}
