@@ -26,9 +26,7 @@ create index activities_verification_status_idx
   on public.activities (verification_status);
 
 drop policy if exists "Activities are publicly readable" on public.activities;
-create policy "Published activities are publicly readable"
-  on public.activities for select
-  using (publication_status = 'published' or public.is_catalogue_admin());
+-- The replacement policy is created after is_catalogue_admin() is defined below.
 
 -- ---------------------------------------------------------------------------
 -- 2. Secure catalogue roles
@@ -79,8 +77,14 @@ $function$;
 
 revoke all on function public.is_catalogue_admin() from public;
 revoke all on function public.is_catalogue_contributor() from public;
-grant execute on function public.is_catalogue_admin() to authenticated;
+-- The admin-check helper is also used by read policies evaluated for anonymous
+-- visitors. It safely returns false when auth.uid() is null.
+grant execute on function public.is_catalogue_admin() to anon, authenticated;
 grant execute on function public.is_catalogue_contributor() to authenticated;
+
+create policy "Published activities are publicly readable"
+  on public.activities for select
+  using (publication_status = 'published' or public.is_catalogue_admin());
 
 -- Role records are not self-service. Initial administrators are bootstrapped
 -- manually by the project owner in the Supabase SQL Editor after this migration.
