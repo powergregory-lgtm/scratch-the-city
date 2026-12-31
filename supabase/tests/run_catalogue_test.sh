@@ -35,6 +35,9 @@ COLLECTION_DRAFT_CHECK="$ROOT/supabase/checks/catalogue_collection_drafts_read_o
 COLLECTION_EDITORIAL_MIGRATION="$ROOT/supabase/migrations/202612310019_catalogue_collection_editorial_workflow.sql"
 COLLECTION_EDITORIAL_TESTS="$ROOT/supabase/tests/catalogue_collection_editorial_regression.sql"
 COLLECTION_EDITORIAL_CHECK="$ROOT/supabase/checks/catalogue_collection_editorial_read_only.sql"
+COLLECTION_MANAGEMENT_MIGRATION="$ROOT/supabase/migrations/202612310020_catalogue_collection_management.sql"
+COLLECTION_MANAGEMENT_TESTS="$ROOT/supabase/tests/catalogue_collection_management_regression.sql"
+COLLECTION_MANAGEMENT_CHECK="$ROOT/supabase/checks/catalogue_collection_management_read_only.sql"
 DB="stc_catalogue_fixture"
 
 if ! command -v docker >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; then
@@ -42,7 +45,7 @@ if ! command -v docker >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; then
   echo "Do not substitute your main Supabase database."
   exit 1
 fi
-for file in "$FIXTURE" "$REWARDS" "$UNDO" "$RETURN" "$MIGRATION" "$TESTS" "$DRAFT" "$PUBLISH" "$CITY_MIGRATION" "$CITY_TESTS" "$ADMIN_BOOTSTRAP" "$DRAFT_EDITOR_TESTS" "$EDITORIAL_MIGRATION" "$EDITORIAL_TESTS" "$SUBMISSION_MIGRATION" "$SUBMISSION_TESTS" "$SUBMISSION_PREFLIGHT" "$NOTIFICATION_FIXTURE" "$NOTIFICATION_MIGRATION" "$NOTIFICATION_TESTS" "$PUBLISHED_EDIT_MIGRATION" "$PUBLISHED_EDIT_TESTS" "$PUBLISHED_EDIT_CHECK" "$LIFECYCLE_MIGRATION" "$LIFECYCLE_TESTS" "$LIFECYCLE_CHECK" "$COLLECTION_DRAFT_MIGRATION" "$COLLECTION_DRAFT_TESTS" "$COLLECTION_DRAFT_CHECK" "$COLLECTION_EDITORIAL_MIGRATION" "$COLLECTION_EDITORIAL_TESTS" "$COLLECTION_EDITORIAL_CHECK"; do
+for file in "$FIXTURE" "$REWARDS" "$UNDO" "$RETURN" "$MIGRATION" "$TESTS" "$DRAFT" "$PUBLISH" "$CITY_MIGRATION" "$CITY_TESTS" "$ADMIN_BOOTSTRAP" "$DRAFT_EDITOR_TESTS" "$EDITORIAL_MIGRATION" "$EDITORIAL_TESTS" "$SUBMISSION_MIGRATION" "$SUBMISSION_TESTS" "$SUBMISSION_PREFLIGHT" "$NOTIFICATION_FIXTURE" "$NOTIFICATION_MIGRATION" "$NOTIFICATION_TESTS" "$PUBLISHED_EDIT_MIGRATION" "$PUBLISHED_EDIT_TESTS" "$PUBLISHED_EDIT_CHECK" "$LIFECYCLE_MIGRATION" "$LIFECYCLE_TESTS" "$LIFECYCLE_CHECK" "$COLLECTION_DRAFT_MIGRATION" "$COLLECTION_DRAFT_TESTS" "$COLLECTION_DRAFT_CHECK" "$COLLECTION_EDITORIAL_MIGRATION" "$COLLECTION_EDITORIAL_TESTS" "$COLLECTION_EDITORIAL_CHECK" "$COLLECTION_MANAGEMENT_MIGRATION" "$COLLECTION_MANAGEMENT_TESTS" "$COLLECTION_MANAGEMENT_CHECK"; do
   if [[ ! -f "$file" ]]; then
     echo "Missing test input: $file"
     exit 1
@@ -577,5 +580,17 @@ if [[ "$(application_counts)" != "$BEFORE_COLLECTION_EDITORIAL_COUNTS" ||
   exit 1
 fi
 run_sql "$COLLECTION_EDITORIAL_TESTS"
+echo "Applying audited published collection management in the disposable database..."
+BEFORE_COLLECTION_MANAGEMENT_COUNTS="$(application_counts)"
+BEFORE_COLLECTION_MANAGEMENT_FINGERPRINT="$(lifecycle_fingerprint)"
+run_sql "$COLLECTION_MANAGEMENT_CHECK"
+run_sql "$COLLECTION_MANAGEMENT_MIGRATION"
+run_sql "$COLLECTION_MANAGEMENT_CHECK"
+if [[ "$(application_counts)" != "$BEFORE_COLLECTION_MANAGEMENT_COUNTS" ||
+      "$(lifecycle_fingerprint)" != "$BEFORE_COLLECTION_MANAGEMENT_FINGERPRINT" ]]; then
+  echo "FAIL: collection management migration modified existing application or audit data." >&2
+  exit 1
+fi
+run_sql "$COLLECTION_MANAGEMENT_TESTS"
 echo "PASS: disposable catalogue migration test completed."
 echo "No main database connection was made."
