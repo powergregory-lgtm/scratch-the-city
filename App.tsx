@@ -188,6 +188,50 @@ type DirectMessage = { id: string; sender_id: string; body: string; created_at: 
 type SavedListGrouping = 'continent' | 'country' | 'interest' | 'all';
 type IdeasSection = 'cities' | 'collections' | 'quests' | 'experiences';
 type SavedListGroup = { key: string; label: string; items: Activity[] };
+type SavedIdeaOrder = {userId:string;ids:string[] | null};
+const savedIdeaOrderKey=(userId:string)=>'stc.my-ideas.experience-order.v1.'+userId;
+
+// An ordering preference, not a second copy of saved experiences. Always use canonical saved IDs.
+function parseSavedIdeaOrder(raw:string | null):string[] | null {
+  if(raw===null)return null;
+  const value:unknown=JSON.parse(raw);
+  if(!Array.isArray(value) || value.some((id:unknown)=>typeof id!=='string' || !id))throw new Error('Invalid saved experience order.');
+  return [...new Set<string>(value)];
+}
+function orderSavedIdeas(items:Activity[],ids:string[] | null):Activity[] {
+  if(ids===null)return items;
+  const byId=new Map(items.map((item)=>[item.id,item]));
+  const known=new Set(ids);
+  // Newly saved items retain the usual newest-first behavior, ahead of the custom order.
+  return [...items.filter((item)=>!known.has(item.id)),...ids.flatMap((id)=>byId.has(id)?[byId.get(id)!]:[])];
+}
+function groupSavedIdeas(items:Activity[],grouping:SavedListGrouping,ids:string[] | null):SavedListGroup[] {
+  const grouped=new Map<string,Activity[]>();
+  orderSavedIdeas(items,ids).forEach((activity)=>{
+    const label=grouping==='continent'?continentForCountry(activity.country)
+      :grouping==='country'?(activity.country||'Other destinations')
+      :grouping==='interest'?(activity.category||'Other experiences'):'All saved experiences';
+    const group=grouped.get(label)||[];
+    group.push(activity);grouped.set(label,group);
+  });
+  return [...grouped.entries()].sort(([a],[b])=>a.localeCompare(b)).map(([label,group])=>({
+    key:label,label,items:ids===null && grouping!=='all'?[...group].sort((a,b)=>a.cityName.localeCompare(b.cityName)||a.title.localeCompare(b.title)):group
+  }));
+}
+function moveSavedIdea(items:Activity[],grouping:SavedListGrouping,ids:string[] | null,groupKey:string,activityId:string,direction:-1|1):string[] | null {
+  const groups=groupSavedIdeas(items,grouping,ids);
+  const group=groups.find((entry)=>entry.key===groupKey);
+  const index=group?.items.findIndex((item)=>item.id===activityId)??-1;
+  const target=group?.items[index+direction];
+  if(index<0 || !target)return null;
+  // On the first manual move, keep the currently visible group order as the baseline.
+  // Subsequent changes swap only the selected two canonical IDs in the single custom order.
+  const order=(ids===null?groups.flatMap((entry)=>entry.items):orderSavedIdeas(items,ids)).map((item)=>item.id);
+  const from=order.indexOf(activityId),to=order.indexOf(target.id);
+  if(from<0 || to<0)return null;
+  [order[from],order[to]]=[order[to],order[from]];
+  return order;
+}
 type TravelPlan = { id: string; owner_id: string; name: string; destination_name: string; destination_country: string | null; destination_city_id?: string | null; description: string | null; start_date: string | null; end_date: string | null; created_at: string };
 function continentForCountry(country: string) {
   const normalized = country.trim().toLowerCase();
@@ -546,21 +590,24 @@ export default function App() {
   const draggedTravelPlanItemId = useRef<string | null>(null);
   const [savedListGrouping, setSavedListGrouping] = useState<SavedListGrouping>('continent');
   const [expandedSavedGroups, setExpandedSavedGroups] = useState<Record<string, boolean>>({});
-  const savedListGroups = useMemo<SavedListGroup[]>(() => {
-    const grouped = new Map<string, Activity[]>();
-    savedActivities.forEach((activity) => {
-      const label = savedListGrouping === 'continent' ? continentForCountry(activity.country)
-        : savedListGrouping === 'country' ? (activity.country || 'Other destinations')
-        : savedListGrouping === 'interest' ? (activity.category || 'Other experiences')
-        : 'All saved experiences';
-      const items = grouped.get(label) || [];
-      items.push(activity);
-      grouped.set(label, items);
-    });
-    return [...grouped.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([label, items]) => ({
-      key: label, label, items: savedListGrouping === 'all' ? items : [...items].sort((a,b) => a.cityName.localeCompare(b.cityName) || a.title.localeCompare(b.title))
-    }));
-  }, [savedActivities, savedListGrouping]);
+  const [savedIdeaOrder,setSavedIdeaOrder]=useState<SavedIdeaOrder|null>(null);
+  const savedIdeaOrderRef=useRef<SavedIdeaOrder|null>(null);
+  const [reorderingSavedIdeas,setReorderingSavedIdeas]=useState(false);
+  const [savedIdeaOrderError,setSavedIdeaOrderError]=useState('');
+  useEffect(()=>{
+    setReorderingSavedIdeas(false);setSavedIdeaOrderError('');
+    savedIdeaOrderRef.current=null;setSavedIdeaOrder(null);
+    if(!currentUserId)return;
+    let ids:string[]|null=null;
+    try{ids=parseSavedIdeaOrder(localStorage.getItem(savedIdeaOrderKey(currentUserId)));}
+    catch{setSavedIdeaOrderError('Could not load the order saved on this device. You can try reordering again.');}
+    const record={userId:currentUserId,ids};
+    savedIdeaOrderRef.current=record;setSavedIdeaOrder(record);
+  },[currentUserId]);
+  const savedIdeaOrderReady=!!currentUserId && savedIdeaOrder?.userId===currentUserId;
+  const customSavedIdeaIds=savedIdeaOrderReady?savedIdeaOrder?.ids??null:null;
+  const savedListGroups=useMemo(()=>groupSavedIdeas(savedActivities,savedListGrouping,customSavedIdeaIds),
+    [savedActivities,savedListGrouping,customSavedIdeaIds]);
   const [listsLoading, setListsLoading] = useState(false);
   const [listsError, setListsError] = useState('');
   const [completedActivities, setCompletedActivities] = useState<Activity[]>([]);
@@ -1291,6 +1338,34 @@ export default function App() {
           </TouchableOpacity>}
         </>}
     </View>;
+  }
+
+  function saveIdeaOrder(ids:string[]|null) {
+    const userId=currentUserId;
+    if(!userId || currentUserIdRef.current!==userId || savedIdeaOrderRef.current?.userId!==userId)return;
+    try{
+      const key=savedIdeaOrderKey(userId);
+      if(ids===null)localStorage.removeItem(key);
+      else localStorage.setItem(key,JSON.stringify(ids));
+      const record={userId,ids};
+      savedIdeaOrderRef.current=record;setSavedIdeaOrder(record);setSavedIdeaOrderError('');
+    }catch{setSavedIdeaOrderError('Could not save your custom order on this device. Your saved experiences are unchanged.');}
+  }
+
+  function reorderSavedExperience(groupKey:string,activityId:string,direction:-1|1) {
+    const record=savedIdeaOrderRef.current;
+    if(!currentUserId || currentUserIdRef.current!==currentUserId || record?.userId!==currentUserId ||
+       !reorderingSavedIdeas || !savedListReady || listsLoading || listsError || bucketPendingRef.current || completingActivity)return;
+    const next=moveSavedIdea(savedActivities,savedListGrouping,record.ids,groupKey,activityId,direction);
+    if(next)saveIdeaOrder(next);
+  }
+
+  function renderSavedIdeaMoveButton(groupKey:string,activity:Activity,direction:-1|1,disabled:boolean) {
+    return <TouchableOpacity style={[s.ideaMoveButton,disabled && s.disabled]} accessibilityRole="button"
+      accessibilityLabel={`Move ${activity.title} ${direction===-1?'up':'down'}`} accessibilityState={{disabled}}
+      disabled={disabled} onPress={()=>reorderSavedExperience(groupKey,activity.id,direction)}>
+      <Text style={s.ideaMoveText}>{direction===-1?'↑':'↓'}</Text>
+    </TouchableOpacity>;
   }
 
   function renderIdeasSectionHeader(section:IdeasSection,title:string,summary:string) {
@@ -4398,12 +4473,26 @@ export default function App() {
             {renderIdeasSectionHeader('experiences','Saved experiences',savedListReady && !listsError ? savedActivities.length+' saved' : '')}
             {!collapsedIdeasSections.experiences && <>
             <View style={s.myListControls}>
-              <Text style={s.myListControlTitle}>ORGANISE YOUR ADVENTURES</Text>
+              <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center',gap:8,marginBottom:10}}>
+                <Text style={[s.myListControlTitle,{marginBottom:0,flex:1}]}>ORGANISE YOUR ADVENTURES</Text>
+                <TouchableOpacity accessibilityRole="button" accessibilityState={{selected:reorderingSavedIdeas}} 
+                  style={[s.myListChip,reorderingSavedIdeas && s.myListChipActive,(!reorderingSavedIdeas && (!savedIdeaOrderReady || !savedListReady || listsLoading || !!listsError || savedActivities.length<2)) && s.disabled]}
+                  disabled={!reorderingSavedIdeas && (!savedIdeaOrderReady || !savedListReady || listsLoading || !!listsError || savedActivities.length<2)}
+                  onPress={()=>setReorderingSavedIdeas((value)=>!value)}>
+                  <Text style={[s.myListChipText,reorderingSavedIdeas && s.myListChipTextActive]}>{reorderingSavedIdeas?'Done':'Reorder'}</Text>
+                </TouchableOpacity>
+              </View>
               <View style={s.myListChipRow}>
                 {([['continent','Continent'],['country','Country'],['interest','Interest'],['all','All items']] as [SavedListGrouping,string][]).map(([value,label]) => <TouchableOpacity key={value} style={[s.myListChip, savedListGrouping === value && s.myListChipActive]} onPress={() => { setSavedListGrouping(value); setExpandedSavedGroups({}); }}><Text style={[s.myListChipText, savedListGrouping === value && s.myListChipTextActive]}>{label}</Text></TouchableOpacity>)}
                 <View style={[s.myListChip, s.myListChipDisabled]}><Text style={s.myListChipDisabledText}>Distance · soon</Text></View>
               </View>
               {savedListGrouping !== 'all' && <Text style={s.myListPrivacyNote}>Distance sorting will be available when you choose an optional, private home city. No location tracking required.</Text>}
+              {reorderingSavedIdeas && <>
+                <Text style={s.sub}>Move experiences up or down within a group. Choose All items to arrange your whole list. Order is saved on this device.</Text>
+                {customSavedIdeaIds!==null && <TouchableOpacity accessibilityRole="button" style={{alignSelf:'flex-start',paddingVertical:10}}
+                  onPress={()=>saveIdeaOrder(null)}><Text style={s.seeAll}>Reset to default order</Text></TouchableOpacity>}
+              </>}
+              {!!savedIdeaOrderError && <Text style={s.catalogueError}>{savedIdeaOrderError}</Text>}
             </View>
             {(!savedListReady && !listsError) || listsLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading your list…</Text></View> : listsError ? <Text style={s.catalogueError}>{listsError}</Text> : savedActivities.length === 0 ? <View style={s.empty}>
               <Text style={{fontSize:52, marginBottom:16}}>🧳</Text>
@@ -4414,11 +4503,17 @@ export default function App() {
                 <View style={{flex:1}}><Text style={s.myListGroupTitle}>{group.label}</Text><Text style={s.myListGroupCount}>{group.items.length} {group.items.length === 1 ? 'experience' : 'experiences'}</Text></View>
                 <Text style={s.myListGroupChevron}>{expandedSavedGroups[group.key] === false ? '+' : '−'}</Text>
               </TouchableOpacity>
-              {expandedSavedGroups[group.key] !== false && group.items.map((activity) => <TouchableOpacity key={activity.id} style={s.myListActivity} onPress={() => { setActivityCityReturnId(null); setActivityCollectionReturnId(null); setSelectedActivity(activity); setSaveMessage('Saved to My Lists!'); setTab('Explore'); setScreen('activity'); }}>
-                <View style={s.myListActivityIcon}><Text style={{fontSize:22}}>♡</Text></View>
-                <View style={{flex:1,paddingHorizontal:12}}><Text style={s.tag}>{(activity.category || 'EXPERIENCE').toUpperCase()}</Text><Text style={s.activityTitle}>{activity.title}</Text><Text style={s.sub}>{activity.cityName} · {activity.country}</Text></View>
-                <Text style={s.plus}>›</Text>
-              </TouchableOpacity>)}
+              {expandedSavedGroups[group.key] !== false && group.items.map((activity,index) => <View key={activity.id} style={s.myListActivity}>
+                <TouchableOpacity style={s.activityDetailLink} accessibilityRole="button" onPress={() => { setActivityCityReturnId(null); setActivityCollectionReturnId(null); setSelectedActivity(activity); setSaveMessage('Saved to My Lists!'); setTab('Explore'); setScreen('activity'); }}>
+                  <View style={s.myListActivityIcon}><Text style={{fontSize:22}}>♡</Text></View>
+                  <View style={{flex:1,paddingHorizontal:12}}><Text style={s.tag}>{(activity.category || 'EXPERIENCE').toUpperCase()}</Text><Text style={s.activityTitle}>{activity.title}</Text><Text style={s.sub}>{activity.cityName} · {activity.country}</Text></View>
+                  {!reorderingSavedIdeas && <Text style={s.plus}>›</Text>}
+                </TouchableOpacity>
+                {reorderingSavedIdeas && <View style={{flexDirection:'row',gap:4}}>
+                  {renderSavedIdeaMoveButton(group.key,activity,-1,index===0 || !savedIdeaOrderReady || !!bucketPending || completingActivity)}
+                  {renderSavedIdeaMoveButton(group.key,activity,1,index===group.items.length-1 || !savedIdeaOrderReady || !!bucketPending || completingActivity)}
+                </View>}
+              </View>)}
             </View>)}
             </>}
             </View>
@@ -4682,6 +4777,8 @@ const s = StyleSheet.create({
   myListGroupCount:{color:'#8A8D85',fontSize:10,marginTop:3},
   myListGroupChevron:{color:'#B56549',fontSize:22,fontWeight:'700',paddingHorizontal:7},
   myListActivity:{flexDirection:'row',alignItems:'center',paddingVertical:12,borderTopWidth:1,borderTopColor:'#F0EDE7'},
+  ideaMoveButton:{width:40,minHeight:44,alignItems:'center',justifyContent:'center',borderRadius:10,backgroundColor:'#F3EFE7',borderWidth:1,borderColor:'#E8E1D6'},
+  ideaMoveText:{color:'#174B65',fontSize:20,fontWeight:'800'},
   myListActivityIcon:{width:42,height:42,borderRadius:13,backgroundColor:'#F5E9E1',alignItems:'center',justifyContent:'center'},
   catalogueStatus:{flexDirection:'row',alignItems:'center',gap:10,paddingVertical:16,paddingHorizontal:8},catalogueError:{color:'#9B553E',fontSize:12,lineHeight:18,paddingVertical:12},
   activity:{backgroundColor:'#FFF',borderRadius:17,padding:12,marginBottom:10,flexDirection:'row',alignItems:'center',borderWidth:1,borderColor:'#F0EDE7'},
