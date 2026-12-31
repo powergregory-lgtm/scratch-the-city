@@ -95,11 +95,17 @@ type CollectionCorrectionPayload={title:string;description:string|null;category:
 type CollectionManagementReview={userId:string;action:CollectionManagementAction;snapshot:CollectionEditorialSnapshot;values:CollectionCorrectionValues;reason:string};
 type CollectionAuditContent=CollectionCorrectionPayload&Pick<AdminCollectionRow,'publication_status'>;
 type CollectionAuditEntry={id:string;collection_id:string;edited_by:string|null;edited_at:string;action:CollectionManagementAction;reason:string;before_content:CollectionAuditContent;after_content:CollectionAuditContent;checklist:CollectionDraftLink[];editorName?:string};
-type CollectionManagementHistory={userId:string;collectionId:string;title:string;rows:CollectionAuditEntry[];loading:boolean;error:string};
+type CollectionManagementHistory={userId:string;collectionId:string;title:string;rows:CollectionAuditEntry[];revisions:CollectionRevisionHistoryEntry[];loading:boolean;error:string};
 const collectionCorrectionFields=['title','description','category'] as const;
 const collectionCorrectionLabels:Record<keyof CollectionCorrectionPayload,string>={title:'Title',description:'Description',category:'Category'};
 type CollectionDraftValues={title:string;description:string;category:string;activityIds:string[]};
 type CollectionDraftEditor={userId:string;original:CollectionDraftSnapshot|null;values:CollectionDraftValues;search:string;cityFilter:string;limit:number};
+
+type CollectionRevisionRecord={collection_id:string;revision_number:number;activity_ids:string[];recorded_at:string;recorded_by:string|null;source:'baseline'|'initial_publication'|'editorial';reason:string};
+type CollectionRevisionSnapshot=CollectionEditorialSnapshot&{revision:CollectionRevisionRecord;proposed_activity_ids:string[];proposed_activities:AdminActivityRow[]};
+type CollectionRevisionEditor={userId:string;original:CollectionRevisionSnapshot;activityIds:string[];reason:string;search:string;cityFilter:string;limit:number;review:CollectionRevisionSnapshot|null};
+type CollectionRevisionHistoryEntry=CollectionRevisionRecord&{editorName?:string};
+
 type NotificationType='new_follower'|'travel_plan_invitation'|'community_comment'|'community_like'|
   'catalogue_submission_received'|'catalogue_submission_resubmitted'|'catalogue_submission_changes_requested'|'catalogue_submission_approved'|'catalogue_submission_declined'|'unknown';
 type AppNotification={id:string;recipientId:string;actorId:string;actorName:string;createdAt:string;read:boolean;notificationType:NotificationType;
@@ -709,6 +715,129 @@ async function readCollectionManagementHistory(client:NonNullable<typeof supabas
   return rows.map((row)=>({...row,editorName:row.edited_by===userId?'You':row.edited_by?names.get(row.edited_by)||'Administrator · '+row.edited_by.slice(0,8):'Former administrator'}));
 }
 
+
+function isRevisableCollection(row:AdminCollectionRow):boolean {
+  return row.publication_status==='published'&&row.verification_status==='verified'&&!!row.verified_at&&!!row.verified_by;
+}
+
+function sameCollectionIds(a:readonly string[],b:readonly string[]):boolean {
+  return a.length===b.length&&a.every((id,i)=>id===b[i]);
+}
+
+function parseCollectionRevisionRecord(value:unknown,collectionId:string):CollectionRevisionRecord {
+  const fail=()=>new Error('Could not validate the collection revision record. Refresh and review again.');
+  if(!isCollectionRecord(value)||value.collection_id!==collectionId||
+    typeof value.revision_number!=='number'||!Number.isInteger(value.revision_number)||value.revision_number<1||
+    !Array.isArray(value.activity_ids)||value.activity_ids.some((id)=>typeof id!=='string'||!id)||new Set(value.activity_ids).size!==value.activity_ids.length||
+    typeof value.recorded_at!=='string'||!Number.isFinite(Date.parse(value.recorded_at))||
+    (value.recorded_by!==null&&typeof value.recorded_by!=='string')||
+    !['baseline','initial_publication','editorial'].includes(String(value.source))||
+    typeof value.reason!=='string'||!value.reason.trim())throw fail();
+  return value as unknown as CollectionRevisionRecord;
+}
+
+function parseCollectionRevisionSnapshot(value:unknown,collectionId:string,proposedIds?:string[]):CollectionRevisionSnapshot {
+  const fail=()=>new Error('Could not validate the proposed checklist. Refresh and review again.');
+  const snapshot=parseCollectionEditorialSnapshot(value,collectionId,['published']);
+  if(!isCollectionRecord(value)||!isRevisableCollection(snapshot.collection))throw fail();
+  const revision=parseCollectionRevisionRecord(value.revision,collectionId);
+  const currentIds=snapshot.links.map((link)=>link.activity_id);
+  if(!currentIds.length||snapshot.links.some((link,index)=>link.position!==index+1||link.activity.publication_status!=='published')||
+    !sameCollectionIds(currentIds,revision.activity_ids))throw fail();
+  const expected=proposedIds??currentIds;
+  if(!expected.length||expected.length>500||new Set(expected).size!==expected.length||
+    !Array.isArray(value.proposed_activity_ids)||!sameCollectionIds(value.proposed_activity_ids,expected)||
+    !Array.isArray(value.proposed_activities)||value.proposed_activities.length!==expected.length)throw fail();
+  for(let i=0;i<expected.length;i++){
+    const activity=value.proposed_activities[i];
+    if(!isCollectionRecord(activity)||activity.id!==expected[i]||activity.publication_status!=='published'||
+      typeof activity.title!=='string'||typeof activity.city_id!=='string')throw fail();
+    const current=snapshot.links.find((link)=>link.activity_id===expected[i]);
+    if(current&&stableCollectionReviewJson(current.activity)!==stableCollectionReviewJson(activity))throw fail();
+  }
+  // Do not rebuild or strip any fields of the server's review JSON.
+  return value as unknown as CollectionRevisionSnapshot;
+}
+
+function sameCollectionRevisionBase(a:CollectionRevisionSnapshot,b:CollectionRevisionSnapshot):boolean {
+  return stableCollectionReviewJson(a.collection)===stableCollectionReviewJson(b.collection)&&
+    stableCollectionReviewJson(a.links)===stableCollectionReviewJson(b.links)&&
+    stableCollectionReviewJson(a.revision)===stableCollectionReviewJson(b.revision);
+}
+
+function collectionRevisionBlockReason(editor:CollectionRevisionEditor,data:AdminDashboard):string {
+  if(editor.userId!==data.userId||!isRevisableCollection(editor.original.collection))return 'Administrator access or collection status changed. Refresh and review again.';
+  const ids=editor.activityIds;
+  if(!ids.length||ids.length>500||new Set(ids).size!==ids.length)return 'Choose 1–500 unique published experiences.';
+  if(sameCollectionIds(ids,editor.original.revision.activity_ids))return 'Change the checklist before reviewing.';
+  if(ids.some((id)=>!data.activities.some((row)=>row.id===id&&row.publication_status==='published')))return 'Remove unavailable experiences or refresh the catalogue.';
+  if(!editor.reason.trim()||editor.reason.trim().length>500)return 'Enter a reason of 1–500 characters.';
+  return '';
+}
+
+async function readCollectionRevisionReview(client:NonNullable<typeof supabase>,id:string,ids:string[]|null,stillCurrent:()=>boolean):Promise<CollectionRevisionSnapshot> {
+  if(!stillCurrent()||!await checkCatalogueAdmin(client)||!stillCurrent())throw new Error('Catalogue administrator access is required.');
+  const result=await client.rpc('read_catalogue_collection_revision_review',{p_collection_id:id,p_activity_ids:ids});
+  if(result.error)throw result.error;
+  if(!stillCurrent()||!await checkCatalogueAdmin(client)||!stillCurrent())throw new Error('Catalogue administrator access is required.');
+  return parseCollectionRevisionSnapshot(result.data,id,ids??undefined);
+}
+
+async function previewCollectionRevision(client:NonNullable<typeof supabase>,editor:CollectionRevisionEditor,data:AdminDashboard,stillCurrent:()=>boolean):Promise<CollectionRevisionSnapshot> {
+  const blocked=collectionRevisionBlockReason(editor,data);
+  if(blocked)throw new Error(blocked);
+  const review=await readCollectionRevisionReview(client,editor.original.collection.id,editor.activityIds,stillCurrent);
+  if(!sameCollectionRevisionBase(editor.original,review))throw new Error('The collection has changed since you opened it. Refresh and review again.');
+  return review;
+}
+
+function collectionRevisionProtectedFields(row:CollectionDraftRow) {
+  const {updated_at,...fields}=row;
+  return fields;
+}
+
+async function publishCollectionRevision(client:NonNullable<typeof supabase>,editor:CollectionRevisionEditor,data:AdminDashboard,stillCurrent:()=>boolean):Promise<CollectionRevisionSnapshot> {
+  const blocked=collectionRevisionBlockReason(editor,data);
+  if(blocked)throw new Error(blocked);
+  const review=editor.review;
+  if(!review||!sameCollectionRevisionBase(editor.original,review)||!sameCollectionIds(editor.activityIds,review.proposed_activity_ids))throw new Error('Review your exact proposed checklist before publishing.');
+  if(!stillCurrent()||!await checkCatalogueAdmin(client)||!stillCurrent())throw new Error('Catalogue administrator access is required.');
+  const reason=editor.reason.trim();
+  const result=await client.rpc('revise_published_catalogue_collection',{
+    p_collection_id:review.collection.id,p_expected:review,p_activity_ids:[...editor.activityIds],p_reason:reason
+  });
+  if(result.error)throw result.error;
+  const next=review.revision.revision_number+1;
+  if(result.data?.success!==true||result.data?.revision_number!==next)throw new Error('The revision was not confirmed. Refresh before retrying.');
+  const snapshot=parseCollectionRevisionSnapshot(result.data.snapshot,review.collection.id,editor.activityIds);
+  if(snapshot.revision.revision_number!==next||snapshot.revision.source!=='editorial'||snapshot.revision.recorded_by!==editor.userId||
+    snapshot.revision.reason!==reason||!sameCollectionIds(snapshot.revision.activity_ids,editor.activityIds)||
+    stableCollectionReviewJson(collectionRevisionProtectedFields(snapshot.collection))!==stableCollectionReviewJson(collectionRevisionProtectedFields(review.collection))||
+    stableCollectionReviewJson(snapshot.proposed_activities)!==stableCollectionReviewJson(review.proposed_activities)||
+    snapshot.links.some((link)=>{const old=review.links.find((item)=>item.activity_id===link.activity_id);return !!old&&old.added_at!==link.added_at;}))
+    throw new Error('The returned revision does not match your review. Refresh before retrying.');
+  return snapshot;
+}
+
+async function readCollectionRevisionHistory(client:NonNullable<typeof supabase>,collectionId:string,userId:string,stillCurrent:()=>boolean):Promise<CollectionRevisionHistoryEntry[]|null> {
+  if(!stillCurrent()||!await checkCatalogueAdmin(client)||!stillCurrent())return null;
+  const results=await readCataloguePages<CollectionRevisionRecord>((from,to)=>client.from('catalogue_collection_revisions')
+    .select('collection_id,revision_number,activity_ids,recorded_at,recorded_by,source,reason')
+    .eq('collection_id',collectionId).order('revision_number',{ascending:false}).range(from,to));
+  if(!stillCurrent())return null;
+  const rows=results.map((row)=>parseCollectionRevisionRecord(row,collectionId));
+  if(!rows.length||rows.some((row,index)=>row.revision_number!==rows.length-index))throw new Error('The collection revision history is incomplete. Refresh and try again.');
+  const ids=[...new Set(rows.map((row)=>row.recorded_by).filter((id):id is string=>!!id))];
+  const names=new Map<string,string>();
+  for(let start=0;start<ids.length;start+=100){
+    const profiles=await client.from('profiles').select('id,display_name,username').in('id',ids.slice(start,start+100));
+    if(!stillCurrent())return null;
+    if(!profiles.error)(profiles.data??[]).forEach((profile)=>names.set(profile.id,profile.display_name||profile.username||'Catalogue administrator'));
+  }
+  if(!stillCurrent()||!await checkCatalogueAdmin(client)||!stillCurrent())return null;
+  return rows.map((row)=>({...row,editorName:row.recorded_by===userId?'You':row.recorded_by?names.get(row.recorded_by)||'Administrator · '+row.recorded_by.slice(0,8):row.source==='baseline'?'Versioning baseline':'Former administrator'}));
+}
+
 function validateCatalogueDraft(values:AdminDraftValues,cities:CityIdentity[],retainedCategory?:string|null):AdminDraftPayload {
   if(!cities.some((city)=>city.id===values.cityId))throw new Error('Choose an existing catalogue city.');
   const title=values.title.trim().replace(/\s+/g,' ');
@@ -1281,6 +1410,8 @@ export default function App() {
   const [adminCollectionManagement,setAdminCollectionManagement]=useState<CollectionManagementReview|null>(null);
   const [adminCollectionManagementError,setAdminCollectionManagementError]=useState('');
   const [adminCollectionManagementHistory,setAdminCollectionManagementHistory]=useState<CollectionManagementHistory|null>(null);
+  const [adminCollectionRevision,setAdminCollectionRevision]=useState<CollectionRevisionEditor|null>(null);
+  const [adminCollectionRevisionError,setAdminCollectionRevisionError]=useState('');
   const collectionManagementHistoryVersion=useRef(0);
   const correctionHistoryVersion=useRef(0);
   const adminDraftPendingRef=useRef<{userId:string}|null>(null);
@@ -1448,7 +1579,7 @@ export default function App() {
     setAdminDraftEditor(null);setAdminDraftError('');setAdminDraftFeedback('');
     correctionHistoryVersion.current++;setAdminCorrection(null);setAdminCorrectionError('');setAdminCorrectionHistory(null);
     setAdminEditorialReview(null);setAdminEditorialError('');
-    setAdminLifecycle(null);setAdminLifecycleError('');setAdminCollectionDraft(null);setAdminCollectionDraftError('');setAdminCollectionEditorial(null);setAdminCollectionEditorialError('');collectionManagementHistoryVersion.current++;setAdminCollectionManagement(null);setAdminCollectionManagementError('');setAdminCollectionManagementHistory(null);
+    setAdminLifecycle(null);setAdminLifecycleError('');setAdminCollectionDraft(null);setAdminCollectionDraftError('');setAdminCollectionEditorial(null);setAdminCollectionEditorialError('');collectionManagementHistoryVersion.current++;setAdminCollectionManagement(null);setAdminCollectionManagementError('');setAdminCollectionManagementHistory(null);setAdminCollectionRevision(null);setAdminCollectionRevisionError('');
     setAdminSubmissionReview(null);setAdminSubmissionError('');setAdminSubmissionLinkSearch('');setAdminSubmissionFilter('all');
     suggestionVisitRef.current++;
     setSubmissionNotificationFocus(null);
@@ -1456,7 +1587,7 @@ export default function App() {
     setSuggestionEditor(null);setSuggestionError('');setSuggestionFeedback('');setSuggestionCitySearch('');
   },[currentUserId]);
   useEffect(()=>{
-    if(!adminScreenActive){correctionHistoryVersion.current++;setAdminCorrection(null);setAdminCorrectionError('');setAdminCorrectionHistory(null);setAdminLifecycle(null);setAdminLifecycleError('');setAdminCollectionDraft(null);setAdminCollectionDraftError('');setAdminCollectionEditorial(null);setAdminCollectionEditorialError('');collectionManagementHistoryVersion.current++;setAdminCollectionManagement(null);setAdminCollectionManagementError('');setAdminCollectionManagementHistory(null);}
+    if(!adminScreenActive){correctionHistoryVersion.current++;setAdminCorrection(null);setAdminCorrectionError('');setAdminCorrectionHistory(null);setAdminLifecycle(null);setAdminLifecycleError('');setAdminCollectionDraft(null);setAdminCollectionDraftError('');setAdminCollectionEditorial(null);setAdminCollectionEditorialError('');collectionManagementHistoryVersion.current++;setAdminCollectionManagement(null);setAdminCollectionManagementError('');setAdminCollectionManagementHistory(null);setAdminCollectionRevision(null);setAdminCollectionRevisionError('');}
   },[adminScreenActive]);
   useEffect(()=>{
     setAdminRole(null);
@@ -2692,7 +2823,7 @@ export default function App() {
     setAdminDraftEditor(null);setAdminDraftError('');setAdminDraftFeedback('');
     correctionHistoryVersion.current++;setAdminCorrection(null);setAdminCorrectionError('');setAdminCorrectionHistory(null);
     setAdminEditorialReview(null);setAdminEditorialError('');
-    setAdminLifecycle(null);setAdminLifecycleError('');setAdminCollectionDraft(null);setAdminCollectionDraftError('');setAdminCollectionEditorial(null);setAdminCollectionEditorialError('');collectionManagementHistoryVersion.current++;setAdminCollectionManagement(null);setAdminCollectionManagementError('');setAdminCollectionManagementHistory(null);
+    setAdminLifecycle(null);setAdminLifecycleError('');setAdminCollectionDraft(null);setAdminCollectionDraftError('');setAdminCollectionEditorial(null);setAdminCollectionEditorialError('');collectionManagementHistoryVersion.current++;setAdminCollectionManagement(null);setAdminCollectionManagementError('');setAdminCollectionManagementHistory(null);setAdminCollectionRevision(null);setAdminCollectionRevisionError('');
     setAdminSubmissionReview(null);setAdminSubmissionError('');setAdminSubmissionLinkSearch('');
     if(focusId){setSubmissionNotificationFocus({userId:currentUserId,submissionId:focusId,scope:'admin'});setAdminView('submissions');setAdminSubmissionFilter('all');setAdminCityFilter('');setAdminSearch('');}
     setAdminScreenOwner(currentUserId);setAdminDashboardRefresh((value)=>value+1);
@@ -2906,19 +3037,41 @@ export default function App() {
     closeCollectionManagementViews();setAdminDraftFeedback('');
     const version=collectionManagementHistoryVersion.current;
     const stillCurrent=()=>currentUserIdRef.current===userId&&adminScreenActiveRef.current&&collectionManagementHistoryVersion.current===version;
-    setAdminCollectionManagementHistory({userId,collectionId:row.id,title:row.title,rows:[],loading:true,error:''});
+    setAdminCollectionManagementHistory({userId,collectionId:row.id,title:row.title,rows:[],revisions:[],loading:true,error:''});
     try{
-      const rows=await readCollectionManagementHistory(client,row.id,userId,stillCurrent);
-      if(stillCurrent())setAdminCollectionManagementHistory({userId,collectionId:row.id,title:row.title,rows:rows??[],loading:false,error:rows?'':'Administrator access is required to view collection history.'});
+      const [rows,revisions]=await Promise.all([readCollectionManagementHistory(client,row.id,userId,stillCurrent),readCollectionRevisionHistory(client,row.id,userId,stillCurrent)]);
+      if(stillCurrent())setAdminCollectionManagementHistory({userId,collectionId:row.id,title:row.title,rows:rows??[],revisions:revisions??[],loading:false,error:rows&&revisions?'':'Administrator access is required to view collection history.'});
     }catch(error){
-      if(stillCurrent())setAdminCollectionManagementHistory({userId,collectionId:row.id,title:row.title,rows:[],loading:false,error:error&&typeof error==='object'&&'message'in error&&typeof error.message==='string'?error.message:'Could not load collection history.'});
+      if(stillCurrent())setAdminCollectionManagementHistory({userId,collectionId:row.id,title:row.title,rows:[],revisions:[],loading:false,error:error&&typeof error==='object'&&'message'in error&&typeof error.message==='string'?error.message:'Could not load collection history.'});
     }
   }
 
-  function renderCollectionManagementHistory(history:CollectionManagementHistory){
+  function renderCollectionManagementHistory(history:CollectionManagementHistory,data:AdminDashboard){
+    const activities=new Map(data.activities.map((activity)=>[activity.id,activity]));
+    const activityLabel=(id:string)=>activities.get(id)?.title??'Experience '+id.slice(0,8);
     return <View style={s.adminRecord}>
       <Text style={s.sectionTitle}>Collection edit history</Text><Text style={s.activityTitle}>{history.title}</Text>
       <Text style={s.sub}>Private catalogue administrator record.</Text>
+      {!history.loading&&!history.error&&<>
+        <Text style={s.sectionTitle}>Checklist revisions</Text>
+        <Text style={s.sub}>Each version retains its exact ordered experience IDs. Experience names below reflect the current catalogue.</Text>
+        {history.revisions.map((revision,index)=>{
+          const previous=history.revisions[index+1],previousIds=previous?.activity_ids??[];
+          const added=previous?revision.activity_ids.filter((id)=>!previousIds.includes(id)):[];
+          const removed=previousIds.filter((id)=>!revision.activity_ids.includes(id));
+          const moved=previous?revision.activity_ids.filter((id,i)=>previousIds.includes(id)&&previousIds.indexOf(id)!==i).length:0;
+          return <View key={revision.revision_number} style={s.adminRecord}>
+            <Text style={s.activityTitle}>Revision {revision.revision_number}{index===0?' · Latest':''}</Text>
+            <Text style={s.sub}>{revision.editorName} · {new Date(revision.recorded_at).toLocaleString()} · {revision.source==='baseline'?'Introduced with versioning':revision.source==='initial_publication'?'First publication':'Editorial revision'}</Text>
+            <Text style={s.profileCopy}>{revision.reason}</Text>
+            {!!previous&&<Text style={s.sub}>{added.length} added · {removed.length} removed · {moved} retained items change position</Text>}
+            {removed.map((id)=><Text key={id} style={s.questDangerText}>Removed: {activityLabel(id)}</Text>)}
+            {revision.activity_ids.map((id,i)=><Text key={id} style={s.profileCopy}>{i+1}. {activityLabel(id)}{added.includes(id)?' · Added':''}</Text>)}
+            {!revision.activity_ids.length&&<Text style={s.sub}>No experiences recorded at this baseline.</Text>}
+          </View>;
+        })}
+        <Text style={s.sectionTitle}>Details and availability changes</Text>
+      </>}
       {history.loading?<ActivityIndicator color="#C96E4F"/>:history.error?<><Text style={s.catalogueError} accessibilityRole="alert">{history.error}</Text><TouchableOpacity accessibilityRole="button" style={s.secondaryButton} onPress={()=>void openCollectionManagementHistory({id:history.collectionId,title:history.title})}><Text style={s.secondaryButtonText}>Try again</Text></TouchableOpacity></>:history.rows.length===0?<Text style={s.sub}>No published corrections or availability changes recorded yet.</Text>:history.rows.map((entry)=><View key={entry.id} style={s.adminRecord}>
         <Text style={s.activityTitle}>{collectionManagementLabels[entry.action]}</Text>
         <Text style={s.sub}>{entry.editorName} · {new Date(entry.edited_at).toLocaleString()}</Text>
@@ -2928,6 +3081,167 @@ export default function App() {
         <Text style={s.sub}>{entry.checklist.length} checklist {entry.checklist.length===1?'experience':'experiences'} retained at this change.</Text>
       </View>)}
       <TouchableOpacity accessibilityRole="button" style={s.secondaryButton} onPress={closeCollectionManagementViews}><Text style={s.secondaryButtonText}>Back to catalogue</Text></TouchableOpacity>
+    </View>;
+  }
+
+
+  function closeCollectionRevisionEditor(){
+    setAdminCollectionRevision(null);setAdminCollectionRevisionError('');
+  }
+
+  function refreshAfterCollectionRevision(){
+    closeCollectionRevisionEditor();
+    setCollectionLoading(true);setCollectionRefresh((value)=>value+1);
+    setAdminDashboardLoading(true);setAdminDashboardRefresh((value)=>value+1);
+  }
+
+  async function openCollectionRevisionEditor(row:AdminCollectionRow){
+    const userId=currentUserId,client=supabase;
+    if(!client||!userId||currentUserIdRef.current!==userId||!catalogueAdminAllowed||!adminScreenActiveRef.current||
+      adminDashboard?.userId!==userId||adminDraftPendingRef.current||!isRevisableCollection(row))return;
+    closeCollectionRevisionEditor();closeCollectionManagementViews();setAdminCollectionDraftError('');setAdminCollectionEditorialError('');setAdminDraftFeedback('');
+    const operation={userId};adminDraftPendingRef.current=operation;setAdminDraftPending(operation);
+    const stillCurrent=()=>currentUserIdRef.current===userId&&adminDraftPendingRef.current===operation&&adminScreenActiveRef.current;
+    try{
+      const original=await readCollectionRevisionReview(client,row.id,null,stillCurrent);
+      if(stillCurrent())setAdminCollectionRevision({userId,original,activityIds:[...original.revision.activity_ids],reason:'',search:'',cityFilter:'',limit:12,review:null});
+    }catch(error){
+      if(stillCurrent())setAdminCollectionRevisionError(error&&typeof error==='object'&&'message'in error&&typeof error.message==='string'?error.message:'Could not load the current checklist.');
+    }finally{
+      if(adminDraftPendingRef.current===operation){adminDraftPendingRef.current=null;setAdminDraftPending(null);}
+    }
+  }
+
+  function editCollectionRevision(changes:Partial<Pick<CollectionRevisionEditor,'activityIds'|'reason'|'search'|'cityFilter'|'limit'>>){
+    if(adminDraftPendingRef.current||adminCollectionRevisionError)return;
+    setAdminCollectionRevision((current)=>current?.userId===currentUserId&&!current.review?{...current,...changes}:current);
+  }
+
+  function addCollectionRevisionItem(id:string){
+    if(adminDraftPendingRef.current||adminCollectionRevisionError||!adminDashboard?.activities.some((row)=>row.id===id&&row.publication_status==='published'))return;
+    setAdminCollectionRevision((current)=>{
+      if(!current||current.userId!==currentUserId||current.review||current.activityIds.includes(id)||current.activityIds.length>=500)return current;
+      return {...current,activityIds:[...current.activityIds,id]};
+    });
+  }
+
+  function backToCollectionRevisionProposal(){
+    if(adminDraftPendingRef.current||adminCollectionRevisionError)return;
+    setAdminCollectionRevision((current)=>current?.userId===currentUserId?{...current,review:null}:current);
+  }
+
+  async function reviewCollectionRevisionProposal(){
+    const editor=adminCollectionRevision,data=adminDashboard,userId=currentUserId,client=supabase;
+    if(!client||!userId||!catalogueAdminAllowed||!adminScreenActiveRef.current||currentUserIdRef.current!==userId||
+      !editor||editor.userId!==userId||editor.review||data?.userId!==userId||adminDraftPendingRef.current||adminCollectionRevisionError)return;
+    const operation={userId};adminDraftPendingRef.current=operation;setAdminDraftPending(operation);
+    const stillCurrent=()=>currentUserIdRef.current===userId&&adminDraftPendingRef.current===operation&&adminScreenActiveRef.current;
+    try{
+      const review=await previewCollectionRevision(client,editor,data,stillCurrent);
+      if(stillCurrent())setAdminCollectionRevision({...editor,review});
+    }catch(error){
+      if(stillCurrent())setAdminCollectionRevisionError(error&&typeof error==='object'&&'message'in error&&typeof error.message==='string'?error.message:'Could not review the proposed checklist. Refresh before retrying.');
+    }finally{
+      if(adminDraftPendingRef.current===operation){adminDraftPendingRef.current=null;setAdminDraftPending(null);}
+    }
+  }
+
+  async function confirmCollectionRevisionProposal(){
+    const editor=adminCollectionRevision,data=adminDashboard,userId=currentUserId,client=supabase;
+    if(!client||!userId||!catalogueAdminAllowed||!adminScreenActiveRef.current||currentUserIdRef.current!==userId||
+      !editor||!editor.review||editor.userId!==userId||data?.userId!==userId||adminDraftPendingRef.current||adminCollectionRevisionError)return;
+    const operation={userId};adminDraftPendingRef.current=operation;setAdminDraftPending(operation);
+    const ownerCurrent=()=>currentUserIdRef.current===userId&&adminDraftPendingRef.current===operation;
+    try{
+      const snapshot=await publishCollectionRevision(client,editor,data,()=>ownerCurrent()&&adminScreenActiveRef.current);
+      if(!ownerCurrent())return;
+      setCollectionLoading(true);setCollectionRefresh((value)=>value+1);
+      if(!adminScreenActiveRef.current)return;
+      closeCollectionRevisionEditor();
+      setAdminDraftFeedback('Revision '+snapshot.revision.revision_number+' published! Members now see the updated checklist. All earlier achievements are retained.');
+      setAdminView('collections');setAdminFilter('published');setAdminCityFilter('');setAdminSearch('');
+      setAdminDashboardLoading(true);setAdminDashboardRefresh((value)=>value+1);
+    }catch(error){
+      if(ownerCurrent()){
+        // The server may have committed even if the response was interrupted.
+        // Block retry until the administrator reloads the authoritative checklist.
+        setCollectionLoading(true);setCollectionRefresh((value)=>value+1);
+        if(adminScreenActiveRef.current)setAdminCollectionRevisionError(error&&typeof error==='object'&&'message'in error&&typeof error.message==='string'?error.message:'Could not confirm the revision. Refresh before retrying.');
+      }
+    }finally{
+      if(adminDraftPendingRef.current===operation){adminDraftPendingRef.current=null;setAdminDraftPending(null);}
+    }
+  }
+
+  function renderCollectionRevisionEditor(editor:CollectionRevisionEditor,data:AdminDashboard){
+    const {original,activityIds:ids,review}=editor;
+    const currentIds=original.revision.activity_ids,next=original.revision.revision_number+1;
+    const busy=adminDraftPending?.userId===currentUserId,disabled=!!adminDraftPending||!catalogueAdminAllowed||!!adminCollectionRevisionError;
+    const blocked=collectionRevisionBlockReason(editor,data);
+    const cityMap=new Map(data.cities.map((city)=>[city.id,city]));
+    const location=(row:AdminActivityRow)=>{const city=cityMap.get(row.city_id);return city?city.name+' · '+city.country:'Unknown city';};
+    const byId=new Map(data.activities.map((row)=>[row.id,row]));
+    const selected=new Set(ids),query=editor.search.trim().toLowerCase();
+    const candidates=data.activities.filter((row)=>row.publication_status==='published'&&!selected.has(row.id)&&
+      (!editor.cityFilter||row.city_id===editor.cityFilter)&&[row.title,location(row),row.category??''].join(' ').toLowerCase().includes(query))
+      .sort((a,b)=>location(a).localeCompare(location(b))||a.title.localeCompare(b.title));
+    const added=ids.filter((id)=>!currentIds.includes(id)),removed=currentIds.filter((id)=>!selected.has(id));
+    const positionChanges=ids.filter((id,index)=>currentIds.includes(id)&&currentIds.indexOf(id)!==index).length;
+    return <View style={s.adminRecord}>
+      <Text style={s.sectionTitle}>{review?'Review revision '+next:'Revise published checklist'}</Text>
+      <Text style={s.activityTitle}>{original.collection.title}</Text>
+      <View style={s.myListChipRow}><Text style={s.adminStatus}>REVISION {original.revision.revision_number} → {next}</Text><Text style={s.adminStatus}>{currentIds.length} → {ids.length} experiences</Text></View>
+      <Text style={s.profileCopy}>Publishing changes the current checklist for everyone. Earlier achievements and individual memories remain intact. Members can choose to earn the new revision, with no additional collection reward points.</Text>
+      {review?<View style={s.questComposer}>
+        <Text style={s.sectionTitle}>Confirm proposed changes</Text>
+        <Text style={s.sub}>{added.length} added · {removed.length} removed · {positionChanges} retained items change position</Text>
+        {review.links.filter((link)=>removed.includes(link.activity_id)).map((link)=><View key={link.activity_id} style={s.adminRecord}><Text style={s.questDangerText}>Remove from checklist: {link.activity.title}</Text><Text style={s.sub}>{location(link.activity)} · Still a catalogue experience</Text></View>)}
+        <Text style={s.memoryFieldLabel}>New ordered checklist</Text>
+        {review.proposed_activities.map((activity,index)=><View key={activity.id} style={s.adminRecord}>
+          <Text style={s.activityTitle}>{index+1}. {activity.title}</Text>
+          <Text style={s.sub}>{location(activity)}{activity.category?' · '+activity.category:''}{added.includes(activity.id)?' · Added':currentIds.indexOf(activity.id)!==index?' · Previously #'+(currentIds.indexOf(activity.id)+1):''}</Text>
+          {!!activity.description&&<Text style={s.profileCopy}>{activity.description}</Text>}
+        </View>)}
+        <Text style={s.memoryFieldLabel}>Change reason</Text><Text style={s.profileCopy}>{editor.reason.trim()}</Text>
+        <Text style={s.sub}>This exact reviewed checklist and reason will be recorded in the revision history.</Text>
+      </View>:<>
+        <View style={s.questComposer}>
+          <Text style={s.sectionTitle}>Proposed checklist · {ids.length}</Text>
+          {ids.length===0&&<Text style={s.sub}>Add at least one published experience.</Text>}
+          {ids.map((id,index)=>{
+            const row=byId.get(id)??original.links.find((link)=>link.activity_id===id)?.activity,available=byId.get(id)?.publication_status==='published';
+            return <View key={id} style={s.adminRecord}>
+              <Text style={s.activityTitle}>{index+1}. {row?.title??'Unavailable experience'}</Text>
+              {row&&<Text style={s.sub}>{location(row)}{currentIds.includes(id)?'':' · Added'}</Text>}
+              {!available&&<Text style={s.catalogueError}>Unavailable in the current catalogue</Text>}
+              <View style={s.questActions}>
+                <TouchableOpacity accessibilityRole="button" accessibilityLabel={'Move '+(row?.title??'experience')+' up'} disabled={disabled||index===0} style={[s.questButton,(disabled||index===0)&&s.disabled]} onPress={()=>editCollectionRevision({activityIds:moveCollectionDraftItem(ids,id,-1)})}><Text style={s.questButtonText}>↑ Up</Text></TouchableOpacity>
+                <TouchableOpacity accessibilityRole="button" accessibilityLabel={'Move '+(row?.title??'experience')+' down'} disabled={disabled||index===ids.length-1} style={[s.questButton,(disabled||index===ids.length-1)&&s.disabled]} onPress={()=>editCollectionRevision({activityIds:moveCollectionDraftItem(ids,id,1)})}><Text style={s.questButtonText}>↓ Down</Text></TouchableOpacity>
+                <TouchableOpacity accessibilityRole="button" accessibilityLabel={'Remove '+(row?.title??'experience')+' from proposed checklist'} disabled={disabled} style={[s.questButton,s.questDangerButton,disabled&&s.disabled]} onPress={()=>editCollectionRevision({activityIds:ids.filter((item)=>item!==id)})}><Text style={[s.questButtonText,s.questDangerText]}>Remove</Text></TouchableOpacity>
+              </View>
+            </View>;
+          })}
+          {removed.length>0&&<Text style={s.sub}>{removed.length} removed from this checklist only; the experiences themselves remain available.</Text>}
+        </View>
+        <Text style={s.sectionTitle}>Add existing experiences</Text>
+        <TextInput style={s.input} value={editor.search} editable={!disabled} accessibilityLabel="Search collection experiences" placeholder="Search by experience, city or country" onChangeText={(search)=>editCollectionRevision({search,limit:12})}/>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{gap:7,paddingVertical:8}}>
+          {[{id:'',name:'All cities',country:''},...data.cities].map((city)=><TouchableOpacity key={city.id||'all'} accessibilityRole="button" accessibilityState={{selected:editor.cityFilter===city.id,disabled}} disabled={disabled} style={[s.myListChip,editor.cityFilter===city.id&&s.myListChipActive]} onPress={()=>editCollectionRevision({cityFilter:city.id,limit:12})}><Text style={[s.myListChipText,editor.cityFilter===city.id&&s.myListChipTextActive]}>{city.name}{city.country?' · '+city.country:''}</Text></TouchableOpacity>)}
+        </ScrollView>
+        <Text style={s.sub}>{candidates.length} matching published experiences</Text>
+        {candidates.slice(0,editor.limit).map((row)=><View key={row.id} style={[s.adminRecord,{flexDirection:'row',alignItems:'center',gap:10}]}>
+          <View style={{flex:1}}><Text style={s.activityTitle}>{row.title}</Text><Text style={s.sub}>{location(row)}</Text></View>
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel={'Add '+row.title} disabled={disabled||ids.length>=500} style={[s.questButton,(disabled||ids.length>=500)&&s.disabled]} onPress={()=>addCollectionRevisionItem(row.id)}><Text style={s.questButtonText}>＋ Add</Text></TouchableOpacity>
+        </View>)}
+        {editor.limit<candidates.length&&<TouchableOpacity accessibilityRole="button" disabled={disabled} style={s.secondaryButton} onPress={()=>editCollectionRevision({limit:editor.limit+12})}><Text style={s.secondaryButtonText}>Show more experiences</Text></TouchableOpacity>}
+        <Text style={s.memoryFieldLabel}>Reason for this revision (required)</Text>
+        <TextInput style={[s.input,{minHeight:80,textAlignVertical:'top'}]} value={editor.reason} maxLength={500} multiline editable={!disabled} accessibilityLabel="Collection revision reason" placeholder="Why is the checklist changing?" onChangeText={(reason)=>editCollectionRevision({reason})}/>
+      </>}
+      {!!blocked&&<Text style={s.sub}>{blocked}</Text>}
+      {!!adminCollectionRevisionError&&<View><Text style={s.catalogueError} accessibilityRole="alert">{adminCollectionRevisionError}</Text><TouchableOpacity accessibilityRole="button" disabled={busy} style={s.secondaryButton} onPress={refreshAfterCollectionRevision}><Text style={s.secondaryButtonText}>Discard proposal and refresh catalogue</Text></TouchableOpacity></View>}
+      <TouchableOpacity accessibilityRole="button" accessibilityState={{disabled:disabled||!!blocked,busy}} disabled={disabled||!!blocked} style={[s.cta,(disabled||!!blocked)&&s.disabled]} onPress={()=>review?void confirmCollectionRevisionProposal():void reviewCollectionRevisionProposal()}><Text style={s.ctaText}>{busy?(review?'Publishing…':'Loading review…'):review?'Publish revision '+next:'Review proposed revision'}</Text></TouchableOpacity>
+      {review&&!adminCollectionRevisionError&&<TouchableOpacity accessibilityRole="button" disabled={busy} style={s.secondaryButton} onPress={backToCollectionRevisionProposal}><Text style={s.secondaryButtonText}>Back to proposal</Text></TouchableOpacity>}
+      <TouchableOpacity accessibilityRole="button" disabled={busy} style={[s.secondaryButton,busy&&s.disabled]} onPress={adminCollectionRevisionError?refreshAfterCollectionRevision:closeCollectionRevisionEditor}><Text style={s.secondaryButtonText}>Cancel</Text></TouchableOpacity>
     </View>;
   }
 
@@ -3513,18 +3827,19 @@ export default function App() {
     const collectionReview=adminCollectionEditorial?.userId===currentUserId?adminCollectionEditorial:null;
     const collectionManagement=adminCollectionManagement?.userId===currentUserId?adminCollectionManagement:null;
     const collectionHistory=adminCollectionManagementHistory?.userId===currentUserId?adminCollectionManagementHistory:null;
+    const collectionRevision=adminCollectionRevision?.userId===currentUserId?adminCollectionRevision:null;
     return <View style={s.listPage}>
-      <TouchableOpacity accessibilityRole="button" disabled={adminDraftPending?.userId===currentUserId} onPress={()=>{if(correction?.review){setAdminCorrection({...correction,review:null});setAdminCorrectionError('');}else if(correction||history){closeCorrectionViews();}else if(lifecycle){closeLifecycleReview();}else if(collectionEditor){closeCollectionDraft();}else if(collectionReview){closeCollectionEditorialReview();}else if(collectionManagement||collectionHistory){closeCollectionManagementViews();}else if(submissionReview){setAdminSubmissionReview(null);setAdminSubmissionError('');setAdminSubmissionLinkSearch('');}else if(review){setAdminEditorialReview(null);setAdminEditorialError('');}else if(editor){setAdminDraftEditor(null);setAdminDraftError('');}else{setAdminScreenOwner(null);setAdminDashboard(null);}}} style={s.backLink}><Text style={s.backText}>← Back</Text></TouchableOpacity>
+      <TouchableOpacity accessibilityRole="button" disabled={adminDraftPending?.userId===currentUserId} onPress={()=>{if(correction?.review){setAdminCorrection({...correction,review:null});setAdminCorrectionError('');}else if(correction||history){closeCorrectionViews();}else if(lifecycle){closeLifecycleReview();}else if(collectionEditor){closeCollectionDraft();}else if(collectionReview){closeCollectionEditorialReview();}else if(collectionManagement||collectionHistory){closeCollectionManagementViews();}else if(collectionRevision){if(adminCollectionRevisionError){refreshAfterCollectionRevision();}else if(collectionRevision.review){backToCollectionRevisionProposal();}else{closeCollectionRevisionEditor();}}else if(submissionReview){setAdminSubmissionReview(null);setAdminSubmissionError('');setAdminSubmissionLinkSearch('');}else if(review){setAdminEditorialReview(null);setAdminEditorialError('');}else if(editor){setAdminDraftEditor(null);setAdminDraftError('');}else{setAdminScreenOwner(null);setAdminDashboard(null);}}} style={s.backLink}><Text style={s.backText}>← Back</Text></TouchableOpacity>
       <View style={s.adminHero}>
         <Text style={s.tag}>STC ADMINISTRATION</Text>
         <Text style={s.cityHeroTitle}>Catalogue management</Text>
         <Text style={s.sub}>Review the official city lists, published catalogue, collections and submission queue.</Text>
       </View>
-      {!editor && !review && !submissionReview && !correction && !history && !lifecycle && !collectionEditor && !collectionReview && !collectionManagement && !collectionHistory && <TouchableOpacity accessibilityRole="button" style={{alignSelf:'flex-end',paddingVertical:10}} onPress={()=>setAdminDashboardRefresh((value)=>value+1)}
+      {!editor && !review && !submissionReview && !correction && !history && !lifecycle && !collectionEditor && !collectionReview && !collectionManagement && !collectionHistory && !collectionRevision && <TouchableOpacity accessibilityRole="button" style={{alignSelf:'flex-end',paddingVertical:10}} onPress={()=>setAdminDashboardRefresh((value)=>value+1)}
         disabled={adminDashboardLoading||!!adminDraftPending}><Text style={s.seeAll}>{adminDashboardLoading?'Refreshing…':'Refresh catalogue'}</Text></TouchableOpacity>}
       {adminDashboardLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F"/><Text style={s.sub}>Checking administrator access and loading the catalogue…</Text></View> :
         !!adminDashboardError ? <Text style={s.catalogueError} accessibilityRole="alert">{adminDashboardError}</Text> :
-        data&&catalogueAdminAllowed ? (correction?renderPublishedCorrection(correction,data):history?renderPublishedCorrectionHistory(history):lifecycle?renderLifecycleReview(lifecycle,data):collectionEditor?renderCollectionDraftEditor(collectionEditor,data):collectionReview?renderCollectionEditorialReview(collectionReview,data):collectionManagement?renderCollectionManagementReview(collectionManagement,data):collectionHistory?renderCollectionManagementHistory(collectionHistory):submissionReview?renderAdminSubmissionReview(submissionReview,data):review?renderEditorialReview(review,data):editor?renderCatalogueDraftEditor(editor,data):renderAdminDashboard(data)) : <Text style={s.sub}>Catalogue administrator access is required.</Text>}
+        data&&catalogueAdminAllowed ? (correction?renderPublishedCorrection(correction,data):history?renderPublishedCorrectionHistory(history):lifecycle?renderLifecycleReview(lifecycle,data):collectionEditor?renderCollectionDraftEditor(collectionEditor,data):collectionReview?renderCollectionEditorialReview(collectionReview,data):collectionManagement?renderCollectionManagementReview(collectionManagement,data):collectionHistory?renderCollectionManagementHistory(collectionHistory,data):collectionRevision?renderCollectionRevisionEditor(collectionRevision,data):submissionReview?renderAdminSubmissionReview(submissionReview,data):review?renderEditorialReview(review,data):editor?renderCatalogueDraftEditor(editor,data):renderAdminDashboard(data)) : <Text style={s.sub}>Catalogue administrator access is required.</Text>}
     </View>;
   }
 
@@ -3548,7 +3863,7 @@ export default function App() {
       <View style={s.myListChipRow}>
         {([['experiences',`Experiences (${data.activities.length})`],['collections',`Collections (${data.collections.length})`],['submissions',`Submissions (${data.submissions.length})`]] as [AdminView,string][]).map(([view,label])=>
           <TouchableOpacity key={view} accessibilityRole="button" disabled={!!adminDraftPending} accessibilityState={{selected:adminView===view,disabled:!!adminDraftPending}} style={[s.myListChip,adminView===view&&s.myListChipActive,!!adminDraftPending&&s.disabled]}
-            onPress={()=>{setAdminView(view);setAdminFilter('all');setAdminCityFilter('');setAdminSearch('');setAdminSubmissionFilter('all');setAdminDraftFeedback('');setAdminCollectionDraftError('');setAdminCollectionEditorialError('');setAdminCollectionManagementError('');}}><Text style={[s.myListChipText,adminView===view&&s.myListChipTextActive]}>{label}</Text></TouchableOpacity>)}
+            onPress={()=>{setAdminView(view);setAdminFilter('all');setAdminCityFilter('');setAdminSearch('');setAdminSubmissionFilter('all');setAdminDraftFeedback('');setAdminCollectionDraftError('');setAdminCollectionEditorialError('');setAdminCollectionManagementError('');setAdminCollectionRevisionError('');}}><Text style={[s.myListChipText,adminView===view&&s.myListChipTextActive]}>{label}</Text></TouchableOpacity>)}
       </View>
       <TextInput style={[s.input,{marginTop:12}]} value={adminSearch} onChangeText={setAdminSearch} placeholder={adminView==='collections'?'Search collections':'Search by title or city'} accessibilityLabel="Search catalogue"/>
       {adminView!=='collections' && <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{gap:7,paddingVertical:10}}>
@@ -3571,9 +3886,10 @@ export default function App() {
         <Text style={s.sub}>Verify a draft before publishing. Official city-list placement is a separate choice.</Text>
       </View> : adminView==='submissions'?<Text style={s.sub}>Review member suggestions. Approval and publication are separate decisions.</Text>:<View style={{marginVertical:8,gap:8}}>
         <TouchableOpacity accessibilityRole="button" disabled={!!adminDraftPending} style={[s.cta,!!adminDraftPending&&s.disabled]} onPress={()=>void openCollectionDraft()}><Text style={s.ctaText}>＋ Create collection draft</Text></TouchableOpacity>
-        <Text style={s.sub}>Build a private checklist from existing published experiences across cities. Verify separately before publishing. Correct published details or archive/restore with an audit reason. Published checklist membership and order remain protected.</Text>
+        <Text style={s.sub}>Build a private checklist from existing published experiences across cities. Verify separately before publishing. Correct published details or archive/restore with an audit reason. Revise a verified published checklist separately; each revision preserves earlier earned achievements.</Text>
         {!!adminCollectionDraftError&&<Text style={s.catalogueError} accessibilityRole="alert">{adminCollectionDraftError}</Text>}
         {!!adminCollectionEditorialError&&<Text style={s.catalogueError} accessibilityRole="alert">{adminCollectionEditorialError}</Text>}
+        {!!adminCollectionRevisionError&&<View><Text style={s.catalogueError} accessibilityRole="alert">{adminCollectionRevisionError}</Text><TouchableOpacity accessibilityRole="button" disabled={!!adminDraftPending} style={s.secondaryButton} onPress={refreshAfterCollectionRevision}><Text style={s.secondaryButtonText}>Refresh catalogue and review again</Text></TouchableOpacity></View>}
         {!!adminCollectionManagementError&&<View><Text style={s.catalogueError} accessibilityRole="alert">{adminCollectionManagementError}</Text><TouchableOpacity accessibilityRole="button" disabled={!!adminDraftPending} style={s.secondaryButton} onPress={()=>{closeCollectionManagementViews();setAdminDashboardLoading(true);setAdminDashboardRefresh((value)=>value+1);}}><Text style={s.secondaryButtonText}>Refresh catalogue and review again</Text></TouchableOpacity></View>}
         {!!adminDraftPending&&<View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F"/><Text style={s.sub}>Loading collection…</Text></View>}
       </View>}
@@ -3600,6 +3916,7 @@ export default function App() {
         <View style={s.questActions}>
           {isEditableCollectionDraft(row)&&<TouchableOpacity accessibilityRole="button" disabled={!!adminDraftPending} style={[s.questButton,!!adminDraftPending&&s.disabled]} onPress={()=>void openCollectionDraft(row)}><Text style={s.questButtonText}>Edit collection draft</Text></TouchableOpacity>}
           {collectionEditorialActions(row).map((action)=><TouchableOpacity key={action} accessibilityRole="button" disabled={!!adminDraftPending} style={[s.questButton,!!adminDraftPending&&s.disabled]} onPress={()=>void openCollectionEditorialReview(row,action)}><Text style={s.questButtonText}>{collectionEditorialLabels[action]}</Text></TouchableOpacity>)}
+          {isRevisableCollection(row)&&<TouchableOpacity accessibilityRole="button" disabled={!!adminDraftPending} style={[s.questButton,!!adminDraftPending&&s.disabled]} onPress={()=>void openCollectionRevisionEditor(row)}><Text style={s.questButtonText}>Revise checklist</Text></TouchableOpacity>}
           {collectionManagementActions(row).map((action)=><TouchableOpacity key={action} accessibilityRole="button" disabled={!!adminDraftPending} style={[s.questButton,action==='archive'&&s.questDangerButton,!!adminDraftPending&&s.disabled]} onPress={()=>void openCollectionManagementReview(row,action)}><Text style={[s.questButtonText,action==='archive'&&s.questDangerText]}>{collectionManagementLabels[action]}</Text></TouchableOpacity>)}
           {row.publication_status!=='draft'&&<TouchableOpacity accessibilityRole="button" disabled={!!adminDraftPending} style={[s.questButton,!!adminDraftPending&&s.disabled]} onPress={()=>void openCollectionManagementHistory(row)}><Text style={s.questButtonText}>Edit history</Text></TouchableOpacity>}
         </View>
