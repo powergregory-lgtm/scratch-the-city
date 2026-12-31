@@ -3,6 +3,7 @@ import { ActivityIndicator, Alert, Animated, Image, KeyboardAvoidingView, PanRes
 import * as ImagePicker from 'expo-image-picker';
 import type { Session } from '@supabase/supabase-js';
 import { supabase } from './lib/supabase';
+import { coastalPreviewHero } from './assets/stcCoastalPreviewHero';
 
 type Tab = 'Explore' | 'My Lists' | 'Community' | 'Profile';
 type Explorer = { id: string; username: string | null; display_name: string | null; bio: string | null; avatar_path: string | null; followers: number; following: boolean; avatarUrl?: string | null };
@@ -1827,7 +1828,7 @@ export default function App() {
         ideasDragRef.current=item;setIdeasDragSource(key);setIdeasDragHover(null);
       },
       onDragEnd:clearIdeasDrag,
-      style:{cursor:ideasDragSource===key?'grabbing':'grab',userSelect:'none',padding:'10px 7px',color:'#174B65',fontSize:23,lineHeight:1,flexShrink:0}
+      style:{cursor:ideasDragSource===key?'grabbing':'grab',userSelect:'none',padding:'10px 7px',color:'#174C54',fontSize:23,lineHeight:1,flexShrink:0}
     },'⠿');
   }
 
@@ -1888,7 +1889,7 @@ export default function App() {
               </>}
               {!!savedIdeaOrderError && <Text style={s.catalogueError}>{savedIdeaOrderError}</Text>}
             </View>
-            {(!savedListReady && !listsError) || listsLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading your list…</Text></View> : listsError ? <Text style={s.catalogueError}>{listsError}</Text> : savedActivities.length === 0 ? <View style={s.empty}>
+            {(!savedListReady && !listsError) || listsLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#AB5039" /><Text style={s.sub}>Loading your list…</Text></View> : listsError ? <Text style={s.catalogueError}>{listsError}</Text> : savedActivities.length === 0 ? <View style={s.empty}>
               <Text style={{fontSize:52, marginBottom:16}}>🧳</Text>
               <Text style={s.emptyText}>No individual experiences saved yet. Explore a city and save an experience.</Text>
               <TouchableOpacity style={s.cta} onPress={() => { setTab('Explore'); setScreen('home'); }}><Text style={s.ctaText}>Discover experiences  →</Text></TouchableOpacity>
@@ -2050,7 +2051,7 @@ export default function App() {
       }}><Text style={s.backText}>← {editor?'My submissions':'Back'}</Text></TouchableOpacity>
       <View style={s.adminHero}><Text style={s.cityHeroTitle}>My submissions</Text><Text style={s.sub}>Help Scratch the City discover experiences worth sharing.</Text></View>
       {!!suggestionFeedback&&<Text style={s.cityStatusText} accessibilityRole="alert">{suggestionFeedback}</Text>}
-      {memberSubmissionLoading?<View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F"/><Text style={s.sub}>Loading your submissions…</Text></View>:
+      {memberSubmissionLoading?<View style={s.catalogueStatus}><ActivityIndicator color="#AB5039"/><Text style={s.sub}>Loading your submissions…</Text></View>:
         memberSubmissionLoadError?<View style={s.adminRecord}><Text style={s.catalogueError} accessibilityRole="alert">{memberSubmissionLoadError}</Text><TouchableOpacity style={s.secondaryButton} accessibilityRole="button" onPress={()=>setMemberSubmissionRefresh((value)=>value+1)}><Text style={s.secondaryButtonText}>Try again</Text></TouchableOpacity></View>:
         data?(editor?renderSuggestionEditor(editor,data):<>
           <View style={s.questActions}>
@@ -2355,7 +2356,7 @@ export default function App() {
       </View>
       {!editor && !review && !submissionReview && <TouchableOpacity accessibilityRole="button" style={{alignSelf:'flex-end',paddingVertical:10}} onPress={()=>setAdminDashboardRefresh((value)=>value+1)}
         disabled={adminDashboardLoading}><Text style={s.seeAll}>{adminDashboardLoading?'Refreshing…':'Refresh catalogue'}</Text></TouchableOpacity>}
-      {adminDashboardLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F"/><Text style={s.sub}>Checking administrator access and loading the catalogue…</Text></View> :
+      {adminDashboardLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#AB5039"/><Text style={s.sub}>Checking administrator access and loading the catalogue…</Text></View> :
         !!adminDashboardError ? <Text style={s.catalogueError} accessibilityRole="alert">{adminDashboardError}</Text> :
         data&&catalogueAdminAllowed ? (submissionReview?renderAdminSubmissionReview(submissionReview,data):review?renderEditorialReview(review,data):editor?renderCatalogueDraftEditor(editor,data):renderAdminDashboard(data)) : <Text style={s.sub}>Catalogue administrator access is required.</Text>}
     </View>;
@@ -2468,11 +2469,11 @@ export default function App() {
         </TouchableOpacity>)}
       </View>
       {renderCityLoadError()}
-      {!cityMembershipReady && !cityLoadError ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading your cities…</Text></View> : cityLoadError && !cityMembershipReady ? null : items.length === 0 ? <View style={s.myListCityEmpty}>
+      {!cityMembershipReady && !cityLoadError ? <View style={s.catalogueStatus}><ActivityIndicator color="#AB5039" /><Text style={s.sub}>Loading your cities…</Text></View> : cityLoadError && !cityMembershipReady ? null : items.length === 0 ? <View style={s.myListCityEmpty}>
         <Text style={s.sub}>{cityIdeasFilter==='saved' ? 'Save an entire city to keep it on your list.' : cityIdeasFilter==='visited' ? 'Mark cities as visited on their city pages.' : 'Complete every official experience in a city, then confirm your achievement.'}</Text>
         <TouchableOpacity accessibilityRole="button" onPress={() => {setTab('Explore');setScreen('home');}}><Text style={s.seeAll}>Explore cities →</Text></TouchableOpacity>
       </View> : items.map((city) => {
-        const visual = cityVisuals[city.slug] || {icon:'📍',color:'#EEEAE3'};
+        const visual = cityVisuals[city.slug] || {icon:'📍',color:'#E1E4DB'};
         const visited = visitedCityIds.has(city.id);
         const saved = savedCityIds.has(city.id);
         const achievement=cityAchievementMap.get(city.id);
@@ -2522,7 +2523,7 @@ export default function App() {
     const other=publishedActivities.filter((activity)=>activity.cityId===city.id && activity.officialCityList!==true);
     return <>
       {renderSavedListError()}
-      {catalogueLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F"/><Text style={s.sub}>Loading experiences…</Text></View> :
+      {catalogueLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#AB5039"/><Text style={s.sub}>Loading experiences…</Text></View> :
         catalogueError ? <Text style={s.catalogueError}>{catalogueError}</Text> : <>
           <View style={s.heading}><View><Text style={s.sectionTitle}>Official STC experiences</Text><Text style={s.sub}>Complete these to finish the official city list.</Text></View></View>
           {official.length===0 ? <Text style={s.sub}>No official experiences in this city yet.</Text> : official.map((activity)=>renderCityExperience(activity,city))}
@@ -2608,7 +2609,7 @@ export default function App() {
       {inMemories && <TouchableOpacity accessibilityRole="button"
         onPress={()=>{setCustomizingIdeaSections(false);setCollapsedIdeasSections((current)=>({...current,quests:false}));setMyListSection('ideas');setScreen('home');setTab('My Lists');}}
         style={{paddingVertical:8}}><Text style={s.seeAll}>View planned side quests in My Ideas →</Text></TouchableOpacity>}
-      {!questDataReady && !personalQuestError ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading side quests…</Text></View> :
+      {!questDataReady && !personalQuestError ? <View style={s.catalogueStatus}><ActivityIndicator color="#AB5039" /><Text style={s.sub}>Loading side quests…</Text></View> :
         visible.length===0 && !questLoading && !personalQuestError ? <View style={s.myListCityEmpty}><Text style={s.sub}>{inMemories?'No completed side quests yet. Your finished personal goals will appear here.':'No planned side quests yet. Create a goal of your own.'}</Text></View> :
         visible.map((quest)=>{
           const linked=questPosts.filter((post)=>post.personal_experience_id===quest.id);
@@ -2725,7 +2726,7 @@ export default function App() {
       </View>}
       {(!myIdeas || !collapsedIdeasSections.collections) && <>
       {renderCollectionLoadError()}
-      {!collectionDataReady && !collectionLoadError ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading collections…</Text></View> :
+      {!collectionDataReady && !collectionLoadError ? <View style={s.catalogueStatus}><ActivityIndicator color="#AB5039" /><Text style={s.sub}>Loading collections…</Text></View> :
         entries.length > 0 ? entries.map((collection) => renderCollectionCard(collection,from)) :
         !collectionLoadError && !collectionLoading ? <View style={s.myListCityEmpty}>
           <Text style={s.sub}>{myIdeas ? 'Save an entire collection to track your progress.' : 'No published collections yet.'}</Text>
@@ -2740,7 +2741,7 @@ export default function App() {
       || (selectedCollectionId ? savedCollectionMap.get(selectedCollectionId)?.collection : undefined);
     const back = <TouchableOpacity accessibilityRole="button" onPress={() => {setScreen('home');setSelectedCollectionId(null);setTab(collectionReturnTab);}} style={s.backLink}><Text style={s.backText}>← Back to {collectionReturnTab === 'My Lists' ? 'My Ideas' : 'Explore'}</Text></TouchableOpacity>;
     if (!collection) return <>{back}{renderCollectionLoadError()}
-      {collectionLoading || !collectionDataReady && !collectionLoadError ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading collection…</Text></View> :
+      {collectionLoading || !collectionDataReady && !collectionLoadError ? <View style={s.catalogueStatus}><ActivityIndicator color="#AB5039" /><Text style={s.sub}>Loading collection…</Text></View> :
         !collectionLoadError && <Text style={s.sub}>This collection is no longer available.</Text>}</>;
     const record = savedCollectionMap.get(collection.id);
     const items = collectionItems[collection.id] || [];
@@ -2765,7 +2766,7 @@ export default function App() {
       {renderSavedListError()}
       {collection.publicationStatus === 'published' && <>
         <View style={s.heading}><Text style={s.sectionTitle}>Experiences in this collection</Text></View>
-        {collectionLoading && items.length === 0 ? <ActivityIndicator color="#C96E4F" /> :
+        {collectionLoading && items.length === 0 ? <ActivityIndicator color="#AB5039" /> :
           items.map((activity,index) => <View key={activity.id}>
             <View style={s.activity}>
               <TouchableOpacity accessibilityRole="button" accessibilityLabel={'Open ' + activity.title} style={s.activityDetailLink} onPress={() => openCollectionActivity(activity,collection.id)}>
@@ -3705,7 +3706,7 @@ export default function App() {
         <Image source={{uri:photo.uri}} style={s.communityPhotoPreview} resizeMode="contain" accessibilityLabel="Selected post photo" />
         <View style={{flexDirection:'row',gap:12,marginTop:7}}>
           <TouchableOpacity accessibilityRole="button" disabled={disabled} onPress={choose} style={{paddingVertical:8,opacity:disabled?0.5:1}}><Text style={s.seeAll}>Replace photo</Text></TouchableOpacity>
-          <TouchableOpacity accessibilityRole="button" disabled={disabled} onPress={remove} style={{paddingVertical:8,opacity:disabled?0.5:1}}><Text style={{fontSize:11,fontWeight:'800',color:'#A45F48'}}>Remove photo</Text></TouchableOpacity>
+          <TouchableOpacity accessibilityRole="button" disabled={disabled} onPress={remove} style={{paddingVertical:8,opacity:disabled?0.5:1}}><Text style={{fontSize:11,fontWeight:'800',color:'#A44D37'}}>Remove photo</Text></TouchableOpacity>
         </View>
       </> : <TouchableOpacity accessibilityRole="button" disabled={disabled} onPress={choose} style={[s.photoPicker,{height:80,marginTop:0,opacity:disabled?0.5:1}]}>
         <Text style={s.photoPickerText}>{choosingCommunityPhoto?'Opening photos…':'＋  Add a photo (optional)'}</Text>
@@ -3835,15 +3836,15 @@ export default function App() {
           <Text style={s.sub}>Other explorers can save this catalogue experience from your shared post.</Text>
         </View>
         {draft.postType === 'completed_experience' ? <Text style={[s.tag,{marginTop:8}]}>I'VE DONE THIS</Text> : <View style={{flexDirection:'row',flexWrap:'wrap',gap:7,marginTop:8}}>
-          {postTypes.map(([value,label]) => <TouchableOpacity key={value} disabled={sharingLinkedExperience} onPress={() => setLinkedExperienceDraft((current) => current ? {...current,postType:value} : current)} style={{paddingHorizontal:10,paddingVertical:8,borderRadius:18,backgroundColor:draft.postType===value?'#263B35':'#F4F1EB'}}>
+          {postTypes.map(([value,label]) => <TouchableOpacity key={value} disabled={sharingLinkedExperience} onPress={() => setLinkedExperienceDraft((current) => current ? {...current,postType:value} : current)} style={{paddingHorizontal:10,paddingVertical:8,borderRadius:18,backgroundColor:draft.postType===value?'#203F3D':'#F4F1EB'}}>
             <Text style={{fontSize:10,fontWeight:'700',color:draft.postType===value?'#FFF9F1':'#656A62'}}>{label}</Text>
           </TouchableOpacity>)}
         </View>}
-        <TextInput style={[s.input,{minHeight:104,textAlignVertical:'top',marginTop:12}]} value={draft.body} editable={!sharingLinkedExperience} onChangeText={(body) => setLinkedExperienceDraft((current) => current ? {...current,body} : current)} placeholder="What would you like to share about this experience?" placeholderTextColor="#969991" multiline maxLength={3000} />
+        <TextInput style={[s.input,{minHeight:104,textAlignVertical:'top',marginTop:12}]} value={draft.body} editable={!sharingLinkedExperience} onChangeText={(body) => setLinkedExperienceDraft((current) => current ? {...current,body} : current)} placeholder="What would you like to share about this experience?" placeholderTextColor="#65766E" multiline maxLength={3000} />
         {renderCommunityPhotoPicker(draft.photo, sharingLinkedExperience, () => void chooseCommunityPhoto(activity.id), () => {setLinkedExperienceDraft((current) => current ? {...current,photo:null} : current);setLinkedShareMessage(null);})}
         <Text style={[s.tag,{marginTop:12}]}>WHO CAN SEE THIS?</Text>
         <View style={{flexDirection:'row',gap:7,marginTop:8}}>
-          {(['public','followers','private'] as const).map((value) => <TouchableOpacity key={value} disabled={sharingLinkedExperience || (!profilePublic && value !== 'private')} onPress={() => setLinkedExperienceDraft((current) => current ? {...current,visibility:value} : current)} style={{flex:1,alignItems:'center',paddingVertical:9,borderRadius:10,backgroundColor:draft.visibility===value?'#E8F0EC':'#F7F5F0',borderWidth:1,borderColor:draft.visibility===value?'#9BB7A8':'#EAE6DE',opacity:!profilePublic && value!=='private'?0.4:1}}>
+          {(['public','followers','private'] as const).map((value) => <TouchableOpacity key={value} disabled={sharingLinkedExperience || (!profilePublic && value !== 'private')} onPress={() => setLinkedExperienceDraft((current) => current ? {...current,visibility:value} : current)} style={{flex:1,alignItems:'center',paddingVertical:9,borderRadius:10,backgroundColor:draft.visibility===value?'#E8F0EC':'#F7F5F0',borderWidth:1,borderColor:draft.visibility===value?'#9BB7A8':'#DCE2D7',opacity:!profilePublic && value!=='private'?0.4:1}}>
             <Text style={{fontSize:10,fontWeight:'800',color:'#42584D'}}>{value==='public'?'Everyone':value==='followers'?'Followers':'Only me'}</Text>
           </TouchableOpacity>)}
         </View>
@@ -4414,7 +4415,7 @@ export default function App() {
   }
 
   if (!authReady) {
-    return <SafeAreaView style={s.safe}><View style={s.loading}><ActivityIndicator size="large" color="#C96E4F" /><Text style={s.sub}>Getting your journey ready…</Text></View></SafeAreaView>;
+    return <SafeAreaView style={s.safe}><View style={s.loading}><ActivityIndicator size="large" color="#AB5039" /><Text style={s.sub}>Getting your journey ready…</Text></View></SafeAreaView>;
   }
 
   if (!session) {
@@ -4432,9 +4433,9 @@ export default function App() {
             </View>
             <Text style={s.sectionTitle}>{passwordRecovery ? 'Reset your password' : authMode === 'signUp' ? 'Create your account' : 'Welcome back'}</Text>
             <Text style={s.sub}>{passwordRecovery ? 'Choose a new password to get back to your account.' : authMode === 'signUp' ? 'Start collecting experiences worth remembering.' : 'Sign in to pick up where you left off.'}</Text>
-            {!passwordRecovery && authMode === 'signUp' && <TextInput style={s.input} placeholder="Your name" placeholderTextColor="#969991" value={displayName} onChangeText={setDisplayName} autoCapitalize="words" />}
-            {!passwordRecovery && <TextInput style={s.input} placeholder="Email address" placeholderTextColor="#969991" value={email} onChangeText={setEmail} keyboardType="email-address" autoCapitalize="none" autoCorrect={false} />}
-            <TextInput style={s.input} placeholder={passwordRecovery ? 'New password (at least 6 characters)' : 'Password (at least 6 characters)'} placeholderTextColor="#969991" value={password} onChangeText={setPassword} secureTextEntry autoCapitalize="none" />
+            {!passwordRecovery && authMode === 'signUp' && <TextInput style={s.input} placeholder="Your name" placeholderTextColor="#65766E" value={displayName} onChangeText={setDisplayName} autoCapitalize="words" />}
+            {!passwordRecovery && <TextInput style={s.input} placeholder="Email address" placeholderTextColor="#65766E" value={email} onChangeText={setEmail} keyboardType="email-address" autoCapitalize="none" autoCorrect={false} />}
+            <TextInput style={s.input} placeholder={passwordRecovery ? 'New password (at least 6 characters)' : 'Password (at least 6 characters)'} placeholderTextColor="#65766E" value={password} onChangeText={setPassword} secureTextEntry autoCapitalize="none" />
             {!!authMessage && <Text style={s.authMessage}>{authMessage}</Text>}
             <TouchableOpacity style={[s.cta, s.authButton, busy && s.disabled]} onPress={passwordRecovery ? saveNewPassword : submitAuth} disabled={busy}>
               {busy ? <ActivityIndicator color="#241F1B" /> : <Text style={s.ctaText}>{passwordRecovery ? 'Save new password  →' : authMode === 'signUp' ? 'Create account  →' : 'Sign in  →'}</Text>}
@@ -4485,14 +4486,14 @@ export default function App() {
         </View>
         {showAccountMenu && <>
           <TouchableOpacity activeOpacity={1} onPress={() => setShowAccountMenu(false)} style={{position:'absolute',top:0,left:0,right:0,bottom:0,zIndex:10}} />
-          <View style={{position:'absolute',top:76,right:20,width:190,backgroundColor:'#FFF',borderRadius:15,padding:8,zIndex:11,borderWidth:1,borderColor:'#EAE6DE',shadowColor:'#000',shadowOpacity:0.12,shadowRadius:12,elevation:8}}>
-            <Text style={{fontSize:9,fontWeight:'900',letterSpacing:1,color:'#898C85',paddingHorizontal:10,paddingTop:8,paddingBottom:7}}>YOUR ACCOUNT</Text>
-            <TouchableOpacity onPress={() => { closeSubmissionScreen();setShowAccountMenu(false); setAdminScreenOwner(null); setMessagesScreen(false); setNotificationScreen(false); setSettingsScreen(false); setViewedProfileId(null); setViewedProfile(null); setScreen('home'); setTab('Profile'); }} style={{padding:11,borderRadius:9}}><Text style={{fontSize:12,fontWeight:'800',color:'#263B35'}}>Profile</Text></TouchableOpacity>
-            <TouchableOpacity onPress={() => { closeSubmissionScreen();setShowAccountMenu(false); setAdminScreenOwner(null); setMessagesScreen(false); setNotificationScreen(false); setSettingsScreen(true); }} style={{padding:11,borderRadius:9}}><Text style={{fontSize:12,fontWeight:'800',color:'#263B35'}}>Settings</Text></TouchableOpacity>
-            <TouchableOpacity accessibilityRole="button" onPress={()=>openSubmissionScreen()} style={{padding:11,borderRadius:9}}><Text style={{fontSize:12,fontWeight:'800',color:'#263B35'}}>My submissions</Text></TouchableOpacity>
-            {catalogueAdminAllowed && <TouchableOpacity accessibilityRole="button" onPress={openCatalogueAdmin} style={{padding:11,borderRadius:9,backgroundColor:'#EDF3EE'}}><Text style={{fontSize:12,fontWeight:'800',color:'#263B35'}}>Catalogue admin</Text></TouchableOpacity>}
-            <View style={{height:1,backgroundColor:'#F0EDE7',marginVertical:4}} />
-            <TouchableOpacity onPress={() => { closeSubmissionScreen();setShowAccountMenu(false); setAdminScreenOwner(null); void signOut(); }} style={{padding:11,borderRadius:9}}><Text style={{fontSize:12,fontWeight:'800',color:'#A45F48'}}>Sign out</Text></TouchableOpacity>
+          <View style={{position:'absolute',top:76,right:20,width:190,backgroundColor:'#FFF',borderRadius:15,padding:8,zIndex:11,borderWidth:1,borderColor:'#DCE2D7',shadowColor:'#000',shadowOpacity:0.12,shadowRadius:12,elevation:8}}>
+            <Text style={{fontSize:9,fontWeight:'900',letterSpacing:1,color:'#5E7069',paddingHorizontal:10,paddingTop:8,paddingBottom:7}}>YOUR ACCOUNT</Text>
+            <TouchableOpacity onPress={() => { closeSubmissionScreen();setShowAccountMenu(false); setAdminScreenOwner(null); setMessagesScreen(false); setNotificationScreen(false); setSettingsScreen(false); setViewedProfileId(null); setViewedProfile(null); setScreen('home'); setTab('Profile'); }} style={{padding:11,borderRadius:9}}><Text style={{fontSize:12,fontWeight:'800',color:'#203F3D'}}>Profile</Text></TouchableOpacity>
+            <TouchableOpacity onPress={() => { closeSubmissionScreen();setShowAccountMenu(false); setAdminScreenOwner(null); setMessagesScreen(false); setNotificationScreen(false); setSettingsScreen(true); }} style={{padding:11,borderRadius:9}}><Text style={{fontSize:12,fontWeight:'800',color:'#203F3D'}}>Settings</Text></TouchableOpacity>
+            <TouchableOpacity accessibilityRole="button" onPress={()=>openSubmissionScreen()} style={{padding:11,borderRadius:9}}><Text style={{fontSize:12,fontWeight:'800',color:'#203F3D'}}>My submissions</Text></TouchableOpacity>
+            {catalogueAdminAllowed && <TouchableOpacity accessibilityRole="button" onPress={openCatalogueAdmin} style={{padding:11,borderRadius:9,backgroundColor:'#EDF3EE'}}><Text style={{fontSize:12,fontWeight:'800',color:'#203F3D'}}>Catalogue admin</Text></TouchableOpacity>}
+            <View style={{height:1,backgroundColor:'#E4E6DE',marginVertical:4}} />
+            <TouchableOpacity onPress={() => { closeSubmissionScreen();setShowAccountMenu(false); setAdminScreenOwner(null); void signOut(); }} style={{padding:11,borderRadius:9}}><Text style={{fontSize:12,fontWeight:'800',color:'#A44D37'}}>Sign out</Text></TouchableOpacity>
           </View>
         </>}
         <ScrollView contentContainerStyle={s.content} showsVerticalScrollIndicator={false}>
@@ -4517,7 +4518,7 @@ export default function App() {
               <Text style={s.sectionTitle}>{activeConversation.peerName}</Text>
               <Text style={s.sub}>Private conversation</Text>
               {!!messagesError && <Text style={s.catalogueError}>{messagesError}</Text>}
-              {messagesLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading conversation…</Text></View> : <View style={{gap:10,marginTop:14}}>
+              {messagesLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#AB5039" /><Text style={s.sub}>Loading conversation…</Text></View> : <View style={{gap:10,marginTop:14}}>
                 {directMessages.length===0 && <View style={s.profileEmptyCard}><Text style={s.profileCopy}>Say hello and start the conversation.</Text></View>}
                 {directMessages.map((m)=><View key={m.id} style={[s.messageBubble,m.sender_id===session?.user.id?s.messageMine:s.messageTheirs]}><Text style={[s.messageBody,m.sender_id===session?.user.id?s.messageMineText:s.messageTheirsText]}>{m.body}</Text><Text style={[s.messageTime,m.sender_id===session?.user.id?s.messageMineText:s.messageTheirsText]}>{new Date(m.created_at).toLocaleString()}</Text></View>)}
               </View>}
@@ -4525,7 +4526,7 @@ export default function App() {
             </> : <>
               <Text style={s.sectionTitle}>Messages</Text><Text style={s.sub}>Your private conversations with other explorers.</Text>
               {!!messagesError && <Text style={s.catalogueError}>{messagesError}</Text>}
-              {messagesLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading conversations…</Text></View> : conversations.length===0 ? <View style={s.profileEmptyCard}><Text style={s.profileEmptyIcon}>✉</Text><Text style={s.profileEmptyTitle}>No conversations yet</Text><Text style={s.profileCopy}>Visit an explorer's public profile and tap Message to start chatting.</Text></View> : conversations.map((item)=><TouchableOpacity key={item.id} style={s.activity} onPress={()=>openConversation(item.peerId,item.peerName)}><View style={s.activityIcon}><Text style={{fontSize:24}}>✉</Text></View><View style={{flex:1,paddingHorizontal:12}}><Text style={s.activityTitle}>{item.peerName}</Text><Text style={s.sub} numberOfLines={1}>{item.lastMessage}</Text></View>{item.unread>0&&<View style={s.messageUnread}><Text style={s.messageUnreadText}>{item.unread}</Text></View>}<Text style={s.plus}>›</Text></TouchableOpacity>)}
+              {messagesLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#AB5039" /><Text style={s.sub}>Loading conversations…</Text></View> : conversations.length===0 ? <View style={s.profileEmptyCard}><Text style={s.profileEmptyIcon}>✉</Text><Text style={s.profileEmptyTitle}>No conversations yet</Text><Text style={s.profileCopy}>Visit an explorer's public profile and tap Message to start chatting.</Text></View> : conversations.map((item)=><TouchableOpacity key={item.id} style={s.activity} onPress={()=>openConversation(item.peerId,item.peerName)}><View style={s.activityIcon}><Text style={{fontSize:24}}>✉</Text></View><View style={{flex:1,paddingHorizontal:12}}><Text style={s.activityTitle}>{item.peerName}</Text><Text style={s.sub} numberOfLines={1}>{item.lastMessage}</Text></View>{item.unread>0&&<View style={s.messageUnread}><Text style={s.messageUnreadText}>{item.unread}</Text></View>}<Text style={s.plus}>›</Text></TouchableOpacity>)}
             </>}
           </View> : notificationScreen ? <View style={s.listPage}>
             <TouchableOpacity onPress={() => setNotificationScreen(false)} style={s.backLink}><Text style={s.backText}>← Back</Text></TouchableOpacity>
@@ -4559,7 +4560,7 @@ export default function App() {
             </TouchableOpacity>)}
           </View> : tab === 'Community' && viewedProfileId ? <View style={s.profilePage}>
             <TouchableOpacity onPress={() => { setViewedProfileId(null); setViewedProfile(null); setViewedProfileMemories([]); setViewedProfileError(''); }} style={s.backLink}><Text style={s.backText}>← Back to Community</Text></TouchableOpacity>
-            {viewedProfileLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading explorer profile…</Text></View> : viewedProfileError ? <Text style={s.catalogueError}>{viewedProfileError}</Text> : viewedProfile ? <>
+            {viewedProfileLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#AB5039" /><Text style={s.sub}>Loading explorer profile…</Text></View> : viewedProfileError ? <Text style={s.catalogueError}>{viewedProfileError}</Text> : viewedProfile ? <>
               <View style={s.profileIdentityCard}>
                 {viewedProfile.avatarUrl ? <Image source={{uri:viewedProfile.avatarUrl}} style={s.profileAvatarImage} /> : <View style={s.profileAvatar}><Text style={s.profileAvatarText}>✦</Text></View>}
                 <View style={s.profileIdentityDetails}><Text style={s.profileDisplayName}>{viewedProfile.display_name || viewedProfile.username || 'Explorer'}</Text>
@@ -4578,7 +4579,7 @@ export default function App() {
                   <Text style={s.sectionTitle}>{connectionListType === 'followers' ? 'Followers' : 'Following'}</Text>
                   <TouchableOpacity onPress={() => setConnectionListType(null)}><Text style={s.seeAll}>Close</Text></TouchableOpacity>
                 </View>
-                {connectionLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading explorers…</Text></View> : connectionError ? <Text style={s.catalogueError}>{connectionError}</Text> : connectionProfiles.length === 0 ? <View style={s.profileEmptyCard}><Text style={s.profileCopy}>No public explorers to show here yet.</Text></View> : connectionProfiles.map((person) => <TouchableOpacity key={person.id} style={s.activity} onPress={() => { setViewedProfileId(person.id); setConnectionListType(null); }}>
+                {connectionLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#AB5039" /><Text style={s.sub}>Loading explorers…</Text></View> : connectionError ? <Text style={s.catalogueError}>{connectionError}</Text> : connectionProfiles.length === 0 ? <View style={s.profileEmptyCard}><Text style={s.profileCopy}>No public explorers to show here yet.</Text></View> : connectionProfiles.map((person) => <TouchableOpacity key={person.id} style={s.activity} onPress={() => { setViewedProfileId(person.id); setConnectionListType(null); }}>
                   <View style={s.activityIcon}><Text style={{fontSize:24}}>✦</Text></View>
                   <View style={{flex:1,paddingHorizontal:12}}><Text style={s.activityTitle}>{person.display_name || person.username || 'Explorer'}</Text>{!!person.username && <Text style={s.sub}>@{person.username}</Text>}{!!person.bio && <Text style={s.memoryListStory} numberOfLines={1}>{person.bio}</Text>}</View>
                   <Text style={s.plus}>›</Text>
@@ -4700,13 +4701,16 @@ export default function App() {
             {(!showMemoryComposer || completedActivities.some((item) => item.id === selectedActivity.id)) && renderExperienceShare(selectedActivity, completedActivities.some((item) => item.id === selectedActivity.id))}
           </> : <>
             <View style={s.hero}>
-              <Text style={s.eyebrow}>A WORLD OF EXPERIENCES</Text>
-              <Text style={s.heroTitle}>The World’s First{ '\n' }Bucket List.</Text>
-              <Text style={s.heroBody}>Discover places to go, things to do, and experiences worth ticking off.</Text>
-              <TouchableOpacity style={s.cta} onPress={() => setTab('My Lists')}>
-                <Text style={s.ctaText}>Explore your list  →</Text>
-              </TouchableOpacity>
-              <Text style={s.flight}>✈️</Text>
+              <Image source={{uri:coastalPreviewHero}} style={s.heroPhotograph} accessible={false} resizeMode="cover"/>
+              <View style={s.heroPhotoShade} pointerEvents="none"/>
+              <View style={s.heroCopy}>
+                <Text style={s.eyebrow}>YOUR WORLD, YOUR BUCKET LIST</Text>
+                <Text style={s.heroTitle}>See more.{ '\n' }Live more.</Text>
+                <Text style={s.heroBody}>Find extraordinary experiences, make them your own and turn your next adventure into a story worth remembering.</Text>
+                <TouchableOpacity style={s.cta} onPress={() => setTab('My Lists')} accessibilityRole="button">
+                  <Text style={s.ctaText}>Open My Ideas  →</Text>
+                </TouchableOpacity>
+              </View>
             </View>
             {renderSavedListError()}
             {(() => {
@@ -4737,10 +4741,9 @@ export default function App() {
                   {catalogueLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#F5D8C7" /><Text style={[s.sub,{color:'#D8DED8'}]}>Finding ideas…</Text></View> : alleyPicks.length === 0 ? <Text style={[s.alleySubtitle,{marginTop:18}]}>Fresh ideas are on their way. Check back soon.</Text> : <>
                     <View {...alleyPanResponder.panHandlers}>
                     <ScrollView ref={alleyScrollRef} horizontal scrollEnabled={false} showsHorizontalScrollIndicator={false} contentContainerStyle={s.alleyPager} pointerEvents="auto">
-                      {alleyPicks.map((activity, index) => <View key={activity.id} style={[s.alleyPage,{width:alleyCardWidth}]}>
+                      {alleyPicks.map((activity) => <View key={activity.id} style={[s.alleyPage,{width:alleyCardWidth}]}>
                         <View style={s.alleyCard}>
-                          <View style={s.alleyCardTop}><Text style={s.alleyCardNumber}>DISCOVERY 0{index + 1}</Text><Text style={s.alleyCardEmoji}>{activityEmoji(activity.category)}</Text></View>
-                          <Text style={s.alleyCardCategory}>{(activity.category || 'EXPERIENCE').toUpperCase()}</Text>
+                          <View style={s.alleyCardTop}><Text style={s.alleyCardCategory}>{(activity.category || 'EXPERIENCE').toUpperCase()}</Text><Text style={s.alleyCardEmoji}>{activityEmoji(activity.category)}</Text></View>
                           <Text style={s.alleyCardTitle} numberOfLines={3}>{activity.title}</Text>
                           <Text style={s.alleyCardLocation}>{activity.cityName} · {activity.country}</Text>
                           <View style={s.alleyCardBottom}>
@@ -4761,8 +4764,8 @@ export default function App() {
                     </View>
                   </>}
                 </View>
-                <View style={[s.alleyHeader, isWideExplore && { width: explorePanelWidth }]}>
-                  <View style={s.featuredTopline}><Text style={s.featuredEyebrow}>LOCAL EVENTS</Text></View>
+                <View style={[s.alleyHeader,s.localDiscoveryPanel, isWideExplore && { width: explorePanelWidth }]}>
+                  <View style={s.featuredTopline}><Text style={s.localDiscoveryEyebrow}>LOCAL EVENTS</Text></View>
                   <Text style={s.alleyTitle}>In Your Area</Text>
                   <Text style={s.alleySubtitle}>Find something exciting happening around you.</Text>
                   <View style={s.areaPreviewNotice}><Text style={s.areaPreviewNoticeText}>PREVIEW · EXAMPLE EVENTS</Text><Text style={s.areaPreviewBody}>These sample listings show how local events could appear. They are not live events.</Text></View>
@@ -4770,8 +4773,7 @@ export default function App() {
                   <ScrollView ref={areaScrollRef} horizontal scrollEnabled={false} showsHorizontalScrollIndicator={false} contentContainerStyle={s.alleyPager} pointerEvents="auto">
                     <View style={[s.alleyPage,{width:exploreCardWidth}]}>
                       <View style={s.alleyCard}>
-                        <View style={s.alleyCardTop}><Text style={s.alleyCardNumber}>LOCAL EVENT 01</Text><Text style={s.alleyCardEmoji}>🎵</Text></View>
-                        <Text style={s.alleyCardCategory}>MUSIC & CONCERTS</Text>
+                        <View style={s.alleyCardTop}><Text style={s.alleyCardCategory}>MUSIC & CONCERTS</Text><Text style={s.alleyCardEmoji}>🎵</Text></View>
                         <Text style={s.alleyCardTitle}>Summer Sounds Live</Text>
                         <Text style={s.alleyCardLocation}>Example date · Sample venue</Text>
                         <View style={s.alleyCardBottom}><Text style={s.alleyCardHint}>Discover live music nearby</Text><Text style={s.alleyCardLink}>Coming soon</Text></View>
@@ -4779,8 +4781,7 @@ export default function App() {
                     </View>
                     <View style={[s.alleyPage,{width:exploreCardWidth}]}>
                       <View style={s.alleyCard}>
-                        <View style={s.alleyCardTop}><Text style={s.alleyCardNumber}>LOCAL EVENT 02</Text><Text style={s.alleyCardEmoji}>🎪</Text></View>
-                        <Text style={s.alleyCardCategory}>COMMUNITY</Text>
+                        <View style={s.alleyCardTop}><Text style={s.alleyCardCategory}>COMMUNITY</Text><Text style={s.alleyCardEmoji}>🎪</Text></View>
                         <Text style={s.alleyCardTitle}>Riverside Community Market</Text>
                         <Text style={s.alleyCardLocation}>Example date · Sample venue</Text>
                         <View style={s.alleyCardBottom}><Text style={s.alleyCardHint}>Find local gatherings and markets</Text><Text style={s.alleyCardLink}>Coming soon</Text></View>
@@ -4788,8 +4789,7 @@ export default function App() {
                     </View>
                     <View style={[s.alleyPage,{width:exploreCardWidth}]}>
                       <View style={s.alleyCard}>
-                        <View style={s.alleyCardTop}><Text style={s.alleyCardNumber}>LOCAL EVENT 03</Text><Text style={s.alleyCardEmoji}>🏟️</Text></View>
-                        <Text style={s.alleyCardCategory}>SPORTS & GAMES</Text>
+                        <View style={s.alleyCardTop}><Text style={s.alleyCardCategory}>SPORTS & GAMES</Text><Text style={s.alleyCardEmoji}>🏟️</Text></View>
                         <Text style={s.alleyCardTitle}>City FC Matchday</Text>
                         <Text style={s.alleyCardLocation}>Example date · Sample stadium</Text>
                         <View style={s.alleyCardBottom}><Text style={s.alleyCardHint}>Catch the excitement live</Text><Text style={s.alleyCardLink}>Coming soon</Text></View>
@@ -4812,8 +4812,8 @@ export default function App() {
                 <View style={s.heading}><View><Text style={s.sectionTitle}>Where to next?</Text><Text style={s.sub}>Cities worth adding to your story</Text></View><Text style={s.seeAll}>{cities.length} destinations</Text></View>
                 {renderCityLoadError()}
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.cityRow}>
-                  {catalogueLoading && cities.length === 0 ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading cities…</Text></View> : cities.length === 0 ? <Text style={s.catalogueError}>{catalogueError || 'No cities have been added yet.'}</Text> : cities.map((city) => {
-                    const visual = cityVisuals[city.slug] || { icon: '📍', color: '#EEEAE3' };
+                  {catalogueLoading && cities.length === 0 ? <View style={s.catalogueStatus}><ActivityIndicator color="#AB5039" /><Text style={s.sub}>Loading cities…</Text></View> : cities.length === 0 ? <Text style={s.catalogueError}>{catalogueError || 'No cities have been added yet.'}</Text> : cities.map((city) => {
+                    const visual = cityVisuals[city.slug] || { icon: '📍', color: '#E1E4DB' };
                     const visited = visitedCityIds.has(city.id);
                     const earned=cityAchievementMap.has(city.id);
                     return <View key={city.id} style={[s.city,{backgroundColor:visual.color}]}>
@@ -4836,7 +4836,7 @@ export default function App() {
                 </ScrollView>
                 {renderCollectionSection('Explore')}
                 <View style={s.heading}><View><Text style={s.sectionTitle}>{exploreCategory === 'All' ? 'Worth the detour' : exploreCategory}</Text><Text style={s.sub}>{exploreCategory === 'All' ? 'Handpicked ideas for your next adventure' : 'Experiences in this category'}</Text></View></View>
-                {catalogueLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading experiences…</Text></View> : catalogueError ? <Text style={s.catalogueError}>We couldn’t load the catalogue: {catalogueError}</Text> : visibleActivities.length === 0 ? <View style={s.profileEmptyCard}><Text style={s.profileCopy}>No experiences in this category just yet. Try another interest.</Text></View> : visibleActivities.map((activity) =>
+                {catalogueLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#AB5039" /><Text style={s.sub}>Loading experiences…</Text></View> : catalogueError ? <Text style={s.catalogueError}>We couldn’t load the catalogue: {catalogueError}</Text> : visibleActivities.length === 0 ? <View style={s.profileEmptyCard}><Text style={s.profileCopy}>No experiences in this category just yet. Try another interest.</Text></View> : visibleActivities.map((activity) =>
                   <View key={activity.id}>
                     <View style={s.activity}>
                       <TouchableOpacity activeOpacity={0.86} style={s.activityDetailLink} onPress={() => { setActivityCityReturnId(null); setActivityCollectionReturnId(null); setSelectedActivity(activity); setSaveMessage(''); setScreen('activity'); }}>
@@ -4853,9 +4853,9 @@ export default function App() {
             })()}
             <Text style={s.footer}>Your journey. Your list. Your stories.</Text>
           </> : tab === 'Community' ? <View style={s.listPage}>
-            <View style={{backgroundColor:'#263B35',borderRadius:22,padding:22,marginBottom:18,overflow:'hidden'}}>
+            <View style={{backgroundColor:'#203F3D',borderRadius:22,padding:22,marginBottom:18,overflow:'hidden'}}>
               <Text style={{color:'#E6B58F',fontSize:9,fontWeight:'900',letterSpacing:1.8}}>SCRATCH THE CITY COMMUNITY</Text>
-              <Text style={{color:'#FFF9F1',fontSize:30,lineHeight:36,fontWeight:'900',letterSpacing:-0.8,marginTop:10}}>The world is waiting.</Text>
+              <Text style={s.communityHeroTitle}>The world is waiting.</Text>
               <Text style={{color:'#E1EBE5',fontSize:13,lineHeight:20,marginTop:9}}>Discover adventures, share stories and find inspiration in the journeys of others.</Text>
               <View style={{flexDirection:'row',gap:10,marginTop:20}}>
                 <View style={{flex:1,borderTopWidth:1,borderTopColor:'rgba(255,255,255,0.2)',paddingTop:12}}>
@@ -4871,8 +4871,8 @@ export default function App() {
             <View style={s.profileSection}>
               <Text style={s.sectionTitle}>Share an adventure</Text>
               <Text style={s.sub}>A moment, a discovery or an idea worth passing along.</Text>
-              <View style={{backgroundColor:'#FFF',borderRadius:18,padding:15,marginTop:14,borderWidth:1,borderColor:'#EAE6DE'}}>
-                <Text style={{color:'#898C85',fontSize:9,fontWeight:'900',letterSpacing:1.2}}>WHAT ARE YOU SHARING?</Text>
+              <View style={{backgroundColor:'#FFF',borderRadius:18,padding:15,marginTop:14,borderWidth:1,borderColor:'#DCE2D7'}}>
+                <Text style={{color:'#5E7069',fontSize:9,fontWeight:'900',letterSpacing:1.2}}>WHAT ARE YOU SHARING?</Text>
                 <View style={{flexDirection:'row',flexWrap:'wrap',gap:7,marginTop:10}}>
                   {([
                     ['travel_story','My adventure'],
@@ -4881,21 +4881,21 @@ export default function App() {
                     ['discovery','My discovery'],
                     ['recommendation','A recommendation'],
                     ['inspired_by','Inspired by'],
-                  ] as [CommunityPost['postType'],string][]).map(([value,label]) => <TouchableOpacity key={value} disabled={creatingCommunityPost} onPress={() => setNewCommunityPostType(value)} style={{paddingHorizontal:10,paddingVertical:8,borderRadius:18,backgroundColor:newCommunityPostType===value?'#263B35':'#F4F1EB',borderWidth:1,borderColor:newCommunityPostType===value?'#263B35':'#EAE6DE'}}>
+                  ] as [CommunityPost['postType'],string][]).map(([value,label]) => <TouchableOpacity key={value} disabled={creatingCommunityPost} onPress={() => setNewCommunityPostType(value)} style={{paddingHorizontal:10,paddingVertical:8,borderRadius:18,backgroundColor:newCommunityPostType===value?'#203F3D':'#F4F1EB',borderWidth:1,borderColor:newCommunityPostType===value?'#203F3D':'#DCE2D7'}}>
                     <Text style={{fontSize:10,fontWeight:'700',color:newCommunityPostType===value?'#FFF9F1':'#656A62'}}>{label}</Text>
                   </TouchableOpacity>)}
                 </View>
-                <TextInput style={[s.input,{marginTop:13}]} value={newCommunityPostTitle} editable={!creatingCommunityPost} onChangeText={setNewCommunityPostTitle} placeholder="Give your post a title (optional)" placeholderTextColor="#969991" maxLength={100} />
-                <TextInput style={[s.input,{minHeight:104,textAlignVertical:'top',marginTop:9}]} value={newCommunityPostBody} editable={!creatingCommunityPost} onChangeText={setNewCommunityPostBody} placeholder="What's the story? Share the experience, the feeling or the tip…" placeholderTextColor="#969991" multiline maxLength={3000} />
+                <TextInput style={[s.input,{marginTop:13}]} value={newCommunityPostTitle} editable={!creatingCommunityPost} onChangeText={setNewCommunityPostTitle} placeholder="Give your post a title (optional)" placeholderTextColor="#65766E" maxLength={100} />
+                <TextInput style={[s.input,{minHeight:104,textAlignVertical:'top',marginTop:9}]} value={newCommunityPostBody} editable={!creatingCommunityPost} onChangeText={setNewCommunityPostBody} placeholder="What's the story? Share the experience, the feeling or the tip…" placeholderTextColor="#65766E" multiline maxLength={3000} />
                 {renderCommunityPhotoPicker(generalCommunityPhoto, creatingCommunityPost, () => void chooseCommunityPhoto(), () => {setNewCommunityPostPhoto(null);setCommunityComposerError('');})}
-                <Text style={{color:'#898C85',fontSize:9,marginTop:12}}>WHO CAN SEE THIS?</Text>
+                <Text style={{color:'#5E7069',fontSize:9,marginTop:12}}>WHO CAN SEE THIS?</Text>
                 <View style={{flexDirection:'row',gap:7,marginTop:8}}>
-                  {(['public','followers','private'] as const).map((value) => <TouchableOpacity key={value} disabled={creatingCommunityPost} onPress={() => setNewCommunityPostVisibility(value)} style={{flex:1,alignItems:'center',paddingVertical:9,borderRadius:10,backgroundColor:newCommunityPostVisibility===value?'#E8F0EC':'#F7F5F0',borderWidth:1,borderColor:newCommunityPostVisibility===value?'#9BB7A8':'#EAE6DE'}}>
+                  {(['public','followers','private'] as const).map((value) => <TouchableOpacity key={value} disabled={creatingCommunityPost} onPress={() => setNewCommunityPostVisibility(value)} style={{flex:1,alignItems:'center',paddingVertical:9,borderRadius:10,backgroundColor:newCommunityPostVisibility===value?'#E8F0EC':'#F7F5F0',borderWidth:1,borderColor:newCommunityPostVisibility===value?'#9BB7A8':'#DCE2D7'}}>
                     <Text style={{fontSize:10,fontWeight:'800',color:'#42584D'}}>{value==='public'?'Everyone':value==='followers'?'Followers':'Only me'}</Text>
                   </TouchableOpacity>)}
                 </View>
                 {!!communityComposerError && <Text style={s.catalogueError} accessibilityRole="alert">{communityComposerError}</Text>}
-                <TouchableOpacity onPress={() => void createCommunityPost()} disabled={!newCommunityPostBody.trim() || creatingCommunityPost || choosingCommunityPhoto} style={{backgroundColor:'#C96E4F',borderRadius:12,paddingVertical:13,alignItems:'center',marginTop:13,opacity:!newCommunityPostBody.trim()||creatingCommunityPost||choosingCommunityPhoto?0.55:1}}>
+                <TouchableOpacity onPress={() => void createCommunityPost()} disabled={!newCommunityPostBody.trim() || creatingCommunityPost || choosingCommunityPhoto} style={{backgroundColor:'#AB5039',borderRadius:12,paddingVertical:13,alignItems:'center',marginTop:13,opacity:!newCommunityPostBody.trim()||creatingCommunityPost||choosingCommunityPhoto?0.55:1}}>
                   <Text style={{color:'#FFF9F1',fontSize:12,fontWeight:'900'}}>{creatingCommunityPost?'Publishing…':'Share with the community'}</Text>
                 </TouchableOpacity>
               </View>
@@ -4905,8 +4905,8 @@ export default function App() {
               <Text style={s.sub}>Real adventures. Real people. Real inspiration.</Text>
               {renderSavedListError()}
               {renderFeedLinkError()}
-              {feedLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading community posts…</Text></View> : feedError ? <Text style={s.catalogueError}>{feedError}</Text> : communityFeed.length === 0 ? <View style={s.profileEmptyCard}><Text style={s.profileEmptyIcon}>✈</Text><Text style={s.profileEmptyTitle}>Your feed is ready for its first story</Text><Text style={s.profileCopy}>Share your first adventure above, or follow other explorers to see what inspires them.</Text></View> : communityFeed.map((post) => <View key={post.id} style={[s.profileCard,{padding:13}]}>
-                {post.authorId===session?.user?.id && <View style={{flexDirection:'row',justifyContent:'flex-end',gap:14,marginBottom:4}}><TouchableOpacity onPress={() => startEditingCommunityPost(post)} style={{paddingVertical:3,paddingHorizontal:5}}><Text style={{fontSize:9,fontWeight:'800',color:'#39758A'}}>Edit post</Text></TouchableOpacity><TouchableOpacity onPress={() => setCommunityDeleteConfirmation({type:'post',post})} style={{paddingVertical:3,paddingHorizontal:5}}><Text style={{fontSize:9,fontWeight:'800',color:'#A45F48'}}>Delete post</Text></TouchableOpacity></View>}
+              {feedLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#AB5039" /><Text style={s.sub}>Loading community posts…</Text></View> : feedError ? <Text style={s.catalogueError}>{feedError}</Text> : communityFeed.length === 0 ? <View style={s.profileEmptyCard}><Text style={s.profileEmptyIcon}>✈</Text><Text style={s.profileEmptyTitle}>Your feed is ready for its first story</Text><Text style={s.profileCopy}>Share your first adventure above, or follow other explorers to see what inspires them.</Text></View> : communityFeed.map((post) => <View key={post.id} style={[s.profileCard,{padding:13}]}>
+                {post.authorId===session?.user?.id && <View style={{flexDirection:'row',justifyContent:'flex-end',gap:14,marginBottom:4}}><TouchableOpacity onPress={() => startEditingCommunityPost(post)} style={{paddingVertical:3,paddingHorizontal:5}}><Text style={{fontSize:9,fontWeight:'800',color:'#326E73'}}>Edit post</Text></TouchableOpacity><TouchableOpacity onPress={() => setCommunityDeleteConfirmation({type:'post',post})} style={{paddingVertical:3,paddingHorizontal:5}}><Text style={{fontSize:9,fontWeight:'800',color:'#A44D37'}}>Delete post</Text></TouchableOpacity></View>}
                 <View style={{flexDirection:'row',alignItems:'center',gap:9,marginBottom:11}}>
                   {post.avatarUrl ? <Image source={{uri:post.avatarUrl}} style={s.activityIcon} /> : <View style={s.activityIcon}><Text style={{fontSize:22}}>✦</Text></View>}
                   <TouchableOpacity style={{flex:1}} onPress={() => { if (post.authorId !== session?.user?.id) { setViewedProfileId(post.authorId); setTab('Community'); } }}>
@@ -4915,15 +4915,15 @@ export default function App() {
                   </TouchableOpacity>
                 </View>
                 <View style={{flexDirection:'row',gap:12,alignItems:'flex-start'}}>
-                  {post.imageUrl ? <Image source={{uri:post.imageUrl}} style={{width:88,height:88,borderRadius:12,backgroundColor:'#EEEAE3'}} /> : <View style={{width:88,height:88,borderRadius:12,backgroundColor:'#EAF0EB',alignItems:'center',justifyContent:'center'}}><Text style={{fontSize:31}}>{post.postType==='upcoming_adventure'?'🧭':post.postType==='completed_experience'?'✦':post.postType==='recommendation'?'📍':post.postType==='discovery'?'🔎':post.postType==='inspired_by'?'✨':'🌍'}</Text><Text style={{fontSize:7,fontWeight:'900',letterSpacing:0.7,color:'#587064',marginTop:4}}>SCRATCH THE CITY</Text></View>}
+                  {post.imageUrl ? <Image source={{uri:post.imageUrl}} style={{width:88,height:88,borderRadius:12,backgroundColor:'#E1E4DB'}} /> : <View style={{width:88,height:88,borderRadius:12,backgroundColor:'#EAF0EB',alignItems:'center',justifyContent:'center'}}><Text style={{fontSize:31}}>{post.postType==='upcoming_adventure'?'🧭':post.postType==='completed_experience'?'✦':post.postType==='recommendation'?'📍':post.postType==='discovery'?'🔎':post.postType==='inspired_by'?'✨':'🌍'}</Text><Text style={{fontSize:7,fontWeight:'900',letterSpacing:0.7,color:'#587064',marginTop:4}}>SCRATCH THE CITY</Text></View>}
                   <View style={{flex:1}}>
                     <Text style={s.tag}>{post.isPersonalQuest?'PERSONAL SIDE QUEST':post.postType==='completed_experience'?"I'VE DONE THIS":post.postType==='upcoming_adventure'?'ON MY LIST':post.postType==='discovery'?'MY DISCOVERY':post.postType==='recommendation'?'RECOMMENDATION':post.postType==='inspired_by'?'INSPIRED BY':'MY ADVENTURE'}</Text>
                     {editingCommunityPostId===post.id ? <>
-                      <TextInput value={communityPostEditTitle} onChangeText={setCommunityPostEditTitle} placeholder="Post title (optional)" placeholderTextColor="#969991" maxLength={100} style={[s.input,{marginTop:7,fontSize:11}]} />
-                      <TextInput value={communityPostEditBody} onChangeText={setCommunityPostEditBody} placeholder="Share your story…" placeholderTextColor="#969991" multiline maxLength={3000} style={[s.input,{minHeight:105,textAlignVertical:'top',marginTop:7,fontSize:11}]} />
+                      <TextInput value={communityPostEditTitle} onChangeText={setCommunityPostEditTitle} placeholder="Post title (optional)" placeholderTextColor="#65766E" maxLength={100} style={[s.input,{marginTop:7,fontSize:11}]} />
+                      <TextInput value={communityPostEditBody} onChangeText={setCommunityPostEditBody} placeholder="Share your story…" placeholderTextColor="#65766E" multiline maxLength={3000} style={[s.input,{minHeight:105,textAlignVertical:'top',marginTop:7,fontSize:11}]} />
                       {!!communityEditError && <Text style={s.catalogueError}>{communityEditError}</Text>}
                       <View style={{flexDirection:'row',gap:8,marginTop:8}}>
-                        <TouchableOpacity onPress={() => void saveCommunityPost(post)} disabled={!communityPostEditBody.trim()||communityPostEditBusy} style={{backgroundColor:'#263B35',borderRadius:9,paddingVertical:9,paddingHorizontal:13,opacity:!communityPostEditBody.trim()||communityPostEditBusy?0.5:1}}><Text style={{fontSize:9,fontWeight:'900',color:'#FFF9F1'}}>{communityPostEditBusy?'Saving…':'Save'}</Text></TouchableOpacity>
+                        <TouchableOpacity onPress={() => void saveCommunityPost(post)} disabled={!communityPostEditBody.trim()||communityPostEditBusy} style={{backgroundColor:'#203F3D',borderRadius:9,paddingVertical:9,paddingHorizontal:13,opacity:!communityPostEditBody.trim()||communityPostEditBusy?0.5:1}}><Text style={{fontSize:9,fontWeight:'900',color:'#FFF9F1'}}>{communityPostEditBusy?'Saving…':'Save'}</Text></TouchableOpacity>
                         <TouchableOpacity onPress={() => {setEditingCommunityPostId(null);setCommunityEditError('');}} style={{paddingVertical:9,paddingHorizontal:10}}><Text style={{fontSize:9,fontWeight:'800',color:'#8A7568'}}>Cancel</Text></TouchableOpacity>
                       </View>
                     </> : <>
@@ -4933,36 +4933,36 @@ export default function App() {
                   </View>
                 </View>
                 {renderLinkedCatalogueExperience(post)}
-                <View style={{flexDirection:'row',alignItems:'center',gap:18,borderTopWidth:1,borderTopColor:'#F0EDE7',marginTop:13,paddingTop:10}}>
+                <View style={{flexDirection:'row',alignItems:'center',gap:18,borderTopWidth:1,borderTopColor:'#E4E6DE',marginTop:13,paddingTop:10}}>
                   <TouchableOpacity onPress={() => void toggleCommunityPostLike(post)} disabled={communityLikeBusyId === post.id} style={{flexDirection:'row',alignItems:'center',gap:6,paddingVertical:4}}>
-                    <Text style={{fontSize:16,color:post.likedByMe?'#C96E4F':'#7A8179'}}>{post.likedByMe?'♥':'♡'}</Text>
-                    <Text style={{fontSize:10,fontWeight:'800',color:post.likedByMe?'#C96E4F':'#68736F'}}>{communityLikeBusyId===post.id?'…':post.likesCount===1?'1 like':`${post.likesCount} likes`}</Text>
+                    <Text style={{fontSize:16,color:post.likedByMe?'#AB5039':'#7A8179'}}>{post.likedByMe?'♥':'♡'}</Text>
+                    <Text style={{fontSize:10,fontWeight:'800',color:post.likedByMe?'#AB5039':'#68736F'}}>{communityLikeBusyId===post.id?'…':post.likesCount===1?'1 like':`${post.likesCount} likes`}</Text>
                   </TouchableOpacity>
                   <TouchableOpacity onPress={() => void toggleCommunityComments(post.id)} style={{flexDirection:'row',alignItems:'center',gap:6,paddingVertical:4}}>
-                    <Text style={{fontSize:14,color:expandedCommentsPostId===post.id?'#C96E4F':'#7A8179'}}>▢</Text>
-                    <Text style={{fontSize:10,fontWeight:'800',color:expandedCommentsPostId===post.id?'#C96E4F':'#68736F'}}>{expandedCommentsPostId===post.id?'Hide comments':post.commentsCount===1?'1 comment':`${post.commentsCount} comments`}</Text>
+                    <Text style={{fontSize:14,color:expandedCommentsPostId===post.id?'#AB5039':'#7A8179'}}>▢</Text>
+                    <Text style={{fontSize:10,fontWeight:'800',color:expandedCommentsPostId===post.id?'#AB5039':'#68736F'}}>{expandedCommentsPostId===post.id?'Hide comments':post.commentsCount===1?'1 comment':`${post.commentsCount} comments`}</Text>
                   </TouchableOpacity>
                 </View>
                 {expandedCommentsPostId===post.id && <View style={{backgroundColor:'#F8F7F3',borderRadius:12,padding:11,marginTop:8}}>
-                  {communityCommentsLoading===post.id ? <ActivityIndicator color="#C96E4F" /> : (communityComments[post.id] || []).length===0 ? <Text style={{fontSize:10,color:'#7A8179',marginBottom:9}}>Be the first to leave a comment.</Text> : (communityComments[post.id] || []).map((comment) => <View key={comment.id} style={{marginBottom:10}}>
-                    <View style={{flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:8}}><Text style={{fontSize:10,fontWeight:'900',color:'#263B35',flex:1}}>{comment.authorName}</Text><Text style={{fontSize:8,color:'#898C85'}}>{new Date(comment.createdAt).toLocaleString()}</Text></View>
+                  {communityCommentsLoading===post.id ? <ActivityIndicator color="#AB5039" /> : (communityComments[post.id] || []).length===0 ? <Text style={{fontSize:10,color:'#7A8179',marginBottom:9}}>Be the first to leave a comment.</Text> : (communityComments[post.id] || []).map((comment) => <View key={comment.id} style={{marginBottom:10}}>
+                    <View style={{flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:8}}><Text style={{fontSize:10,fontWeight:'900',color:'#203F3D',flex:1}}>{comment.authorName}</Text><Text style={{fontSize:8,color:'#5E7069'}}>{new Date(comment.createdAt).toLocaleString()}</Text></View>
                     {editingCommunityCommentId===comment.id ? <>
                       <TextInput value={communityCommentEditDraft} onChangeText={setCommunityCommentEditDraft} multiline maxLength={1000} style={[s.input,{minHeight:65,textAlignVertical:'top',marginTop:5,marginBottom:5,fontSize:11}]} />
                       {!!communityEditError && <Text style={s.catalogueError}>{communityEditError}</Text>}
                       <View style={{flexDirection:'row',gap:8}}>
-                        <TouchableOpacity onPress={() => void saveCommunityComment(post.id,comment)} disabled={!communityCommentEditDraft.trim()||communityCommentEditBusy} style={{backgroundColor:'#263B35',borderRadius:8,paddingVertical:7,paddingHorizontal:11,opacity:!communityCommentEditDraft.trim()||communityCommentEditBusy?0.5:1}}><Text style={{fontSize:9,fontWeight:'900',color:'#FFF9F1'}}>{communityCommentEditBusy?'Saving…':'Save'}</Text></TouchableOpacity>
+                        <TouchableOpacity onPress={() => void saveCommunityComment(post.id,comment)} disabled={!communityCommentEditDraft.trim()||communityCommentEditBusy} style={{backgroundColor:'#203F3D',borderRadius:8,paddingVertical:7,paddingHorizontal:11,opacity:!communityCommentEditDraft.trim()||communityCommentEditBusy?0.5:1}}><Text style={{fontSize:9,fontWeight:'900',color:'#FFF9F1'}}>{communityCommentEditBusy?'Saving…':'Save'}</Text></TouchableOpacity>
                         <TouchableOpacity onPress={() => {setEditingCommunityCommentId(null);setCommunityCommentEditDraft('');setCommunityEditError('');}} style={{paddingVertical:7,paddingHorizontal:8}}><Text style={{fontSize:9,fontWeight:'800',color:'#8A7568'}}>Cancel</Text></TouchableOpacity>
                       </View>
                     </> : <>
-                      <Text style={{fontSize:11,lineHeight:16,color:comment.deletedAt?'#898C85':'#555A53',marginTop:3,fontStyle:comment.deletedAt?'italic':'normal'}}>{comment.deletedAt?'Comment deleted':comment.body}</Text>
-                      {!comment.deletedAt && new Date(comment.updatedAt).getTime() > new Date(comment.createdAt).getTime() + 1000 && <Text style={{fontSize:8,color:'#969991',marginTop:3}}>Edited · {new Date(comment.updatedAt).toLocaleString()}</Text>}
-                      {!comment.deletedAt && comment.authorId===session?.user?.id && <TouchableOpacity onPress={() => startEditingCommunityComment(comment)} style={{alignSelf:'flex-start',paddingVertical:5}}><Text style={{fontSize:9,fontWeight:'800',color:'#39758A'}}>Edit</Text></TouchableOpacity>}
-                      {!comment.deletedAt && (comment.authorId===session?.user?.id || post.authorId===session?.user?.id) && <TouchableOpacity onPress={() => setCommunityDeleteConfirmation({type:'comment',postId:post.id,commentId:comment.id})} style={{alignSelf:'flex-start',paddingVertical:5}}><Text style={{fontSize:9,fontWeight:'800',color:'#A45F48'}}>Delete</Text></TouchableOpacity>}
+                      <Text style={{fontSize:11,lineHeight:16,color:comment.deletedAt?'#5E7069':'#555A53',marginTop:3,fontStyle:comment.deletedAt?'italic':'normal'}}>{comment.deletedAt?'Comment deleted':comment.body}</Text>
+                      {!comment.deletedAt && new Date(comment.updatedAt).getTime() > new Date(comment.createdAt).getTime() + 1000 && <Text style={{fontSize:8,color:'#65766E',marginTop:3}}>Edited · {new Date(comment.updatedAt).toLocaleString()}</Text>}
+                      {!comment.deletedAt && comment.authorId===session?.user?.id && <TouchableOpacity onPress={() => startEditingCommunityComment(comment)} style={{alignSelf:'flex-start',paddingVertical:5}}><Text style={{fontSize:9,fontWeight:'800',color:'#326E73'}}>Edit</Text></TouchableOpacity>}
+                      {!comment.deletedAt && (comment.authorId===session?.user?.id || post.authorId===session?.user?.id) && <TouchableOpacity onPress={() => setCommunityDeleteConfirmation({type:'comment',postId:post.id,commentId:comment.id})} style={{alignSelf:'flex-start',paddingVertical:5}}><Text style={{fontSize:9,fontWeight:'800',color:'#A44D37'}}>Delete</Text></TouchableOpacity>}
                     </>}
                   </View>)}
                   <View style={{flexDirection:'row',alignItems:'center',gap:7,marginTop:4}}>
-                    <TextInput value={communityCommentDraft} onChangeText={setCommunityCommentDraft} placeholder="Write a comment…" placeholderTextColor="#969991" maxLength={1000} style={[s.input,{flex:1,minHeight:39,paddingVertical:9,marginBottom:0,fontSize:11}]} />
-                    <TouchableOpacity onPress={() => void submitCommunityComment(post.id)} disabled={!communityCommentDraft.trim() || communityCommentBusy} style={{backgroundColor:'#263B35',borderRadius:10,paddingHorizontal:12,paddingVertical:11,opacity:!communityCommentDraft.trim()||communityCommentBusy?0.5:1}}>
+                    <TextInput value={communityCommentDraft} onChangeText={setCommunityCommentDraft} placeholder="Write a comment…" placeholderTextColor="#65766E" maxLength={1000} style={[s.input,{flex:1,minHeight:39,paddingVertical:9,marginBottom:0,fontSize:11}]} />
+                    <TouchableOpacity onPress={() => void submitCommunityComment(post.id)} disabled={!communityCommentDraft.trim() || communityCommentBusy} style={{backgroundColor:'#203F3D',borderRadius:10,paddingHorizontal:12,paddingVertical:11,opacity:!communityCommentDraft.trim()||communityCommentBusy?0.5:1}}>
                       <Text style={{fontSize:10,fontWeight:'900',color:'#FFF9F1'}}>{communityCommentBusy?'…':'Send'}</Text>
                     </TouchableOpacity>
                   </View>
@@ -4973,26 +4973,26 @@ export default function App() {
               <Text style={s.sectionTitle}>Meet the explorers</Text>
               <Text style={s.sub}>Every great adventure starts with a little inspiration from someone else.</Text>
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{gap:11,paddingRight:8,marginTop:14}}>
-                <View style={{width:225,minHeight:176,backgroundColor:'#263B35',borderRadius:18,padding:17,justifyContent:'space-between'}}>
+                <View style={{width:225,minHeight:176,backgroundColor:'#203F3D',borderRadius:18,padding:17,justifyContent:'space-between'}}>
                   <View><Text style={{fontSize:25}}>🏆</Text><Text style={{color:'#E6B58F',fontSize:8,fontWeight:'900',letterSpacing:1.3,marginTop:12}}>COMMUNITY SPOTLIGHT</Text><Text style={{color:'#FFF9F1',fontSize:19,fontWeight:'900',marginTop:5}}>Top Travellers</Text><Text style={{color:'#E1EBE5',fontSize:10,lineHeight:15,marginTop:6}}>Meet the members whose adventures and stories are inspiring others.</Text></View>
-                  <Text style={{color:'#F2C477',fontSize:9,fontWeight:'900',letterSpacing:0.6,marginTop:12}}>CELEBRATE THE JOURNEY  ↗</Text>
+                  <Text style={{color:'#E8BA69',fontSize:9,fontWeight:'900',letterSpacing:0.6,marginTop:12}}>CELEBRATE THE JOURNEY  ↗</Text>
                 </View>
-                <View style={{width:225,minHeight:176,backgroundColor:'#F1E8DE',borderRadius:18,padding:17,justifyContent:'space-between'}}>
-                  <View><Text style={{fontSize:25}}>📍</Text><Text style={{color:'#A16B50',fontSize:8,fontWeight:'900',letterSpacing:1.3,marginTop:12}}>DISCOVER CLOSE TO HOME</Text><Text style={{color:'#263B35',fontSize:19,fontWeight:'900',marginTop:5}}>Local Legends</Text><Text style={{color:'#686C66',fontSize:10,lineHeight:15,marginTop:6}}>Find curious people uncovering remarkable places and experiences in their own backyard.</Text></View>
-                  <Text style={{color:'#A45F48',fontSize:9,fontWeight:'900',letterSpacing:0.6,marginTop:12}}>FIND A NEW PERSPECTIVE  ↗</Text>
+                <View style={{width:225,minHeight:176,backgroundColor:'#F1E5D6',borderRadius:18,padding:17,justifyContent:'space-between'}}>
+                  <View><Text style={{fontSize:25}}>📍</Text><Text style={{color:'#A16B50',fontSize:8,fontWeight:'900',letterSpacing:1.3,marginTop:12}}>DISCOVER CLOSE TO HOME</Text><Text style={{color:'#203F3D',fontSize:19,fontWeight:'900',marginTop:5}}>Local Legends</Text><Text style={{color:'#686C66',fontSize:10,lineHeight:15,marginTop:6}}>Find curious people uncovering remarkable places and experiences in their own backyard.</Text></View>
+                  <Text style={{color:'#A44D37',fontSize:9,fontWeight:'900',letterSpacing:0.6,marginTop:12}}>FIND A NEW PERSPECTIVE  ↗</Text>
                 </View>
                 <View style={{width:225,minHeight:176,backgroundColor:'#E7EEF0',borderRadius:18,padding:17,justifyContent:'space-between'}}>
-                  <View><Text style={{fontSize:25}}>🌍</Text><Text style={{color:'#39758A',fontSize:8,fontWeight:'900',letterSpacing:1.3,marginTop:12}}>FOLLOW YOUR CURIOSITY</Text><Text style={{color:'#263B35',fontSize:19,fontWeight:'900',marginTop:5}}>Globe Trotters</Text><Text style={{color:'#586A70',fontSize:10,lineHeight:15,marginTop:6}}>Connect with adventurous spirits sharing discoveries and journeys near and far.</Text></View>
-                  <Text style={{color:'#39758A',fontSize:9,fontWeight:'900',letterSpacing:0.6,marginTop:12}}>EXPLORE THE WORLD  ↗</Text>
+                  <View><Text style={{fontSize:25}}>🌍</Text><Text style={{color:'#326E73',fontSize:8,fontWeight:'900',letterSpacing:1.3,marginTop:12}}>FOLLOW YOUR CURIOSITY</Text><Text style={{color:'#203F3D',fontSize:19,fontWeight:'900',marginTop:5}}>Globe Trotters</Text><Text style={{color:'#586A70',fontSize:10,lineHeight:15,marginTop:6}}>Connect with adventurous spirits sharing discoveries and journeys near and far.</Text></View>
+                  <Text style={{color:'#326E73',fontSize:9,fontWeight:'900',letterSpacing:0.6,marginTop:12}}>EXPLORE THE WORLD  ↗</Text>
                 </View>
               </ScrollView>
             </View>
             <View style={{marginTop:24}}>
               <Text style={s.sectionTitle}>Discover the community</Text><Text style={s.sub}>Search public profiles, follow explorers and connect with people who share your curiosity.</Text>
             </View>
-            <TextInput style={[s.input, {marginBottom:14}]} value={communitySearch} onChangeText={setCommunitySearch} placeholder="Search by name or username" placeholderTextColor="#969991" autoCapitalize="none" />
+            <TextInput style={[s.input, {marginBottom:14}]} value={communitySearch} onChangeText={setCommunitySearch} placeholder="Search by name or username" placeholderTextColor="#65766E" autoCapitalize="none" />
             {!!communityError && <Text style={s.catalogueError}>{communityError}</Text>}
-            {communityLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Finding explorers…</Text></View> : explorers.length === 0 ? <View style={s.empty}><Text style={{fontSize:48, marginBottom:16}}>🌍</Text><Text style={s.emptyText}>{communitySearch.trim() ? 'No public explorers matched that search.' : 'No public explorers to show just yet. Invite a friend to make their profile public and find them here.'}</Text></View> : explorers.map((explorer) => <View key={explorer.id} style={s.activity}>
+            {communityLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#AB5039" /><Text style={s.sub}>Finding explorers…</Text></View> : explorers.length === 0 ? <View style={s.empty}><Text style={{fontSize:48, marginBottom:16}}>🌍</Text><Text style={s.emptyText}>{communitySearch.trim() ? 'No public explorers matched that search.' : 'No public explorers to show just yet. Invite a friend to make their profile public and find them here.'}</Text></View> : explorers.map((explorer) => <View key={explorer.id} style={s.activity}>
               {explorer.avatarUrl ? <Image source={{uri:explorer.avatarUrl}} style={s.activityIcon} /> : <View style={s.activityIcon}><Text style={{fontSize:25}}>✦</Text></View>}
               <TouchableOpacity style={{flex:1,paddingHorizontal:12}} onPress={() => { setViewedProfileId(explorer.id); setTab('Community'); }}><Text style={s.activityTitle}>{explorer.display_name || explorer.username || 'Explorer'}  ›</Text><Text style={s.sub}>{explorer.username ? '@' + explorer.username + ' · ' : ''}Public explorer</Text>{!!explorer.bio && <Text style={s.memoryListStory} numberOfLines={2}>{explorer.bio}</Text>}</TouchableOpacity>
               <TouchableOpacity style={explorer.following ? s.profileCancelButton : s.profileSaveButton} onPress={() => toggleFollow(explorer)} disabled={communityBusyId === explorer.id}><Text style={explorer.following ? s.profileCancelText : s.profileSaveText}>{communityBusyId === explorer.id ? '…' : explorer.following ? 'Following' : '＋ Follow'}</Text></TouchableOpacity>
@@ -5012,7 +5012,7 @@ export default function App() {
                   <TextInput style={s.profileInput} value={editProfileName} onChangeText={setEditProfileName} placeholder="Your display name" maxLength={40} />
                   <Text style={s.profileEditLabel}>YOUR UNIQUE USERNAME</Text>
                   <TextInput style={s.profileInput} value={editProfileUsername} onChangeText={(value) => setEditProfileUsername(value.toLowerCase().replace(/[^a-z0-9_.@]/g, ''))} placeholder="e.g. cityexplorer" autoCapitalize="none" autoCorrect={false} maxLength={21} />
-                  <Text style={{color:'#898C85',fontSize:9,lineHeight:14,marginTop:-5,marginBottom:8}}>Your @username helps friends find you for shared travel plans. Use 3–20 letters, numbers, dots or underscores.</Text>
+                  <Text style={{color:'#5E7069',fontSize:9,lineHeight:14,marginTop:-5,marginBottom:8}}>Your @username helps friends find you for shared travel plans. Use 3–20 letters, numbers, dots or underscores.</Text>
                   <Text style={s.profileEditLabel}>A LITTLE ABOUT YOU</Text>
                   <TextInput style={[s.profileInput, s.profileBioInput]} value={editProfileBio} onChangeText={setEditProfileBio} placeholder="A little about your adventures…" multiline maxLength={180} />
                   <View style={s.profileActions}>
@@ -5049,19 +5049,19 @@ export default function App() {
               <View style={s.profileSectionHeading}><View><Text style={s.sectionTitle}>My Community Posts</Text><Text style={s.sub}>Your stories and conversations, in chronological order.</Text></View><Text style={s.profileSectionCount}>{communityFeed.length} POSTS</Text></View>
               {renderSavedListError()}
               {renderFeedLinkError()}
-              {feedLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading your posts…</Text></View> : feedError ? <Text style={s.catalogueError}>{feedError}</Text> : communityFeed.length === 0 ? <View style={s.profileEmptyCard}><Text style={s.profileEmptyIcon}>✦</Text><Text style={s.profileEmptyTitle}>Your posts will live here</Text><Text style={s.profileCopy}>When you share something with the Community, you'll be able to manage it and follow the conversation here.</Text></View> : communityFeed.map((post) => <View key={post.id} style={[s.profileCard,{padding:13,borderWidth:communityTargetPostId===post.id?2:1,borderColor:communityTargetPostId===post.id?'#C96E4F':'#EAE6DE'}]}>
-                <View style={{flexDirection:'row',justifyContent:'flex-end',gap:14,marginBottom:4}}><TouchableOpacity onPress={() => startEditingCommunityPost(post)} style={{paddingVertical:3,paddingHorizontal:5}}><Text style={{fontSize:9,fontWeight:'800',color:'#39758A'}}>Edit post</Text></TouchableOpacity><TouchableOpacity onPress={() => setCommunityDeleteConfirmation({type:'post',post})} style={{paddingVertical:3,paddingHorizontal:5}}><Text style={{fontSize:9,fontWeight:'800',color:'#A45F48'}}>Delete post</Text></TouchableOpacity></View>
+              {feedLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#AB5039" /><Text style={s.sub}>Loading your posts…</Text></View> : feedError ? <Text style={s.catalogueError}>{feedError}</Text> : communityFeed.length === 0 ? <View style={s.profileEmptyCard}><Text style={s.profileEmptyIcon}>✦</Text><Text style={s.profileEmptyTitle}>Your posts will live here</Text><Text style={s.profileCopy}>When you share something with the Community, you'll be able to manage it and follow the conversation here.</Text></View> : communityFeed.map((post) => <View key={post.id} style={[s.profileCard,{padding:13,borderWidth:communityTargetPostId===post.id?2:1,borderColor:communityTargetPostId===post.id?'#AB5039':'#DCE2D7'}]}>
+                <View style={{flexDirection:'row',justifyContent:'flex-end',gap:14,marginBottom:4}}><TouchableOpacity onPress={() => startEditingCommunityPost(post)} style={{paddingVertical:3,paddingHorizontal:5}}><Text style={{fontSize:9,fontWeight:'800',color:'#326E73'}}>Edit post</Text></TouchableOpacity><TouchableOpacity onPress={() => setCommunityDeleteConfirmation({type:'post',post})} style={{paddingVertical:3,paddingHorizontal:5}}><Text style={{fontSize:9,fontWeight:'800',color:'#A44D37'}}>Delete post</Text></TouchableOpacity></View>
                 <View style={{flexDirection:'row',alignItems:'center',gap:9,marginBottom:10}}>{post.avatarUrl ? <Image source={{uri:post.avatarUrl}} style={s.activityIcon} /> : <View style={s.activityIcon}><Text style={{fontSize:22}}>✦</Text></View>}<View style={{flex:1}}><Text style={s.activityTitle}>{post.authorName}</Text><Text style={s.profileEmail}>{new Date(post.createdAt).toLocaleString()} · {post.visibility==='private'?'Only me':post.visibility==='followers'?'Followers':'Public'}</Text></View></View>
-                <View style={{flexDirection:'row',gap:12,alignItems:'flex-start'}}>{post.imageUrl ? <Image source={{uri:post.imageUrl}} style={{width:76,height:76,borderRadius:11,backgroundColor:'#EEEAE3'}} /> : <View style={{width:76,height:76,borderRadius:11,backgroundColor:'#EAF0EB',alignItems:'center',justifyContent:'center'}}><Text style={{fontSize:28}}>{post.postType==='upcoming_adventure'?'🧭':post.postType==='completed_experience'?'✦':post.postType==='recommendation'?'📍':post.postType==='discovery'?'🔎':post.postType==='inspired_by'?'✨':'🌍'}</Text></View>}<View style={{flex:1}}><Text style={s.tag}>{post.isPersonalQuest?'PERSONAL SIDE QUEST':post.postType==='completed_experience'?"I'VE DONE THIS":post.postType==='upcoming_adventure'?'ON MY LIST':post.postType==='discovery'?'MY DISCOVERY':post.postType==='recommendation'?'RECOMMENDATION':post.postType==='inspired_by'?'INSPIRED BY':'MY ADVENTURE'}</Text>
-                  {editingCommunityPostId===post.id ? <><TextInput value={communityPostEditTitle} onChangeText={setCommunityPostEditTitle} placeholder="Post title (optional)" maxLength={100} style={[s.input,{marginTop:7,fontSize:11}]} /><TextInput value={communityPostEditBody} onChangeText={setCommunityPostEditBody} placeholder="Share your story…" multiline maxLength={3000} style={[s.input,{minHeight:90,textAlignVertical:'top',marginTop:7,fontSize:11}]} />{!!communityEditError && <Text style={s.catalogueError}>{communityEditError}</Text>}<View style={{flexDirection:'row',gap:8,marginTop:8}}><TouchableOpacity onPress={() => void saveCommunityPost(post)} disabled={!communityPostEditBody.trim()||communityPostEditBusy} style={{backgroundColor:'#263B35',borderRadius:9,paddingVertical:8,paddingHorizontal:12}}><Text style={{fontSize:9,fontWeight:'900',color:'#FFF9F1'}}>{communityPostEditBusy?'Saving…':'Save'}</Text></TouchableOpacity><TouchableOpacity onPress={() => {setEditingCommunityPostId(null);setCommunityEditError('');}}><Text style={{fontSize:9,fontWeight:'800',color:'#8A7568',padding:8}}>Cancel</Text></TouchableOpacity></View></> : <>{!!post.title && <Text style={s.activityTitle}>{post.title}</Text>}<Text style={{color:'#555A53',fontSize:11,lineHeight:17,marginTop:5}}>{post.body}</Text></>}
+                <View style={{flexDirection:'row',gap:12,alignItems:'flex-start'}}>{post.imageUrl ? <Image source={{uri:post.imageUrl}} style={{width:76,height:76,borderRadius:11,backgroundColor:'#E1E4DB'}} /> : <View style={{width:76,height:76,borderRadius:11,backgroundColor:'#EAF0EB',alignItems:'center',justifyContent:'center'}}><Text style={{fontSize:28}}>{post.postType==='upcoming_adventure'?'🧭':post.postType==='completed_experience'?'✦':post.postType==='recommendation'?'📍':post.postType==='discovery'?'🔎':post.postType==='inspired_by'?'✨':'🌍'}</Text></View>}<View style={{flex:1}}><Text style={s.tag}>{post.isPersonalQuest?'PERSONAL SIDE QUEST':post.postType==='completed_experience'?"I'VE DONE THIS":post.postType==='upcoming_adventure'?'ON MY LIST':post.postType==='discovery'?'MY DISCOVERY':post.postType==='recommendation'?'RECOMMENDATION':post.postType==='inspired_by'?'INSPIRED BY':'MY ADVENTURE'}</Text>
+                  {editingCommunityPostId===post.id ? <><TextInput value={communityPostEditTitle} onChangeText={setCommunityPostEditTitle} placeholder="Post title (optional)" maxLength={100} style={[s.input,{marginTop:7,fontSize:11}]} /><TextInput value={communityPostEditBody} onChangeText={setCommunityPostEditBody} placeholder="Share your story…" multiline maxLength={3000} style={[s.input,{minHeight:90,textAlignVertical:'top',marginTop:7,fontSize:11}]} />{!!communityEditError && <Text style={s.catalogueError}>{communityEditError}</Text>}<View style={{flexDirection:'row',gap:8,marginTop:8}}><TouchableOpacity onPress={() => void saveCommunityPost(post)} disabled={!communityPostEditBody.trim()||communityPostEditBusy} style={{backgroundColor:'#203F3D',borderRadius:9,paddingVertical:8,paddingHorizontal:12}}><Text style={{fontSize:9,fontWeight:'900',color:'#FFF9F1'}}>{communityPostEditBusy?'Saving…':'Save'}</Text></TouchableOpacity><TouchableOpacity onPress={() => {setEditingCommunityPostId(null);setCommunityEditError('');}}><Text style={{fontSize:9,fontWeight:'800',color:'#8A7568',padding:8}}>Cancel</Text></TouchableOpacity></View></> : <>{!!post.title && <Text style={s.activityTitle}>{post.title}</Text>}<Text style={{color:'#555A53',fontSize:11,lineHeight:17,marginTop:5}}>{post.body}</Text></>}
                 </View></View>
                 {renderLinkedCatalogueExperience(post)}
-                <View style={{flexDirection:'row',alignItems:'center',gap:18,borderTopWidth:1,borderTopColor:'#F0EDE7',marginTop:13,paddingTop:10}}>
-                  <TouchableOpacity onPress={() => void toggleCommunityPostLike(post)} disabled={communityLikeBusyId===post.id} style={{flexDirection:'row',alignItems:'center',gap:6,paddingVertical:4}}><Text style={{fontSize:16,color:post.likedByMe?'#C96E4F':'#7A8179'}}>{post.likedByMe?'♥':'♡'}</Text><Text style={{fontSize:10,fontWeight:'800',color:post.likedByMe?'#C96E4F':'#68736F'}}>{communityLikeBusyId===post.id?'…':post.likesCount===1?'1 like':post.likesCount+' likes'}</Text></TouchableOpacity>
-                  <TouchableOpacity onPress={() => void toggleCommunityComments(post.id)} style={{flexDirection:'row',alignItems:'center',gap:6,paddingVertical:4}}><Text style={{fontSize:14,color:expandedCommentsPostId===post.id?'#C96E4F':'#7A8179'}}>▢</Text><Text style={{fontSize:10,fontWeight:'800',color:expandedCommentsPostId===post.id?'#C96E4F':'#68736F'}}>{expandedCommentsPostId===post.id?'Hide comments':post.commentsCount===1?'1 comment':post.commentsCount+' comments'}</Text></TouchableOpacity>
+                <View style={{flexDirection:'row',alignItems:'center',gap:18,borderTopWidth:1,borderTopColor:'#E4E6DE',marginTop:13,paddingTop:10}}>
+                  <TouchableOpacity onPress={() => void toggleCommunityPostLike(post)} disabled={communityLikeBusyId===post.id} style={{flexDirection:'row',alignItems:'center',gap:6,paddingVertical:4}}><Text style={{fontSize:16,color:post.likedByMe?'#AB5039':'#7A8179'}}>{post.likedByMe?'♥':'♡'}</Text><Text style={{fontSize:10,fontWeight:'800',color:post.likedByMe?'#AB5039':'#68736F'}}>{communityLikeBusyId===post.id?'…':post.likesCount===1?'1 like':post.likesCount+' likes'}</Text></TouchableOpacity>
+                  <TouchableOpacity onPress={() => void toggleCommunityComments(post.id)} style={{flexDirection:'row',alignItems:'center',gap:6,paddingVertical:4}}><Text style={{fontSize:14,color:expandedCommentsPostId===post.id?'#AB5039':'#7A8179'}}>▢</Text><Text style={{fontSize:10,fontWeight:'800',color:expandedCommentsPostId===post.id?'#AB5039':'#68736F'}}>{expandedCommentsPostId===post.id?'Hide comments':post.commentsCount===1?'1 comment':post.commentsCount+' comments'}</Text></TouchableOpacity>
                 </View>
-                {expandedCommentsPostId===post.id && <View style={{backgroundColor:'#F8F7F3',borderRadius:12,padding:11,marginTop:8}}>{communityCommentsLoading===post.id ? <ActivityIndicator color="#C96E4F" /> : (communityComments[post.id]||[]).length===0 ? <Text style={{fontSize:10,color:'#7A8179',marginBottom:9}}>Be the first to leave a comment.</Text> : (communityComments[post.id]||[]).map((comment)=><View key={comment.id} style={{marginBottom:10}}><View style={{flexDirection:'row',justifyContent:'space-between',gap:8}}><Text style={{fontSize:10,fontWeight:'900',color:'#263B35',flex:1}}>{comment.authorName}</Text><Text style={{fontSize:8,color:'#898C85'}}>{new Date(comment.createdAt).toLocaleString()}</Text></View>{editingCommunityCommentId===comment.id ? <><TextInput value={communityCommentEditDraft} onChangeText={setCommunityCommentEditDraft} multiline maxLength={1000} style={[s.input,{minHeight:65,textAlignVertical:'top',marginTop:5,marginBottom:5,fontSize:11}]} />{!!communityEditError && <Text style={s.catalogueError}>{communityEditError}</Text>}<View style={{flexDirection:'row',gap:8}}><TouchableOpacity onPress={() => void saveCommunityComment(post.id,comment)} disabled={!communityCommentEditDraft.trim()||communityCommentEditBusy} style={{backgroundColor:'#263B35',borderRadius:8,paddingVertical:7,paddingHorizontal:11,opacity:!communityCommentEditDraft.trim()||communityCommentEditBusy?0.5:1}}><Text style={{fontSize:9,fontWeight:'900',color:'#FFF9F1'}}>{communityCommentEditBusy?'Saving…':'Save'}</Text></TouchableOpacity><TouchableOpacity onPress={() => {setEditingCommunityCommentId(null);setCommunityCommentEditDraft('');setCommunityEditError('');}} style={{paddingVertical:7,paddingHorizontal:8}}><Text style={{fontSize:9,fontWeight:'800',color:'#8A7568'}}>Cancel</Text></TouchableOpacity></View></> : <><Text style={{fontSize:11,lineHeight:16,color:comment.deletedAt?'#898C85':'#555A53',marginTop:3,fontStyle:comment.deletedAt?'italic':'normal'}}>{comment.deletedAt?'Comment deleted':comment.body}</Text>{!comment.deletedAt && new Date(comment.updatedAt).getTime()>new Date(comment.createdAt).getTime()+1000 && <Text style={{fontSize:8,color:'#969991',marginTop:3}}>Edited · {new Date(comment.updatedAt).toLocaleString()}</Text>}</>}{!comment.deletedAt && <View style={{flexDirection:'row',gap:12}}>{comment.authorId===session?.user?.id && <TouchableOpacity onPress={() => startEditingCommunityComment(comment)}><Text style={{fontSize:9,fontWeight:'800',color:'#39758A',paddingVertical:5}}>Edit</Text></TouchableOpacity>}{(comment.authorId===session?.user?.id || post.authorId===session?.user?.id) && <TouchableOpacity onPress={() => setCommunityDeleteConfirmation({type:'comment',postId:post.id,commentId:comment.id})}><Text style={{fontSize:9,fontWeight:'800',color:'#A45F48',paddingVertical:5}}>Delete</Text></TouchableOpacity>}</View>}</View>)}
-                  <View style={{flexDirection:'row',alignItems:'center',gap:7,marginTop:4}}><TextInput value={communityCommentDraft} onChangeText={setCommunityCommentDraft} placeholder="Write a comment…" maxLength={1000} style={[s.input,{flex:1,minHeight:39,paddingVertical:9,marginBottom:0,fontSize:11}]} /><TouchableOpacity onPress={() => void submitCommunityComment(post.id)} disabled={!communityCommentDraft.trim()||communityCommentBusy} style={{backgroundColor:'#263B35',borderRadius:10,paddingHorizontal:12,paddingVertical:11}}><Text style={{fontSize:10,fontWeight:'900',color:'#FFF9F1'}}>{communityCommentBusy?'…':'Send'}</Text></TouchableOpacity></View>
+                {expandedCommentsPostId===post.id && <View style={{backgroundColor:'#F8F7F3',borderRadius:12,padding:11,marginTop:8}}>{communityCommentsLoading===post.id ? <ActivityIndicator color="#AB5039" /> : (communityComments[post.id]||[]).length===0 ? <Text style={{fontSize:10,color:'#7A8179',marginBottom:9}}>Be the first to leave a comment.</Text> : (communityComments[post.id]||[]).map((comment)=><View key={comment.id} style={{marginBottom:10}}><View style={{flexDirection:'row',justifyContent:'space-between',gap:8}}><Text style={{fontSize:10,fontWeight:'900',color:'#203F3D',flex:1}}>{comment.authorName}</Text><Text style={{fontSize:8,color:'#5E7069'}}>{new Date(comment.createdAt).toLocaleString()}</Text></View>{editingCommunityCommentId===comment.id ? <><TextInput value={communityCommentEditDraft} onChangeText={setCommunityCommentEditDraft} multiline maxLength={1000} style={[s.input,{minHeight:65,textAlignVertical:'top',marginTop:5,marginBottom:5,fontSize:11}]} />{!!communityEditError && <Text style={s.catalogueError}>{communityEditError}</Text>}<View style={{flexDirection:'row',gap:8}}><TouchableOpacity onPress={() => void saveCommunityComment(post.id,comment)} disabled={!communityCommentEditDraft.trim()||communityCommentEditBusy} style={{backgroundColor:'#203F3D',borderRadius:8,paddingVertical:7,paddingHorizontal:11,opacity:!communityCommentEditDraft.trim()||communityCommentEditBusy?0.5:1}}><Text style={{fontSize:9,fontWeight:'900',color:'#FFF9F1'}}>{communityCommentEditBusy?'Saving…':'Save'}</Text></TouchableOpacity><TouchableOpacity onPress={() => {setEditingCommunityCommentId(null);setCommunityCommentEditDraft('');setCommunityEditError('');}} style={{paddingVertical:7,paddingHorizontal:8}}><Text style={{fontSize:9,fontWeight:'800',color:'#8A7568'}}>Cancel</Text></TouchableOpacity></View></> : <><Text style={{fontSize:11,lineHeight:16,color:comment.deletedAt?'#5E7069':'#555A53',marginTop:3,fontStyle:comment.deletedAt?'italic':'normal'}}>{comment.deletedAt?'Comment deleted':comment.body}</Text>{!comment.deletedAt && new Date(comment.updatedAt).getTime()>new Date(comment.createdAt).getTime()+1000 && <Text style={{fontSize:8,color:'#65766E',marginTop:3}}>Edited · {new Date(comment.updatedAt).toLocaleString()}</Text>}</>}{!comment.deletedAt && <View style={{flexDirection:'row',gap:12}}>{comment.authorId===session?.user?.id && <TouchableOpacity onPress={() => startEditingCommunityComment(comment)}><Text style={{fontSize:9,fontWeight:'800',color:'#326E73',paddingVertical:5}}>Edit</Text></TouchableOpacity>}{(comment.authorId===session?.user?.id || post.authorId===session?.user?.id) && <TouchableOpacity onPress={() => setCommunityDeleteConfirmation({type:'comment',postId:post.id,commentId:comment.id})}><Text style={{fontSize:9,fontWeight:'800',color:'#A44D37',paddingVertical:5}}>Delete</Text></TouchableOpacity>}</View>}</View>)}
+                  <View style={{flexDirection:'row',alignItems:'center',gap:7,marginTop:4}}><TextInput value={communityCommentDraft} onChangeText={setCommunityCommentDraft} placeholder="Write a comment…" maxLength={1000} style={[s.input,{flex:1,minHeight:39,paddingVertical:9,marginBottom:0,fontSize:11}]} /><TouchableOpacity onPress={() => void submitCommunityComment(post.id)} disabled={!communityCommentDraft.trim()||communityCommentBusy} style={{backgroundColor:'#203F3D',borderRadius:10,paddingHorizontal:12,paddingVertical:11}}><Text style={{fontSize:10,fontWeight:'900',color:'#FFF9F1'}}>{communityCommentBusy?'…':'Send'}</Text></TouchableOpacity></View>
                 </View>}
               </View>)}
             </View>
@@ -5188,7 +5188,7 @@ export default function App() {
               {!!travelPlanInvitationMessage && <Text style={[s.profileMessage,{marginBottom:14,textAlign:'left'}]}>{travelPlanInvitationMessage}</Text>}
               {pendingPlanInvitations.length > 0 && <View style={[s.travelPlanForm,{marginBottom:16}]}>
                 <Text style={s.sectionTitle}>Travel Plan invitations</Text><Text style={s.sub}>You’ve been invited to collaborate on these trips.</Text>
-                {pendingPlanInvitations.map((invitation) => <View key={invitation.id} style={{padding:12,marginTop:8,borderRadius:12,borderWidth:focusedPlanInvitationId===invitation.id?2:1,borderColor:focusedPlanInvitationId===invitation.id?'#39758A':'#EEEAE2',backgroundColor:focusedPlanInvitationId===invitation.id?'#F0F6F5':'transparent'}}><Text style={s.travelPlanCardTitle}>{invitation.plan_name}</Text><Text style={s.travelPlanCardDestination}>⌖ {invitation.destination_name}</Text><View style={{flexDirection:'row',alignItems:'center',gap:10,marginTop:10,flexWrap:'wrap'}}><TouchableOpacity style={[s.profileSaveButton,{alignSelf:'flex-start',marginTop:0}]} onPress={() => acceptTravelPlanInvitation(invitation.id)} disabled={acceptingPlanInvitation===invitation.id}><Text style={s.profileSaveText}>{acceptingPlanInvitation===invitation.id?'Working…':'Accept invitation'}</Text></TouchableOpacity><TouchableOpacity onPress={() => declineTravelPlanInvitation(invitation.id)} disabled={acceptingPlanInvitation===invitation.id} style={{paddingVertical:9,paddingHorizontal:12}}><Text style={{fontSize:11,color:'#A45F48',fontWeight:'800'}}>Decline</Text></TouchableOpacity></View></View>)}
+                {pendingPlanInvitations.map((invitation) => <View key={invitation.id} style={{padding:12,marginTop:8,borderRadius:12,borderWidth:focusedPlanInvitationId===invitation.id?2:1,borderColor:focusedPlanInvitationId===invitation.id?'#326E73':'#EEEAE2',backgroundColor:focusedPlanInvitationId===invitation.id?'#F0F6F5':'transparent'}}><Text style={s.travelPlanCardTitle}>{invitation.plan_name}</Text><Text style={s.travelPlanCardDestination}>⌖ {invitation.destination_name}</Text><View style={{flexDirection:'row',alignItems:'center',gap:10,marginTop:10,flexWrap:'wrap'}}><TouchableOpacity style={[s.profileSaveButton,{alignSelf:'flex-start',marginTop:0}]} onPress={() => acceptTravelPlanInvitation(invitation.id)} disabled={acceptingPlanInvitation===invitation.id}><Text style={s.profileSaveText}>{acceptingPlanInvitation===invitation.id?'Working…':'Accept invitation'}</Text></TouchableOpacity><TouchableOpacity onPress={() => declineTravelPlanInvitation(invitation.id)} disabled={acceptingPlanInvitation===invitation.id} style={{paddingVertical:9,paddingHorizontal:12}}><Text style={{fontSize:11,color:'#A44D37',fontWeight:'800'}}>Decline</Text></TouchableOpacity></View></View>)}
               </View>}
               {activeTravelPlan ? <View>
                 <TouchableOpacity style={s.travelPlanBack} onPress={() => { setActiveTravelPlan(null); setShowPlanIdeas(false); setTravelPlansError(''); }}><Text style={s.travelPlanBackText}>‹  All travel plans</Text></TouchableOpacity>
@@ -5197,18 +5197,18 @@ export default function App() {
                   <Text style={s.travelPlanDetailTitle}>{activeTravelPlan.name}</Text>
                   <Text style={s.travelPlanCardDestination}>⌖  {activeTravelPlan.destination_name}{activeTravelPlan.destination_country ? ', ' + activeTravelPlan.destination_country : ''}</Text>
                   <Text style={s.travelPlanDetailSub}>{travelPlanAreas.length} neighbourhoods · {travelPlanItems.length} experiences</Text>
-                  {activeTravelPlan.owner_id === session?.user?.id && <TouchableOpacity onPress={() => { setShowManageTravelGroup((value) => !value); setTravelPlanInviteMessage(''); }} style={{alignSelf:'flex-start',marginTop:14,paddingVertical:9,paddingHorizontal:12,backgroundColor:'#E8F0EF',borderRadius:9}}><Text style={{fontSize:11,color:'#174B65',fontWeight:'900'}}>{showManageTravelGroup ? 'Close travel group' : '＋ Manage Travel Group'}</Text></TouchableOpacity>}
+                  {activeTravelPlan.owner_id === session?.user?.id && <TouchableOpacity onPress={() => { setShowManageTravelGroup((value) => !value); setTravelPlanInviteMessage(''); }} style={{alignSelf:'flex-start',marginTop:14,paddingVertical:9,paddingHorizontal:12,backgroundColor:'#E8F0EF',borderRadius:9}}><Text style={{fontSize:11,color:'#174C54',fontWeight:'900'}}>{showManageTravelGroup ? 'Close travel group' : '＋ Manage Travel Group'}</Text></TouchableOpacity>}
                   {showManageTravelGroup && activeTravelPlan.owner_id === session?.user?.id && <View style={{marginTop:12,padding:13,backgroundColor:'#FFFFFF',borderRadius:13,borderWidth:1,borderColor:'#E8E1D6'}}>
-                    <Text style={{fontSize:13,fontWeight:'900',color:'#263238'}}>Invite an explorer</Text><Text style={s.sub}>Enter their Scratch the City username. They’ll receive an invitation in their Travel Plans. For now, invitations are available to explorers with a public profile.</Text>
+                    <Text style={{fontSize:13,fontWeight:'900',color:'#203835'}}>Invite an explorer</Text><Text style={s.sub}>Enter their Scratch the City username. They’ll receive an invitation in their Travel Plans. For now, invitations are available to explorers with a public profile.</Text>
                     <TextInput style={[s.input,{marginTop:10}]} value={travelPlanInviteUsername} onChangeText={setTravelPlanInviteUsername} placeholder="Username (without @)" autoCapitalize="none" autoCorrect={false} />
                     <TouchableOpacity style={[s.profileSaveButton,{alignSelf:'flex-start'},sendingPlanInvitation&&s.disabled]} onPress={sendTravelPlanInvitation} disabled={sendingPlanInvitation||!travelPlanInviteUsername.trim()}><Text style={s.profileSaveText}>{sendingPlanInvitation?'Sending…':'Send invitation'}</Text></TouchableOpacity>
                     {!!travelPlanInviteMessage && <Text style={travelPlanInviteMessage.startsWith('Invitation sent')?s.profileMessage:s.catalogueError}>{travelPlanInviteMessage}</Text>}
                   </View>}
                   {activeTravelPlan.owner_id === session?.user?.id && <TouchableOpacity disabled={deletingTravelPlan} onPress={confirmDeleteTravelPlan} style={{alignSelf:'flex-start',marginTop:16,paddingVertical:9,paddingHorizontal:12,borderWidth:1,borderColor:'#D9B8AA',borderRadius:9,opacity:deletingTravelPlan?0.55:1}}>
-                    <Text style={{fontSize:11,color:'#A45F48',fontWeight:'900'}}>{deletingTravelPlan ? 'Deleting…' : 'Delete Travel Plan'}</Text>
+                    <Text style={{fontSize:11,color:'#A44D37',fontWeight:'900'}}>{deletingTravelPlan ? 'Deleting…' : 'Delete Travel Plan'}</Text>
                   </TouchableOpacity>}
                 </View>
-                {travelPlanDetailLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Opening your plan…</Text></View> : <>
+                {travelPlanDetailLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#AB5039" /><Text style={s.sub}>Opening your plan…</Text></View> : <>
                   <Text style={s.travelPlanSectionTitle}>Your neighbourhoods</Text>
                   <Text style={s.sub}>Group experiences by the areas you want to explore. You can add ideas from My Ideas to each one.</Text>
                   {travelPlanAreas.map((area) => {
@@ -5221,12 +5221,12 @@ export default function App() {
                         <Text style={s.travelPlanAreaCount}>{travelPlanItems.filter((item) => item.area_id === area.id).length} experiences · {collapsedTravelPlanAreas.includes(area.id) ? 'Tap to expand' : 'Tap name to collapse'}</Text>
                       </View>
                       {editingAreaId === area.id ? <View style={{alignItems:'flex-end',gap:7}}>
-                        <TouchableOpacity disabled={!editingAreaName.trim() || savingAreaName} onPress={() => void saveTravelPlanAreaName(area.id)}><Text style={{fontSize:10,color:'#39758A',fontWeight:'900'}}>{savingAreaName ? 'Saving…' : 'Save'}</Text></TouchableOpacity>
-                        <TouchableOpacity onPress={() => {setEditingAreaId(null);setEditingAreaName('');}}><Text style={{fontSize:10,color:'#A45F48',fontWeight:'800'}}>Cancel</Text></TouchableOpacity>
+                        <TouchableOpacity disabled={!editingAreaName.trim() || savingAreaName} onPress={() => void saveTravelPlanAreaName(area.id)}><Text style={{fontSize:10,color:'#326E73',fontWeight:'900'}}>{savingAreaName ? 'Saving…' : 'Save'}</Text></TouchableOpacity>
+                        <TouchableOpacity onPress={() => {setEditingAreaId(null);setEditingAreaName('');}}><Text style={{fontSize:10,color:'#A44D37',fontWeight:'800'}}>Cancel</Text></TouchableOpacity>
                       </View> : <View style={{alignItems:'flex-end',gap:7}}>
                         <Text style={s.travelPlanAreaPin}>⌖</Text>
-                        <TouchableOpacity onPress={() => {setEditingAreaId(area.id);setEditingAreaName(area.name);setTravelPlansError('');}}><Text style={{fontSize:10,color:'#39758A',fontWeight:'900'}}>Rename</Text></TouchableOpacity>
-                        <TouchableOpacity onPress={() => void removeTravelPlanArea(area.id)}><Text style={{fontSize:10,color:'#A45F48',fontWeight:'900'}}>Remove</Text></TouchableOpacity>
+                        <TouchableOpacity onPress={() => {setEditingAreaId(area.id);setEditingAreaName(area.name);setTravelPlansError('');}}><Text style={{fontSize:10,color:'#326E73',fontWeight:'900'}}>Rename</Text></TouchableOpacity>
+                        <TouchableOpacity onPress={() => void removeTravelPlanArea(area.id)}><Text style={{fontSize:10,color:'#A44D37',fontWeight:'900'}}>Remove</Text></TouchableOpacity>
                       </View>}
                     </View>
                     {!collapsedTravelPlanAreas.includes(area.id) && <>
@@ -5235,13 +5235,13 @@ export default function App() {
                       const firstWeekday = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth(), 1).getDay();
                       const daysInMonth = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() + 1, 0).getDate();
                       const calendarCells = [...Array(firstWeekday).fill(null), ...Array.from({ length: daysInMonth }, (_, index) => index + 1)];
-                      return activity ? <View key={item.id} style={{paddingVertical:12,borderBottomWidth:1,borderBottomColor:'#F0EDE7'}}>
+                      return activity ? <View key={item.id} style={{paddingVertical:12,borderBottomWidth:1,borderBottomColor:'#E4E6DE'}}>
                         <View style={{flexDirection:'row',alignItems:'center',gap:8}}>
                           <View style={{flex:1}}>
                             <Text style={s.travelPlanLinkedTitle}>{activity.title}</Text>
                             <Text style={s.sub}>{activity.cityName} · {activity.country}</Text>
                           </View>
-                          {activeTravelPlan.owner_id === session?.user?.id && <TouchableOpacity onPress={() => confirmRemoveTravelPlanItem(item.id, activity.title)} style={{padding:7}}><Text style={{fontSize:11,color:'#A45F48',fontWeight:'900'}}>Remove</Text></TouchableOpacity>}<Text style={s.travelPlanLinkedCheck}>✓</Text>
+                          {activeTravelPlan.owner_id === session?.user?.id && <TouchableOpacity onPress={() => confirmRemoveTravelPlanItem(item.id, activity.title)} style={{padding:7}}><Text style={{fontSize:11,color:'#A44D37',fontWeight:'900'}}>Remove</Text></TouchableOpacity>}<Text style={s.travelPlanLinkedCheck}>✓</Text>
                         </View>
                         <View style={{marginTop:9,flexDirection:'row',alignItems:'center',gap:8,flexWrap:'wrap'}}>
                           <TouchableOpacity onPress={() => {
@@ -5249,13 +5249,13 @@ export default function App() {
                             const hour24 = match ? Number(match[1]) : 9;
                             setTimePicker({itemId:item.id,hour:hour24%12||12,minute:match?Number(match[2]):0,period:hour24>=12?'PM':'AM'});
                             setDayTimePickerItemId(null);
-                          }} style={{paddingVertical:9,paddingHorizontal:12,backgroundColor:item.planned_time?'#E7F0EF':'#F7F5ED',borderRadius:9,borderWidth:1,borderColor:'#E8E1D6'}}>
-                            <Text style={{fontSize:11,color:'#39758A',fontWeight:'800'}}>{item.planned_time ? (() => { const [h,m]=item.planned_time!.slice(0,5).split(':').map(Number); return `${h%12||12}:${String(m).padStart(2,'0')} ${h>=12?'PM':'AM'}`; })() : '＋ Add time'}</Text>
+                          }} style={{paddingVertical:9,paddingHorizontal:12,backgroundColor:item.planned_time?'#E7F0EF':'#F8F5EF',borderRadius:9,borderWidth:1,borderColor:'#E8E1D6'}}>
+                            <Text style={{fontSize:11,color:'#326E73',fontWeight:'800'}}>{item.planned_time ? (() => { const [h,m]=item.planned_time!.slice(0,5).split(':').map(Number); return `${h%12||12}:${String(m).padStart(2,'0')} ${h>=12?'PM':'AM'}`; })() : '＋ Add time'}</Text>
                           </TouchableOpacity>
-                          {item.planned_time && <TouchableOpacity onPress={() => {void supabase?.from('travel_plan_activities').update({planned_time:null}).eq('id',item.id).eq('plan_id',activeTravelPlan.id).then(({error})=>{if(error)setTravelPlansError(error.message);else setTravelPlanItems((items)=>items.map((entry)=>entry.id===item.id?{...entry,planned_time:null}:entry));});}}><Text style={{fontSize:10,color:'#A45F48',fontWeight:'800'}}>Clear time</Text></TouchableOpacity>}
+                          {item.planned_time && <TouchableOpacity onPress={() => {void supabase?.from('travel_plan_activities').update({planned_time:null}).eq('id',item.id).eq('plan_id',activeTravelPlan.id).then(({error})=>{if(error)setTravelPlansError(error.message);else setTravelPlanItems((items)=>items.map((entry)=>entry.id===item.id?{...entry,planned_time:null}:entry));});}}><Text style={{fontSize:10,color:'#A44D37',fontWeight:'800'}}>Clear time</Text></TouchableOpacity>}
                         </View>
-                        {timePicker?.itemId === item.id && dayTimePickerItemId !== item.id && <View style={{marginTop:10,padding:12,backgroundColor:'#F7F5ED',borderRadius:13,borderWidth:1,borderColor:'#E8E1D6'}}>
-                          <Text style={{fontSize:11,fontWeight:'900',color:'#263238',marginBottom:8}}>Choose a time</Text>
+                        {timePicker?.itemId === item.id && dayTimePickerItemId !== item.id && <View style={{marginTop:10,padding:12,backgroundColor:'#F8F5EF',borderRadius:13,borderWidth:1,borderColor:'#E8E1D6'}}>
+                          <Text style={{fontSize:11,fontWeight:'900',color:'#203835',marginBottom:8}}>Choose a time</Text>
                           <View style={{flexDirection:'row',justifyContent:'center',gap:8}}>
                             {([
                               {key:'hour',values:Array.from({length:12},(_,index)=>index+1),value:timePicker.hour},
@@ -5264,7 +5264,7 @@ export default function App() {
                             ] as const).map((column) => {
                               const selectedIndex = Math.max(0,column.values.findIndex((value)=>value===column.value));
                               const columnWidth = column.key==='period'?74:68;
-                              const renderValue = (value: number | string) => <Text style={{fontSize:column.key==='period'?17:19,fontWeight:value===column.value?'900':'600',color:value===column.value?'#174B65':'#89938F'}}>{column.key==='minute'?String(value).padStart(2,'0'):value}</Text>;
+                              const renderValue = (value: number | string) => <Text style={{fontSize:column.key==='period'?17:19,fontWeight:value===column.value?'900':'600',color:value===column.value?'#174C54':'#89938F'}}>{column.key==='minute'?String(value).padStart(2,'0'):value}</Text>;
                               if (Platform.OS === 'web') {
                                 const columnId = `${item.id}-${column.key}`;
                                 return React.createElement('div' as any, {
@@ -5328,11 +5328,11 @@ export default function App() {
                           </View>
                           <View style={{flexDirection:'row',justifyContent:'flex-end',gap:8,marginTop:10}}>
                             <TouchableOpacity onPress={()=>{setTimePicker(null);setDayTimePickerItemId(null);}} style={{padding:9}}><Text style={{fontSize:11,color:'#78817E',fontWeight:'800'}}>Cancel</Text></TouchableOpacity>
-                            <TouchableOpacity onPress={()=>saveTravelPlanActivityTime(item.id)} style={{paddingVertical:9,paddingHorizontal:14,backgroundColor:'#174B65',borderRadius:9}}><Text style={{fontSize:11,color:'#FFFFFF',fontWeight:'900'}}>Save time</Text></TouchableOpacity>
+                            <TouchableOpacity onPress={()=>saveTravelPlanActivityTime(item.id)} style={{paddingVertical:9,paddingHorizontal:14,backgroundColor:'#174C54',borderRadius:9}}><Text style={{fontSize:11,color:'#FFFFFF',fontWeight:'900'}}>Save time</Text></TouchableOpacity>
                           </View>
                         </View>}
                         <TouchableOpacity
-                          style={{marginTop:9,alignSelf:'flex-start',backgroundColor:item.planned_date ? '#E7F0EF' : '#F7F5ED',borderRadius:10,paddingVertical:9,paddingHorizontal:12,borderWidth:1,borderColor:item.planned_date ? '#B9D3D1' : '#E8E1D6'}}
+                          style={{marginTop:9,alignSelf:'flex-start',backgroundColor:item.planned_date ? '#E7F0EF' : '#F8F5EF',borderRadius:10,paddingVertical:9,paddingHorizontal:12,borderWidth:1,borderColor:item.planned_date ? '#B9D3D1' : '#E8E1D6'}}
                           onPress={() => {
                             if (openDatePickerItemId === item.id) setOpenDatePickerItemId(null);
                             else {
@@ -5341,13 +5341,13 @@ export default function App() {
                               setOpenDatePickerItemId(item.id);
                             }
                           }}>
-                          <Text style={{color:'#39758A',fontSize:11,fontWeight:'800'}}>{item.planned_date ? '▦  ' + new Date(item.planned_date + 'T12:00:00').toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'}) : '＋  Choose a day'}</Text>
+                          <Text style={{color:'#326E73',fontSize:11,fontWeight:'800'}}>{item.planned_date ? '▦  ' + new Date(item.planned_date + 'T12:00:00').toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'}) : '＋  Choose a day'}</Text>
                         </TouchableOpacity>
-                        {openDatePickerItemId === item.id && <View style={{marginTop:10,padding:12,backgroundColor:'#F7F5ED',borderRadius:13,borderWidth:1,borderColor:'#E8E1D6'}}>
+                        {openDatePickerItemId === item.id && <View style={{marginTop:10,padding:12,backgroundColor:'#F8F5EF',borderRadius:13,borderWidth:1,borderColor:'#E8E1D6'}}>
                           <View style={{flexDirection:'row',alignItems:'center',justifyContent:'space-between',marginBottom:10}}>
-                            <TouchableOpacity onPress={() => setCalendarMonth(new Date(calendarMonth.getFullYear(),calendarMonth.getMonth()-1,1))} style={{padding:7}}><Text style={{fontSize:18,color:'#39758A',fontWeight:'800'}}>‹</Text></TouchableOpacity>
-                            <Text style={{fontSize:13,fontWeight:'900',color:'#263238'}}>{calendarMonth.toLocaleDateString(undefined,{month:'long',year:'numeric'})}</Text>
-                            <TouchableOpacity onPress={() => setCalendarMonth(new Date(calendarMonth.getFullYear(),calendarMonth.getMonth()+1,1))} style={{padding:7}}><Text style={{fontSize:18,color:'#39758A',fontWeight:'800'}}>›</Text></TouchableOpacity>
+                            <TouchableOpacity onPress={() => setCalendarMonth(new Date(calendarMonth.getFullYear(),calendarMonth.getMonth()-1,1))} style={{padding:7}}><Text style={{fontSize:18,color:'#326E73',fontWeight:'800'}}>‹</Text></TouchableOpacity>
+                            <Text style={{fontSize:13,fontWeight:'900',color:'#203835'}}>{calendarMonth.toLocaleDateString(undefined,{month:'long',year:'numeric'})}</Text>
+                            <TouchableOpacity onPress={() => setCalendarMonth(new Date(calendarMonth.getFullYear(),calendarMonth.getMonth()+1,1))} style={{padding:7}}><Text style={{fontSize:18,color:'#326E73',fontWeight:'800'}}>›</Text></TouchableOpacity>
                           </View>
                           <View style={{flexDirection:'row',flexWrap:'wrap'}}>
                             {['S','M','T','W','T','F','S'].map((day,index)=><View key={'weekday-'+index} style={{width:'14.2857%',alignItems:'center',paddingVertical:5}}><Text style={{fontSize:9,color:'#78817E',fontWeight:'800'}}>{day}</Text></View>)}
@@ -5356,14 +5356,14 @@ export default function App() {
                               const dateValue = [calendarMonth.getFullYear(),String(calendarMonth.getMonth()+1).padStart(2,'0'),String(day).padStart(2,'0')].join('-');
                               const selected = item.planned_date === dateValue;
                               const today = new Date().toISOString().slice(0,10) === dateValue;
-                              return <TouchableOpacity key={dateValue} onPress={() => updateTravelPlanActivityDate(item.id,dateValue)} style={{width:'14.2857%',height:38,alignItems:'center',justifyContent:'center',borderRadius:19,backgroundColor:selected ? '#174B65' : today ? '#E8D8C6' : 'transparent'}}>
-                                <Text style={{fontSize:11,fontWeight:selected || today ? '900' : '600',color:selected ? '#FFF' : '#263238'}}>{day}</Text>
+                              return <TouchableOpacity key={dateValue} onPress={() => updateTravelPlanActivityDate(item.id,dateValue)} style={{width:'14.2857%',height:38,alignItems:'center',justifyContent:'center',borderRadius:19,backgroundColor:selected ? '#174C54' : today ? '#E8D8C6' : 'transparent'}}>
+                                <Text style={{fontSize:11,fontWeight:selected || today ? '900' : '600',color:selected ? '#FFF' : '#203835'}}>{day}</Text>
                               </TouchableOpacity>;
                             })}
                           </View>
                           <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center',marginTop:8,borderTopWidth:1,borderTopColor:'#E8E1D6',paddingTop:8}}>
-                            <TouchableOpacity onPress={() => updateTravelPlanActivityDate(item.id,null)}><Text style={{fontSize:10,color:'#A45F48',fontWeight:'800'}}>Clear date</Text></TouchableOpacity>
-                            <TouchableOpacity onPress={() => setOpenDatePickerItemId(null)}><Text style={{fontSize:10,color:'#39758A',fontWeight:'800'}}>Close calendar</Text></TouchableOpacity>
+                            <TouchableOpacity onPress={() => updateTravelPlanActivityDate(item.id,null)}><Text style={{fontSize:10,color:'#A44D37',fontWeight:'800'}}>Clear date</Text></TouchableOpacity>
+                            <TouchableOpacity onPress={() => setOpenDatePickerItemId(null)}><Text style={{fontSize:10,color:'#326E73',fontWeight:'800'}}>Close calendar</Text></TouchableOpacity>
                           </View>
                         </View>}
                       </View> : null;
@@ -5411,9 +5411,9 @@ export default function App() {
                            <View style={{flex:1}}>
                              <Text style={s.travelPlanLinkedTitle}>{activity.title}</Text>
                              <Text style={s.sub}>{area?.name || 'No neighbourhood assigned'} · {activity.cityName}</Text>
-                             {item.planned_time && <Text style={{fontSize:11,color:'#39758A',fontWeight:'800',marginTop:3}}>{(() => { const [h,m]=item.planned_time!.slice(0,5).split(':').map(Number); return `${h%12||12}:${String(m).padStart(2,'0')} ${h>=12?'PM':'AM'}`; })()}</Text>}
+                             {item.planned_time && <Text style={{fontSize:11,color:'#326E73',fontWeight:'800',marginTop:3}}>{(() => { const [h,m]=item.planned_time!.slice(0,5).split(':').map(Number); return `${h%12||12}:${String(m).padStart(2,'0')} ${h>=12?'PM':'AM'}`; })()}</Text>}
                            </View>
-                           {activeTravelPlan.owner_id === session?.user?.id && <TouchableOpacity onPress={() => confirmRemoveTravelPlanItem(item.id, activity.title)} style={{padding:8}}><Text style={{fontSize:10,color:'#A45F48',fontWeight:'900'}}>Remove</Text></TouchableOpacity>}
+                           {activeTravelPlan.owner_id === session?.user?.id && <TouchableOpacity onPress={() => confirmRemoveTravelPlanItem(item.id, activity.title)} style={{padding:8}}><Text style={{fontSize:10,color:'#A44D37',fontWeight:'900'}}>Remove</Text></TouchableOpacity>}
                          </View>;
                          const dayTimeEditor = <View style={{paddingLeft:34,paddingTop:7,paddingBottom:9}}>
                            <View style={{flexDirection:'row',alignItems:'center',gap:8,flexWrap:'wrap'}}>
@@ -5422,13 +5422,13 @@ export default function App() {
                                const hour24 = match ? Number(match[1]) : 9;
                                setTimePicker({itemId:item.id,hour:hour24%12||12,minute:match?Number(match[2]):0,period:hour24>=12?'PM':'AM'});
                                setDayTimePickerItemId(item.id);
-                             }} style={{paddingVertical:7,paddingHorizontal:10,backgroundColor:item.planned_time?'#E7F0EF':'#F7F5ED',borderRadius:9,borderWidth:1,borderColor:'#E8E1D6'}}>
-                               <Text style={{fontSize:10,color:'#39758A',fontWeight:'800'}}>{item.planned_time ? 'Edit time' : '＋ Add time'}</Text>
+                             }} style={{paddingVertical:7,paddingHorizontal:10,backgroundColor:item.planned_time?'#E7F0EF':'#F8F5EF',borderRadius:9,borderWidth:1,borderColor:'#E8E1D6'}}>
+                               <Text style={{fontSize:10,color:'#326E73',fontWeight:'800'}}>{item.planned_time ? 'Edit time' : '＋ Add time'}</Text>
                              </TouchableOpacity>
-                             {item.planned_time && <TouchableOpacity onPress={() => {void supabase?.from('travel_plan_activities').update({planned_time:null}).eq('id',item.id).eq('plan_id',activeTravelPlan.id).then(({error})=>{if(error)setTravelPlansError(error.message);else setTravelPlanItems((items)=>items.map((entry)=>entry.id===item.id?{...entry,planned_time:null}:entry));});}}><Text style={{fontSize:10,color:'#A45F48',fontWeight:'800'}}>Clear time</Text></TouchableOpacity>}
+                             {item.planned_time && <TouchableOpacity onPress={() => {void supabase?.from('travel_plan_activities').update({planned_time:null}).eq('id',item.id).eq('plan_id',activeTravelPlan.id).then(({error})=>{if(error)setTravelPlansError(error.message);else setTravelPlanItems((items)=>items.map((entry)=>entry.id===item.id?{...entry,planned_time:null}:entry));});}}><Text style={{fontSize:10,color:'#A44D37',fontWeight:'800'}}>Clear time</Text></TouchableOpacity>}
                            </View>
-                                                   {timePicker?.itemId === item.id && dayTimePickerItemId === item.id && <View style={{marginTop:10,padding:12,backgroundColor:'#F7F5ED',borderRadius:13,borderWidth:1,borderColor:'#E8E1D6'}}>
-                          <Text style={{fontSize:11,fontWeight:'900',color:'#263238',marginBottom:8}}>Choose a time</Text>
+                                                   {timePicker?.itemId === item.id && dayTimePickerItemId === item.id && <View style={{marginTop:10,padding:12,backgroundColor:'#F8F5EF',borderRadius:13,borderWidth:1,borderColor:'#E8E1D6'}}>
+                          <Text style={{fontSize:11,fontWeight:'900',color:'#203835',marginBottom:8}}>Choose a time</Text>
                           <View style={{flexDirection:'row',justifyContent:'center',gap:8}}>
                             {([
                               {key:'hour',values:Array.from({length:12},(_,index)=>index+1),value:timePicker.hour},
@@ -5437,7 +5437,7 @@ export default function App() {
                             ] as const).map((column) => {
                               const selectedIndex = Math.max(0,column.values.findIndex((value)=>value===column.value));
                               const columnWidth = column.key==='period'?74:68;
-                              const renderValue = (value: number | string) => <Text style={{fontSize:column.key==='period'?17:19,fontWeight:value===column.value?'900':'600',color:value===column.value?'#174B65':'#89938F'}}>{column.key==='minute'?String(value).padStart(2,'0'):value}</Text>;
+                              const renderValue = (value: number | string) => <Text style={{fontSize:column.key==='period'?17:19,fontWeight:value===column.value?'900':'600',color:value===column.value?'#174C54':'#89938F'}}>{column.key==='minute'?String(value).padStart(2,'0'):value}</Text>;
                               if (Platform.OS === 'web') {
                                 const columnId = `${item.id}-${column.key}`;
                                 return React.createElement('div' as any, {
@@ -5501,7 +5501,7 @@ export default function App() {
                           </View>
                           <View style={{flexDirection:'row',justifyContent:'flex-end',gap:8,marginTop:10}}>
                             <TouchableOpacity onPress={()=>{setTimePicker(null);setDayTimePickerItemId(null);}} style={{padding:9}}><Text style={{fontSize:11,color:'#78817E',fontWeight:'800'}}>Cancel</Text></TouchableOpacity>
-                            <TouchableOpacity onPress={()=>saveTravelPlanActivityTime(item.id)} style={{paddingVertical:9,paddingHorizontal:14,backgroundColor:'#174B65',borderRadius:9}}><Text style={{fontSize:11,color:'#FFFFFF',fontWeight:'900'}}>Save time</Text></TouchableOpacity>
+                            <TouchableOpacity onPress={()=>saveTravelPlanActivityTime(item.id)} style={{paddingVertical:9,paddingHorizontal:14,backgroundColor:'#174C54',borderRadius:9}}><Text style={{fontSize:11,color:'#FFFFFF',fontWeight:'900'}}>Save time</Text></TouchableOpacity>
                           </View>
                         </View>}
                          </View>;
@@ -5525,7 +5525,7 @@ export default function App() {
                   </View>
                   {savedActivities.length === 0 && <Text style={s.sub}>Save some experiences to My Ideas first, then you can add them to this plan.</Text>}
                 </>}
-              </View> : <>{travelPlansLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading your travel plans…</Text></View> : travelPlansError ? <Text style={s.catalogueError}>{travelPlansError}</Text> : travelPlans.length === 0 ? <View style={s.empty}>
+              </View> : <>{travelPlansLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#AB5039" /><Text style={s.sub}>Loading your travel plans…</Text></View> : travelPlansError ? <Text style={s.catalogueError}>{travelPlansError}</Text> : travelPlans.length === 0 ? <View style={s.empty}>
                 <Text style={{fontSize:52, marginBottom:16}}>🧭</Text><Text style={s.emptyText}>Your next great trip starts here. Create a plan and start gathering the experiences you want to share.</Text>
                 {!showCreatePlan && <TouchableOpacity style={s.cta} onPress={() => setShowCreatePlan(true)}><Text style={s.ctaText}>Create your first plan →</Text></TouchableOpacity>}
               </View> : travelPlans.map((plan) => <TouchableOpacity key={plan.id} style={s.travelPlanCard} onPress={() => { setActiveTravelPlan(plan); setTravelPlansError(''); }}>
@@ -5565,18 +5565,18 @@ export default function App() {
         </ScrollView>
         {communityDeleteConfirmation && <View style={{position:'absolute',top:0,left:0,right:0,bottom:0,zIndex:30,backgroundColor:'rgba(24,32,28,0.48)',justifyContent:'center',alignItems:'center',padding:22}}>
           <TouchableOpacity activeOpacity={1} onPress={() => setCommunityDeleteConfirmation(null)} style={{position:'absolute',top:0,left:0,right:0,bottom:0}} />
-          <View style={{width:'100%',maxWidth:390,backgroundColor:'#FFF',borderRadius:18,padding:20,borderWidth:1,borderColor:'#EAE6DE'}}>
-            <Text style={{fontSize:17,fontWeight:'900',color:'#263B35'}}>{communityDeleteConfirmation.type==='post'?'Delete this post?':'Delete this comment?'}</Text>
+          <View style={{width:'100%',maxWidth:390,backgroundColor:'#FFF',borderRadius:18,padding:20,borderWidth:1,borderColor:'#DCE2D7'}}>
+            <Text style={{fontSize:17,fontWeight:'900',color:'#203F3D'}}>{communityDeleteConfirmation.type==='post'?'Delete this post?':'Delete this comment?'}</Text>
             <Text style={{fontSize:12,lineHeight:18,color:'#68736F',marginTop:9}}>{communityDeleteConfirmation.type==='post'?'This will permanently remove the post, its comments and likes.':'This comment will be replaced with “Comment deleted”.'}</Text>
             <View style={{flexDirection:'row',justifyContent:'flex-end',gap:10,marginTop:20}}>
-              <TouchableOpacity onPress={() => setCommunityDeleteConfirmation(null)} style={{paddingVertical:11,paddingHorizontal:15,borderRadius:10,borderWidth:1,borderColor:'#D9CFC3'}}><Text style={{fontSize:11,fontWeight:'800',color:'#68736F'}}>Cancel</Text></TouchableOpacity>
-              <TouchableOpacity onPress={() => void confirmCommunityDeletion()} style={{paddingVertical:11,paddingHorizontal:15,borderRadius:10,backgroundColor:'#A45F48'}}><Text style={{fontSize:11,fontWeight:'900',color:'#FFF'}}>Delete</Text></TouchableOpacity>
+              <TouchableOpacity onPress={() => setCommunityDeleteConfirmation(null)} style={{paddingVertical:11,paddingHorizontal:15,borderRadius:10,borderWidth:1,borderColor:'#C9D5CB'}}><Text style={{fontSize:11,fontWeight:'800',color:'#68736F'}}>Cancel</Text></TouchableOpacity>
+              <TouchableOpacity onPress={() => void confirmCommunityDeletion()} style={{paddingVertical:11,paddingHorizontal:15,borderRadius:10,backgroundColor:'#A44D37'}}><Text style={{fontSize:11,fontWeight:'900',color:'#FFF'}}>Delete</Text></TouchableOpacity>
             </View>
           </View>
         </View>}
         <View style={s.tabs}>
           {([['Explore','⌕'],['My Lists','♡'],['Community','◎'],['Profile','◯']] as [Tab,string][]).map(([name,icon]) =>
-            <TouchableOpacity key={name} style={s.tab} onPress={() => { closeSubmissionScreen();setAdminScreenOwner(null); if (name === 'Profile') { setMessagesScreen(false); setActiveConversation(null); setDirectMessages([]); setNotificationScreen(false); setViewedProfileId(null); setViewedProfile(null); setViewedProfileMemories([]); setConnectionListType(null); setScreen('home'); } setTab(name); }}>
+            <TouchableOpacity key={name} style={[s.tab,tab===name&&s.tabSelected]} onPress={() => { closeSubmissionScreen();setAdminScreenOwner(null); if (name === 'Profile') { setMessagesScreen(false); setActiveConversation(null); setDirectMessages([]); setNotificationScreen(false); setViewedProfileId(null); setViewedProfile(null); setViewedProfileMemories([]); setConnectionListType(null); setScreen('home'); } setTab(name); }}>
               <Text style={[s.tabIcon, tab === name && s.active]}>{icon}</Text>
               <Text style={[s.tabLabel, tab === name && s.active]}>{name}</Text>
             </TouchableOpacity>
@@ -5588,119 +5588,126 @@ export default function App() {
 }
 
 const s = StyleSheet.create({
-  adminHero:{backgroundColor:'#E6EFE8',borderRadius:18,padding:18,gap:8},
+  heroPhotograph:{position:'absolute',top:0,left:0,right:0,bottom:0,width:'100%',height:'100%'},
+  heroPhotoShade:{position:'absolute',top:0,left:0,right:0,bottom:0,backgroundColor:'rgba(12,36,40,0.60)'},
+  heroCopy:{maxWidth:500,alignSelf:'flex-start'},
+  localDiscoveryPanel:{backgroundColor:'#F5EEE3',borderColor:'#E4D7C5'},
+  localDiscoveryEyebrow:{color:'#9F5038',fontSize:10,fontWeight:'900',letterSpacing:1.7},
+  communityHeroTitle:{color:'#FFF9F1',fontFamily:Platform.OS==='web'?'Georgia':undefined,fontSize:35,lineHeight:41,fontWeight:'700',letterSpacing:-0.7,marginTop:10},
+  tabSelected:{backgroundColor:'#E6EFE8'},
+  adminHero:{backgroundColor:'#E3EFE8',gap:8,padding:22,borderRadius:22},
   adminStats:{flexDirection:'row',flexWrap:'wrap',gap:9,marginBottom:15},
-  adminStat:{flexGrow:1,minWidth:100,backgroundColor:'#FFF',borderRadius:12,borderWidth:1,borderColor:'#EEEAE3',padding:12},
-  adminStatNumber:{fontSize:22,fontWeight:'800',color:'#174B65'},
-  adminRecord:{backgroundColor:'#FFF',borderRadius:14,borderWidth:1,borderColor:'#EEEAE3',padding:13,marginTop:10,gap:6},
-  adminStatus:{color:'#42584D',backgroundColor:'#E6EFE8',borderRadius:8,paddingHorizontal:8,paddingVertical:5,fontSize:9,fontWeight:'800'},
+  adminStat:{flexGrow:1,minWidth:100,backgroundColor:'#FFF',borderWidth:1,borderColor:'#E1E4DB',padding:15,borderRadius:14},
+  adminStatNumber:{fontWeight:'800',fontSize:27,color:'#174C54'},
+  adminRecord:{backgroundColor:'#FFF',borderWidth:1,borderColor:'#E1E4DB',marginTop:10,padding:16,borderRadius:16,gap:8},
+  adminStatus:{color:'#42584D',backgroundColor:'#E3EFE8',borderRadius:8,fontWeight:'800',fontSize:11,paddingVertical:6,paddingHorizontal:9},
   questCard:{borderTopWidth:1,borderTopColor:'#EAE5DB',paddingVertical:14,gap:7},
   questHeader:{flexDirection:'row',alignItems:'center',gap:12},
   questIcon:{width:40,height:40,borderRadius:20,backgroundColor:'#E9F0E8',alignItems:'center',justifyContent:'center'},
-  questDescription:{fontSize:13,lineHeight:20,color:'#555C54'},
+  questDescription:{color:'#555C54',fontSize:14,lineHeight:21},
   questActions:{flexDirection:'row',flexWrap:'wrap',gap:8,marginTop:8,alignItems:'center'},
-  questButton:{borderWidth:1,borderColor:'#D9D5C9',backgroundColor:'#F7F5F0',paddingVertical:8,paddingHorizontal:12,borderRadius:14},
-  questButtonText:{fontSize:11,fontWeight:'800',color:'#42584D'},
+  questButton:{borderWidth:1,borderRadius:11,paddingVertical:10,paddingHorizontal:13,backgroundColor:'#F6F6F0',borderColor:'#D5DFD4'},
+  questButtonText:{fontWeight:'800',color:'#42584D',fontSize:12},
   questDangerButton:{backgroundColor:'#FFF6F2',borderColor:'#E8C9BE'},
-  questDangerText:{color:'#A45F48'},
-  questComposer:{backgroundColor:'#F7F6F1',borderRadius:13,padding:12,marginVertical:8,gap:8},
+  questDangerText:{color:'#A44D37'},
+  questComposer:{backgroundColor:'#F7F6F1',marginVertical:8,gap:8,padding:15,borderRadius:14},
   questNotes:{minHeight:80,textAlignVertical:'top'},
   collectionSection:{marginTop:28},
   collectionSectionHeading:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',marginBottom:12},
-  collectionCard:{backgroundColor:'#FFF',borderRadius:17,borderWidth:1,borderColor:'#EAE5DB',padding:14,marginBottom:10},
+  collectionCard:{backgroundColor:'#FFF',borderWidth:1,borderColor:'#EAE5DB',marginBottom:10,borderRadius:18,padding:16},
   collectionCardRow:{flexDirection:'row',alignItems:'center'},
   collectionProgress:{marginTop:10,gap:7},
   collectionProgressText:{fontSize:12,fontWeight:'700',color:'#536C62'},
-  collectionProgressTrack:{height:6,borderRadius:3,backgroundColor:'#E5EAE5',overflow:'hidden'},
-  collectionProgressFill:{height:6,borderRadius:3,backgroundColor:'#397454'},
+  collectionProgressTrack:{backgroundColor:'#E5EAE5',overflow:'hidden',height:8,borderRadius:4},
+  collectionProgressFill:{backgroundColor:'#397454',height:8,borderRadius:4},
   collectionEarned:{fontSize:12,fontWeight:'800',color:'#397454',marginTop:3},
   collectionItemNumber:{fontSize:17,fontWeight:'800',color:'#6F604B'},
-  safe:{flex:1,backgroundColor:'#F7F5ED'}, app:{flex:1,backgroundColor:'#F7F5ED'},
+  safe:{flex:1,backgroundColor:'#F8F5EF'}, app:{flex:1,backgroundColor:'#F8F5EF'},
   authPage:{flex:1},authContent:{paddingHorizontal:26,paddingTop:44,paddingBottom:40},
-  authHero:{backgroundColor:'#263B35',borderRadius:24,padding:23,marginTop:28,marginBottom:28},
+  authHero:{backgroundColor:'#203F3D',borderRadius:24,padding:23,marginTop:28,marginBottom:28},
   authTitle:{color:'#FFF9F1',fontSize:34,lineHeight:39,fontWeight:'800',letterSpacing:-1,marginTop:12},
-  input:{backgroundColor:'#FFF',borderWidth:1,borderColor:'#EAE6DE',borderRadius:13,paddingHorizontal:15,paddingVertical:14,fontSize:14,color:'#282B27',marginTop:12},
+  input:{backgroundColor:'#FFF',borderWidth:1,paddingHorizontal:15,color:'#243A36',marginTop:12,borderRadius:12,fontSize:15,paddingVertical:14,borderColor:'#CED9CF'},
   authButton:{alignSelf:'stretch',alignItems:'center',marginTop:18},disabled:{opacity:0.65},
   authMessage:{color:'#9B553E',fontSize:12,lineHeight:18,marginTop:12},
-  switchAuth:{textAlign:'center',color:'#B56549',fontWeight:'700',fontSize:12,marginTop:22},
+  switchAuth:{textAlign:'center',color:'#9F5038',fontWeight:'700',fontSize:12,marginTop:22},
   configWarning:{color:'#9B553E',fontSize:11,lineHeight:16,textAlign:'center',marginTop:18},
   loading:{flex:1,alignItems:'center',justifyContent:'center',gap:12},
-  header:{paddingHorizontal:24,paddingTop:12,paddingBottom:16,flexDirection:'row',alignItems:'center',justifyContent:'space-between'},
-  notificationBell:{width:40,height:40,borderRadius:20,backgroundColor:'#F2EAE2',alignItems:'center',justifyContent:'center'},notificationBellText:{fontSize:22,color:'#8E5845'},notificationDot:{position:'absolute',right:7,top:6,width:9,height:9,borderRadius:5,backgroundColor:'#D65F4A',borderWidth:1,borderColor:'#FFF'},
-  notificationRow:{backgroundColor:'#FFF',borderRadius:15,padding:13,marginTop:10,flexDirection:'row',alignItems:'center',gap:11,borderWidth:1,borderColor:'#F0EDE7'},notificationUnread:{backgroundColor:'#FCF6F1',borderColor:'#E8D5C8'},notificationIcon:{width:42,height:42,borderRadius:21,backgroundColor:'#F1E8DE',alignItems:'center',justifyContent:'center'},notificationUnreadDot:{width:8,height:8,borderRadius:4,backgroundColor:'#C96E4F'},
-  logo:{fontSize:25,fontWeight:'800',letterSpacing:-1.2,color:'#263238'},accent:{color:'#D88968'},
-  kicker:{marginTop:3,fontSize:9,fontWeight:'700',letterSpacing:1.8,color:'#898C85'},
-  avatar:{width:42,height:42,borderRadius:21,backgroundColor:'#F0E7DC',alignItems:'center',justifyContent:'center',overflow:'hidden'},headerProfileButton:{width:68,alignItems:'center',justifyContent:'center',gap:3},headerAvatarImage:{width:42,height:42,borderRadius:21},headerAccountLabel:{maxWidth:68,color:'#777B74',fontSize:9,fontWeight:'700',textAlign:'center'},
+  header:{paddingHorizontal:24,flexDirection:'row',alignItems:'center',justifyContent:'space-between',paddingBottom:14,paddingTop:14},
+  notificationBell:{alignItems:'center',justifyContent:'center',backgroundColor:'#ECEFE8',width:42,height:42,borderRadius:21},notificationBellText:{fontSize:22,color:'#285754'},notificationDot:{position:'absolute',right:7,top:6,width:9,height:9,borderRadius:5,backgroundColor:'#D65F4A',borderWidth:1,borderColor:'#FFF'},
+  notificationRow:{backgroundColor:'#FFF',borderRadius:15,padding:13,marginTop:10,flexDirection:'row',alignItems:'center',gap:11,borderWidth:1,borderColor:'#E4E6DE'},notificationUnread:{backgroundColor:'#FCF6F1',borderColor:'#E8D5C8'},notificationIcon:{width:42,height:42,borderRadius:21,backgroundColor:'#F1E5D6',alignItems:'center',justifyContent:'center'},notificationUnreadDot:{width:8,height:8,borderRadius:4,backgroundColor:'#AB5039'},
+  logo:{color:'#203835',fontSize:27,letterSpacing:-1.5,fontWeight:'800'},accent:{color:'#B85B42'},
+  kicker:{marginTop:3,fontWeight:'700',fontSize:9,letterSpacing:1.4,color:'#5B6F66'},
+  avatar:{width:42,height:42,borderRadius:21,backgroundColor:'#F0E3D2',alignItems:'center',justifyContent:'center',overflow:'hidden'},headerProfileButton:{width:68,alignItems:'center',justifyContent:'center',gap:3},headerAvatarImage:{width:42,height:42,borderRadius:21},headerAccountLabel:{maxWidth:68,fontWeight:'700',textAlign:'center',fontSize:10,color:'#465F57'},
   avatarText:{color:'#C56D4D',fontSize:22},content:{width:'100%',maxWidth:1240,alignSelf:'center',paddingHorizontal:22,paddingBottom:28},
   exploreSectionsRow:{flexDirection:'row',alignItems:'stretch',gap:16},
-  hero:{minHeight:270,borderRadius:24,padding:24,backgroundColor:'#174B65',overflow:'hidden',justifyContent:'center'},
-  eyebrow:{color:'#F2C477',fontSize:10,fontWeight:'800',letterSpacing:2},
-  heroTitle:{color:'#F7F5ED',fontSize:39,lineHeight:43,fontWeight:'800',letterSpacing:-1.5,marginTop:12},
-  heroBody:{color:'#E1EBED',fontSize:13,lineHeight:19,maxWidth:245,marginTop:10},
-  cta:{alignSelf:'flex-start',backgroundColor:'#F2C477',borderRadius:22,paddingVertical:12,paddingHorizontal:17,marginTop:18},
-  ctaText:{color:'#174B65',fontSize:12,fontWeight:'800'},flight:{position:'absolute',right:18,top:20,fontSize:82,opacity:0.22},
-  heading:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',marginTop:28,marginBottom:14},
-  sectionTitle:{color:'#242923',fontSize:21,fontWeight:'800',letterSpacing:-0.6},sub:{color:'#898C85',fontSize:11,marginTop:4},
-  seeAll:{color:'#C96E4F',fontWeight:'700',fontSize:11},cityRow:{gap:12,paddingRight:22},
+  hero:{overflow:'hidden',justifyContent:'center',minHeight:352,borderRadius:26,padding:28,backgroundColor:'#174C54'},
+  eyebrow:{fontWeight:'800',color:'#F5D99E',fontSize:10,letterSpacing:2},
+  heroTitle:{fontFamily:Platform.OS==='web'?'Georgia':undefined,fontSize:48,lineHeight:51,fontWeight:'700',letterSpacing:-1.6,marginTop:13,color:'#FFFDF8'},
+  heroBody:{fontSize:15,lineHeight:22,maxWidth:360,color:'#F1F5EF',marginTop:14},
+  cta:{alignSelf:'flex-start',backgroundColor:'#E8BA69',borderRadius:13,paddingVertical:13,paddingHorizontal:20,marginTop:18},
+  ctaText:{fontSize:14,fontWeight:'800',color:'#173D40'},flight:{position:'absolute',right:18,top:20,fontSize:82,opacity:0.22},
+  heading:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',marginTop:30,marginBottom:16,gap:8},
+  sectionTitle:{color:'#203835',fontFamily:Platform.OS==='web'?'Georgia':undefined,fontSize:25,fontWeight:'700',letterSpacing:-0.5},sub:{marginTop:4,fontSize:13,lineHeight:18,color:'#5A6A62'},
+  seeAll:{fontWeight:'700',fontSize:13,color:'#9F5038'},cityRow:{gap:12,paddingRight:22},
   areaSection:{backgroundColor:'#F5F1EA',borderRadius:22,padding:17,marginTop:16,marginBottom:12,borderWidth:1,borderColor:'#EAE3D9'},
    areaHeadingRow:{flexDirection:'row',alignItems:'center',justifyContent:'space-between'},
    areaHeadingCopy:{flex:1},
-   areaEyebrow:{color:'#B56549',fontSize:9,fontWeight:'900',letterSpacing:1.5},
-   areaTitle:{color:'#263B35',fontSize:27,fontWeight:'900',letterSpacing:-0.7,marginTop:7},
+   areaEyebrow:{color:'#9F5038',fontSize:9,fontWeight:'900',letterSpacing:1.5},
+   areaTitle:{color:'#203F3D',fontSize:27,fontWeight:'900',letterSpacing:-0.7,marginTop:7},
    areaSubtitle:{color:'#73776F',fontSize:11,lineHeight:16,marginTop:5},
    areaPin:{fontSize:31,marginLeft:12},
-   areaPreviewNotice:{backgroundColor:'#EAE3D9',borderRadius:11,padding:10,marginTop:15},
-   areaPreviewNoticeText:{color:'#8E533E',fontSize:8,fontWeight:'900',letterSpacing:1},
-   areaPreviewBody:{color:'#686C66',fontSize:10,lineHeight:14,marginTop:4},
+   areaPreviewNotice:{borderRadius:11,marginTop:15,backgroundColor:'#F3E8DA',padding:11},
+   areaPreviewNoticeText:{color:'#8E533E',fontWeight:'900',letterSpacing:1,fontSize:10},
+   areaPreviewBody:{color:'#686C66',marginTop:4,fontSize:12,lineHeight:17},
    areaEventList:{gap:9,marginTop:12},
-   areaEventCard:{backgroundColor:'#FFFFFF',borderRadius:14,padding:11,flexDirection:'row',alignItems:'center',borderWidth:1,borderColor:'#EEEAE3'},
+   areaEventCard:{backgroundColor:'#FFFFFF',borderRadius:14,padding:11,flexDirection:'row',alignItems:'center',borderWidth:1,borderColor:'#E1E4DB'},
    areaEventIcon:{width:48,height:48,borderRadius:12,alignItems:'center',justifyContent:'center'},
    areaEventEmoji:{fontSize:24},
    areaEventInfo:{flex:1,paddingHorizontal:11},
-   areaEventCategory:{color:'#B56549',fontSize:8,fontWeight:'900',letterSpacing:0.8},
-   areaEventTitle:{color:'#282B27',fontSize:13,fontWeight:'800',marginTop:3},
-   areaEventMeta:{color:'#898C85',fontSize:9,marginTop:4},
-   areaEventArrow:{color:'#C96E4F',fontSize:25,fontWeight:'500',paddingHorizontal:3},
-   alleyHeader:{backgroundColor:'#EAF1EF',borderRadius:22,padding:18,marginTop:18,marginBottom:12,overflow:'hidden',borderWidth:1.5,borderColor:'#C3D8D9',borderLeftWidth:4,borderLeftColor:'#4D91A5'},
-  alleyTitle:{color:'#174B65',fontSize:29,lineHeight:34,fontWeight:'900',letterSpacing:-0.8,marginTop:13},
-  alleySubtitle:{color:'#52666C',fontSize:11,lineHeight:17,marginTop:7,maxWidth:300},
+   areaEventCategory:{color:'#9F5038',fontSize:8,fontWeight:'900',letterSpacing:0.8},
+   areaEventTitle:{color:'#243A36',fontSize:13,fontWeight:'800',marginTop:3},
+   areaEventMeta:{color:'#5E7069',fontSize:9,marginTop:4},
+   areaEventArrow:{color:'#AB5039',fontSize:25,fontWeight:'500',paddingHorizontal:3},
+   alleyHeader:{backgroundColor:'#E8F1EC',padding:18,marginTop:18,marginBottom:12,overflow:'hidden',borderWidth:1,borderColor:'#D2E1D9',borderRadius:23},
+  alleyTitle:{color:'#174C54',letterSpacing:-0.8,fontFamily:Platform.OS==='web'?'Georgia':undefined,fontWeight:'700',fontSize:31,lineHeight:37,marginTop:9},
+  alleySubtitle:{color:'#52666C',marginTop:7,fontSize:13,lineHeight:19,maxWidth:340},
   alleyPager:{},
   alleyPage:{paddingTop:17},
-  alleyCard:{minHeight:205,backgroundColor:'#FFFEFC',borderRadius:17,padding:17,borderWidth:1.5,borderColor:'#C8DCDD',borderLeftWidth:4,borderLeftColor:'#4D91A5',justifyContent:'space-between',shadowColor:'#174B65',shadowOffset:{width:0,height:3},shadowOpacity:0.07,shadowRadius:7,elevation:2},
-  alleyCardTop:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',marginBottom:14},
-  alleyCardNumber:{color:'#174B65',fontSize:9,fontWeight:'900',letterSpacing:1.3},
+  alleyCard:{padding:17,justifyContent:'space-between',shadowColor:'#174C54',shadowOffset:{width:0,height:3},shadowRadius:7,elevation:2,backgroundColor:'#FFFDF8',borderRadius:18,borderWidth:1,borderColor:'#D9E2D9',minHeight:205,shadowOpacity:0.05},
+  alleyCardTop:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',marginBottom:8,gap:8},
+  alleyCardNumber:{color:'#174C54',fontSize:9,fontWeight:'900',letterSpacing:1.3},
   alleyCardEmoji:{fontSize:29},
-  alleyCardCategory:{color:'#4D91A5',fontSize:9,fontWeight:'900',letterSpacing:1.1},
-  alleyCardTitle:{color:'#282B27',fontSize:22,lineHeight:27,fontWeight:'800',marginTop:9,minHeight:54},
-  alleyCardLocation:{color:'#898C85',fontSize:11,marginTop:8},
-  alleyCardBottom:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',marginTop:20,paddingTop:13,borderTopWidth:1,borderTopColor:'#F0EDE7'},
-  alleyCardHint:{color:'#898C85',fontSize:9,flex:1},
-  alleyCardLink:{color:'#D88968',fontSize:11,fontWeight:'900',marginLeft:8},
+  alleyCardCategory:{fontWeight:'900',fontSize:11,letterSpacing:0.9,color:'#357E83'},
+  alleyCardTitle:{color:'#243A36',fontFamily:Platform.OS==='web'?'Georgia':undefined,fontWeight:'700',fontSize:25,lineHeight:30,minHeight:60,marginTop:5},
+  alleyCardLocation:{marginTop:8,fontSize:13,color:'#5F7169'},
+  alleyCardBottom:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',marginTop:20,paddingTop:13,borderTopWidth:1,borderTopColor:'#E4E6DE'},
+  alleyCardHint:{color:'#5E7069',flex:1,fontSize:11,lineHeight:16},
+  alleyCardLink:{fontWeight:'900',marginLeft:8,fontSize:13,color:'#9F5038'},
   alleyPagerFooter:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',paddingTop:13},
   alleyDots:{flexDirection:'row',alignItems:'center',gap:6},
   alleyDot:{width:6,height:6,borderRadius:4,backgroundColor:'#C9CEC9'},
-  alleyDotActive:{width:19,backgroundColor:'#4D91A5'},
+  alleyDotActive:{width:19,backgroundColor:'#357E83'},
   alleyCounter:{color:'#626C67',fontSize:10,fontWeight:'700'},
-  featuredDestination:{backgroundColor:'#263B35',borderRadius:22,padding:21,minHeight:220,overflow:'hidden'},
+  featuredDestination:{backgroundColor:'#203F3D',borderRadius:22,padding:21,minHeight:220,overflow:'hidden'},
   featuredTopline:{flexDirection:'row',alignItems:'center',justifyContent:'space-between'},
-  featuredEyebrow:{color:'#237F78',fontSize:9,fontWeight:'900',letterSpacing:1.7},
+  featuredEyebrow:{fontWeight:'900',letterSpacing:1.7,fontSize:10,color:'#2D7778'},
   featuredPill:{color:'#268F88',fontSize:8,fontWeight:'900',letterSpacing:1,backgroundColor:'rgba(255,255,255,0.12)',paddingVertical:6,paddingHorizontal:9,borderRadius:12},
   featuredEmoji:{fontSize:38,marginTop:18},featuredTitle:{color:'#FFF9F1',fontSize:29,fontWeight:'900',letterSpacing:-0.8,marginTop:5},
   featuredCountry:{color:'#D8DED8',fontSize:11,marginTop:5},featuredButton:{alignSelf:'flex-start',backgroundColor:'#E18A68',borderRadius:20,paddingVertical:10,paddingHorizontal:15,marginTop:16},
   featuredButtonText:{color:'#241F1B',fontSize:11,fontWeight:'900'},categoryRow:{gap:8,paddingRight:22},
-  categoryChip:{borderWidth:1,borderColor:'#E7E0D7',backgroundColor:'#FFF',borderRadius:20,paddingVertical:10,paddingHorizontal:13},
-  categoryChipActive:{backgroundColor:'#263B35',borderColor:'#263B35'},categoryChipText:{color:'#686C66',fontSize:10,fontWeight:'700'},categoryChipTextActive:{color:'#FFF9F1'},
-  city:{width:174,borderRadius:20,overflow:'hidden',backgroundColor:'#FFFDF8',borderWidth:1,borderColor:'#E4E8E3',shadowColor:'#174B65',shadowOffset:{width:0,height:5},shadowOpacity:0.08,shadowRadius:12,elevation:3},
-  cityArtwork:{height:116,justifyContent:'center',alignItems:'center',overflow:'hidden'},
-  cityArtworkOrb:{position:'absolute',width:116,height:116,borderRadius:58,backgroundColor:'rgba(255,255,255,0.42)',right:-12,top:-26},
-  cityIcon:{fontSize:48, zIndex:1},
+  categoryChip:{borderWidth:1,borderColor:'#E7E0D7',backgroundColor:'#FFF',paddingVertical:12,paddingHorizontal:15,borderRadius:12},
+  categoryChipActive:{backgroundColor:'#203F3D',borderColor:'#203F3D'},categoryChipText:{color:'#686C66',fontWeight:'700',fontSize:12},categoryChipTextActive:{color:'#FFF9F1'},
+  city:{overflow:'hidden',backgroundColor:'#FFFDF8',borderWidth:1,shadowColor:'#174C54',shadowOffset:{width:0,height:5},shadowRadius:12,elevation:3,width:198,borderRadius:19,borderColor:'#DCE4DA',shadowOpacity:0.07},
+  cityArtwork:{justifyContent:'center',alignItems:'center',overflow:'hidden',height:145},
+  cityArtworkOrb:{position:'absolute',width:150,height:150,borderRadius:75,right:-18,top:-30,backgroundColor:'rgba(255,255,255,0.43)'},
+  cityIcon:{zIndex:1,fontSize:60},
   cityExplorePill:{position:'absolute',left:11,top:11,backgroundColor:'rgba(255,255,255,0.78)',paddingHorizontal:9,paddingVertical:5,borderRadius:12},
-  cityExplorePillText:{fontSize:8,fontWeight:'900',letterSpacing:1,color:'#174B65'},
-  cityInfo:{paddingHorizontal:13,paddingTop:11,paddingBottom:12,backgroundColor:'#FFFEFC'},
-  cityName:{fontSize:16,color:'#263238',fontWeight:'800',letterSpacing:-0.3},
-  cityCountry:{fontSize:10,color:'#718087',marginTop:3},
+  cityExplorePillText:{fontWeight:'900',letterSpacing:1,color:'#174C54',fontSize:9},
+  cityInfo:{paddingHorizontal:15,paddingTop:13,paddingBottom:14,backgroundColor:'#FFFDF8'},
+  cityName:{color:'#203835',letterSpacing:-0.3,fontSize:19,fontWeight:'800'},
+  cityCountry:{color:'#536F6D',marginTop:3,fontSize:12},
   cityMeta:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',marginTop:10,paddingTop:8,borderTopWidth:1,borderTopColor:'#EEF0EC'},
-  cityCount:{fontSize:9,color:'#4D91A5',fontWeight:'800'},cityArrow:{fontSize:16,color:'#D88968',fontWeight:'800'},
+  cityCount:{fontWeight:'800',fontSize:11,color:'#357E83'},cityArrow:{fontSize:16,color:'#B85B42',fontWeight:'800'},
   activityDetailLink:{flex:1,flexDirection:'row',alignItems:'center',minWidth:0},
   communityPhotoPreview:{width:'100%',height:180,borderRadius:12,backgroundColor:'#F4F1EB'},
   linkedExperienceCard:{backgroundColor:'#F8F6F0',borderWidth:1,borderColor:'#E6E0D4',borderRadius:12,padding:10,marginTop:12},
@@ -5717,19 +5724,19 @@ const s = StyleSheet.create({
   bucketCompleted:{fontSize:20,fontWeight:'800',color:'#397454'},
   savedDetailButton:{backgroundColor:'#F2D98D',borderColor:'#D1A039'},
   activityInfo:{flex:1,paddingHorizontal:13},
-  activityLocation:{color:'#718087',fontSize:11,marginTop:4},
+  activityLocation:{color:'#536F6D',marginTop:4,fontSize:12},
   activityArrow:{width:32,height:32,borderRadius:16,backgroundColor:'#F7F1E6',alignItems:'center',justifyContent:'center'},
-  activityArrowText:{color:'#174B65',fontSize:17,fontWeight:'800'},
-  backLink:{marginBottom:16,paddingVertical:6},backText:{color:'#B56549',fontSize:12,fontWeight:'800'},
+  activityArrowText:{color:'#174C54',fontSize:17,fontWeight:'800'},
+  backLink:{marginBottom:16,paddingVertical:6},backText:{color:'#9F5038',fontSize:12,fontWeight:'800'},
   cityBucketOverlay:{position:'absolute',right:6,top:6},
   cityVisitedPill:{backgroundColor:'#E4F0E5'},
   cityVisitedPillText:{color:'#397454'},
   cityActionsRow:{flexDirection:'row',gap:9,marginTop:15},
-  cityAction:{flex:1,minWidth:0,flexDirection:'row',alignItems:'center',gap:9,padding:11,minHeight:68,backgroundColor:'#FFFEFC',borderWidth:1,borderColor:'#D9CFC3',borderRadius:13},
+  cityAction:{flex:1,minWidth:0,flexDirection:'row',alignItems:'center',gap:9,padding:11,minHeight:68,backgroundColor:'#FFFEFC',borderWidth:1,borderColor:'#C9D5CB',borderRadius:13},
   citySaveSelected:{backgroundColor:'#FFF2C7',borderColor:'#D1A039'},
   cityVisitSelected:{backgroundColor:'#E7F0E7',borderColor:'#98BB9D'},
   cityActionDisabled:{opacity:0.65},
-  cityActionTitle:{fontSize:12,fontWeight:'800',color:'#282B27'},
+  cityActionTitle:{fontSize:12,fontWeight:'800',color:'#243A36'},
   cityActionHint:{fontSize:10,color:'#686C66',marginTop:3},
   cityVisitIcon:{width:30,height:30,borderRadius:15,borderWidth:1.5,borderColor:'#8E9F93',alignItems:'center',justifyContent:'center',backgroundColor:'#F5F7F1'},
   cityVisitIconSelected:{backgroundColor:'#397454',borderColor:'#397454'},
@@ -5737,141 +5744,141 @@ const s = StyleSheet.create({
   cityVisitIconTextSelected:{color:'#FFF'},
   cityStatusText:{fontSize:10,fontWeight:'800',color:'#397454',marginTop:3},
   ideasLayoutTools:{gap:9,marginBottom:12},
-  ideasLayoutRow:{flexDirection:'row',alignItems:'center',gap:7,backgroundColor:'#FFF',borderRadius:12,padding:10,borderWidth:1,borderColor:'#EEEAE3'},
+  ideasLayoutRow:{flexDirection:'row',alignItems:'center',gap:7,backgroundColor:'#FFF',borderRadius:12,padding:10,borderWidth:1,borderColor:'#E1E4DB'},
   ideasSectionHeader:{flexDirection:'row',alignItems:'center',minHeight:44,paddingVertical:3},
   ideasSectionHeaderOpen:{marginBottom:10},
-  myListCitiesSection:{backgroundColor:'#FFF',padding:13,borderRadius:17,borderWidth:1,borderColor:'#EEEAE3',marginBottom:15},
+  myListCitiesSection:{backgroundColor:'#FFF',padding:13,borderRadius:17,borderWidth:1,borderColor:'#E1E4DB',marginBottom:15},
   myListCityEmpty:{paddingVertical:14,gap:8},
-  myListCityRow:{flexDirection:'row',alignItems:'center',paddingVertical:11,borderTopWidth:1,borderTopColor:'#F0EDE7'},
-  cityHero:{backgroundColor:'#F1E8DE',borderRadius:22,padding:22,marginBottom:8},cityHeroIcon:{fontSize:42},cityHeroTitle:{fontSize:32,fontWeight:'800',color:'#282B27',marginTop:8},
-  cityDescription:{color:'#686C66',fontSize:13,lineHeight:19,marginTop:12},detailHero:{backgroundColor:'#F1E8DE',borderRadius:22,padding:22,marginBottom:18},
-  detailEmoji:{fontSize:52,marginBottom:16},detailTitle:{fontSize:28,lineHeight:34,fontWeight:'800',color:'#282B27',marginTop:8},
-  detailDescription:{color:'#686C66',fontSize:14,lineHeight:22,marginTop:8},duration:{color:'#898C85',fontSize:12,marginTop:16},
+  myListCityRow:{flexDirection:'row',alignItems:'center',paddingVertical:11,borderTopWidth:1,borderTopColor:'#E4E6DE'},
+  cityHero:{marginBottom:8,backgroundColor:'#E6EEE5',borderRadius:23,padding:24},cityHeroIcon:{fontSize:42},cityHeroTitle:{color:'#243A36',marginTop:8,fontFamily:Platform.OS==='web'?'Georgia':undefined,fontSize:37,fontWeight:'700',letterSpacing:-0.8},
+  cityDescription:{color:'#686C66',marginTop:12,fontSize:14,lineHeight:21},detailHero:{marginBottom:18,backgroundColor:'#E6EEE5',borderRadius:23,padding:24},
+  detailEmoji:{fontSize:52,marginBottom:16},detailTitle:{color:'#243A36',marginTop:8,fontFamily:Platform.OS==='web'?'Georgia':undefined,fontSize:32,lineHeight:38,fontWeight:'700'},
+  detailDescription:{color:'#686C66',fontSize:14,lineHeight:22,marginTop:8},duration:{color:'#5E7069',fontSize:12,marginTop:16},
   saveButton:{alignSelf:'stretch',alignItems:'center',paddingVertical:16},
-  scratchCard:{backgroundColor:'#263B35',borderRadius:20,padding:22,marginTop:22,marginBottom:10},scratchEyebrow:{color:'#D6B99D',fontSize:9,fontWeight:'800',letterSpacing:1.6},scratchTitle:{color:'#FFF9F1',fontSize:22,lineHeight:28,fontWeight:'800',marginTop:14},scratchCopy:{color:'#D8DED8',fontSize:12,lineHeight:18,marginTop:8},scratchSurface:{backgroundColor:'#D9B99C',borderRadius:16,padding:18,marginTop:18,minHeight:112,justifyContent:'center',borderWidth:2,borderColor:'#E8CFB8'},scratchSurfaceTitle:{color:'#3D342D',fontSize:11,fontWeight:'900',letterSpacing:1.5,textAlign:'center'},scratchSurfaceCopy:{color:'#5E5146',fontSize:11,lineHeight:17,textAlign:'center',marginTop:8},scratchTrack:{height:7,backgroundColor:'#B99A7F',borderRadius:5,overflow:'hidden',marginTop:14},scratchFill:{height:7,backgroundColor:'#F8E8D8',borderRadius:5},scratchHint:{color:'#6A5849',fontSize:9,fontWeight:'700',textAlign:'right',marginTop:6},
+  scratchCard:{backgroundColor:'#203F3D',borderRadius:20,padding:22,marginTop:22,marginBottom:10},scratchEyebrow:{color:'#D6B99D',fontSize:9,fontWeight:'800',letterSpacing:1.6},scratchTitle:{color:'#FFF9F1',fontSize:22,lineHeight:28,fontWeight:'800',marginTop:14},scratchCopy:{color:'#D8DED8',fontSize:12,lineHeight:18,marginTop:8},scratchSurface:{backgroundColor:'#D9B99C',borderRadius:16,padding:18,marginTop:18,minHeight:112,justifyContent:'center',borderWidth:2,borderColor:'#E8CFB8'},scratchSurfaceTitle:{color:'#3D342D',fontSize:11,fontWeight:'900',letterSpacing:1.5,textAlign:'center'},scratchSurfaceCopy:{color:'#5E5146',fontSize:11,lineHeight:17,textAlign:'center',marginTop:8},scratchTrack:{height:7,backgroundColor:'#B99A7F',borderRadius:5,overflow:'hidden',marginTop:14},scratchFill:{height:7,backgroundColor:'#F8E8D8',borderRadius:5},scratchHint:{color:'#6A5849',fontSize:9,fontWeight:'700',textAlign:'right',marginTop:6},
   successMessage:{color:'#397454',fontSize:13,fontWeight:'700',marginTop:18},
-  memoryComposer:{backgroundColor:'#FFF',borderRadius:18,borderWidth:1,borderColor:'#EEEAE3',padding:16,marginTop:18},photoPicker:{height:150,borderRadius:14,borderWidth:1,borderStyle:'dashed',borderColor:'#D9CFC3',backgroundColor:'#FBF9F6',alignItems:'center',justifyContent:'center',marginTop:14,overflow:'hidden'},photoPickerText:{color:'#B56549',fontSize:13,fontWeight:'800'},photoPreview:{width:'100%',height:'100%',resizeMode:'cover'},storyInput:{height:110,textAlignVertical:'top'},memoryFieldLabel:{color:'#686C66',fontSize:11,fontWeight:'800',marginTop:16},ratingRow:{flexDirection:'row',gap:12,marginTop:8},ratingStar:{fontSize:27,color:'#D9CFC3'},ratingStarSelected:{color:'#D78A4E'},cancelComposer:{alignSelf:'center',padding:12,marginTop:4},memoryJournal:{backgroundColor:'#FFF',borderRadius:18,padding:16,marginTop:16,borderWidth:1,borderColor:'#EEEAE3'},memoryPhoto:{width:'100%',height:210,borderRadius:12,marginTop:12,resizeMode:'cover'},memoryStory:{color:'#4D514B',fontSize:14,lineHeight:22,marginTop:12},memoryMeta:{color:'#898C85',fontSize:11,marginTop:8},
-  memoryDetail:{backgroundColor:'#FFF',borderRadius:22,overflow:'hidden',borderWidth:1,borderColor:'#EEEAE3',marginBottom:18},
-  memoryCover:{width:'100%',height:270,resizeMode:'cover'},memoryCoverEmpty:{backgroundColor:'#F1E8DE',alignItems:'center',justifyContent:'center'},
-  memoryDetailBody:{padding:20},memoryDetailTitle:{color:'#242923',fontSize:28,lineHeight:34,fontWeight:'800',letterSpacing:-0.8,marginTop:8},
+  memoryComposer:{backgroundColor:'#FFF',borderRadius:18,borderWidth:1,borderColor:'#E1E4DB',padding:16,marginTop:18},photoPicker:{height:150,borderRadius:14,borderWidth:1,borderStyle:'dashed',borderColor:'#C9D5CB',backgroundColor:'#FBF9F6',alignItems:'center',justifyContent:'center',marginTop:14,overflow:'hidden'},photoPickerText:{color:'#9F5038',fontSize:13,fontWeight:'800'},photoPreview:{width:'100%',height:'100%',resizeMode:'cover'},storyInput:{height:110,textAlignVertical:'top'},memoryFieldLabel:{fontWeight:'800',marginTop:16,fontSize:13,color:'#53655D'},ratingRow:{flexDirection:'row',gap:12,marginTop:8},ratingStar:{fontSize:27,color:'#C9D5CB'},ratingStarSelected:{color:'#D78A4E'},cancelComposer:{alignSelf:'center',padding:12,marginTop:4},memoryJournal:{backgroundColor:'#FFF',borderRadius:18,padding:16,marginTop:16,borderWidth:1,borderColor:'#E1E4DB'},memoryPhoto:{width:'100%',height:210,borderRadius:12,marginTop:12,resizeMode:'cover'},memoryStory:{color:'#4D514B',marginTop:12,fontSize:15,lineHeight:23},memoryMeta:{color:'#5E7069',fontSize:11,marginTop:8},
+  memoryDetail:{backgroundColor:'#FFF',borderRadius:22,overflow:'hidden',borderWidth:1,borderColor:'#E1E4DB',marginBottom:18},
+  memoryCover:{width:'100%',height:270,resizeMode:'cover'},memoryCoverEmpty:{backgroundColor:'#F1E5D6',alignItems:'center',justifyContent:'center'},
+  memoryDetailBody:{padding:20},memoryDetailTitle:{color:'#203835',letterSpacing:-0.8,marginTop:8,fontFamily:Platform.OS==='web'?'Georgia':undefined,fontSize:33,lineHeight:39,fontWeight:'700'},
   memoryDetailLocation:{color:'#686C66',fontSize:12,fontWeight:'600',marginTop:8},
   memoryDetailMeta:{flexDirection:'row',flexWrap:'wrap',gap:8,marginTop:14},
-  memoryMetaPill:{backgroundColor:'#F7F2EC',borderRadius:16,paddingVertical:7,paddingHorizontal:11},
+  memoryMetaPill:{backgroundColor:'#F2EBE0',borderRadius:16,paddingVertical:7,paddingHorizontal:11},
   memoryMetaPillText:{color:'#7B6759',fontSize:11,fontWeight:'700'},
-  memoryDetailStory:{color:'#4D514B',fontSize:14,lineHeight:23,marginTop:18},
-  memoryPointsRow:{flexDirection:'row',justifyContent:'space-between',alignItems:'center',borderTopWidth:1,borderTopColor:'#EEEAE3',marginTop:20,paddingTop:16},
-  messageBubble:{maxWidth:'84%',borderRadius:16,padding:12,marginBottom:4},messageMine:{alignSelf:'flex-end',backgroundColor:'#263B35'},messageTheirs:{alignSelf:'flex-start',backgroundColor:'#FFF',borderWidth:1,borderColor:'#EEEAE3'},messageBody:{fontSize:13,lineHeight:19},messageMineText:{color:'#FFF9F1'},messageTheirsText:{color:'#282B27'},messageTime:{fontSize:8,marginTop:6,opacity:0.7},messageComposer:{flexDirection:'row',alignItems:'flex-end',gap:8,marginTop:16,paddingTop:10,borderTopWidth:1,borderTopColor:'#EEEAE3'},messageInput:{flex:1,minHeight:44,maxHeight:110,backgroundColor:'#FFF',borderWidth:1,borderColor:'#E8E1D8',borderRadius:14,padding:12,color:'#282B27'},messageSend:{backgroundColor:'#263B35',borderRadius:14,paddingVertical:13,paddingHorizontal:16},messageSendText:{color:'#FFF9F1',fontSize:12,fontWeight:'800'},messageUnread:{backgroundColor:'#C96E4F',borderRadius:12,minWidth:22,height:22,alignItems:'center',justifyContent:'center'},messageUnreadText:{color:'#FFF',fontSize:10,fontWeight:'800'},
-  memoryPointsLabel:{color:'#898C85',fontSize:8,fontWeight:'800',letterSpacing:1},
+  memoryDetailStory:{color:'#4D514B',marginTop:18,fontSize:15,lineHeight:24},
+  memoryPointsRow:{flexDirection:'row',justifyContent:'space-between',alignItems:'center',borderTopWidth:1,borderTopColor:'#E1E4DB',marginTop:20,paddingTop:16},
+  messageBubble:{maxWidth:'84%',borderRadius:16,padding:12,marginBottom:4},messageMine:{alignSelf:'flex-end',backgroundColor:'#203F3D'},messageTheirs:{alignSelf:'flex-start',backgroundColor:'#FFF',borderWidth:1,borderColor:'#E1E4DB'},messageBody:{fontSize:14,lineHeight:21},messageMineText:{color:'#FFF9F1'},messageTheirsText:{color:'#243A36'},messageTime:{marginTop:6,opacity:0.7,fontSize:10},messageComposer:{flexDirection:'row',alignItems:'flex-end',gap:8,marginTop:16,paddingTop:10,borderTopWidth:1,borderTopColor:'#E1E4DB'},messageInput:{flex:1,minHeight:44,maxHeight:110,backgroundColor:'#FFF',borderWidth:1,borderColor:'#E8E1D8',borderRadius:14,padding:12,color:'#243A36'},messageSend:{backgroundColor:'#203F3D',borderRadius:14,paddingVertical:13,paddingHorizontal:16},messageSendText:{color:'#FFF9F1',fontSize:12,fontWeight:'800'},messageUnread:{backgroundColor:'#AB5039',borderRadius:12,minWidth:22,height:22,alignItems:'center',justifyContent:'center'},messageUnreadText:{color:'#FFF',fontSize:10,fontWeight:'800'},
+  memoryPointsLabel:{color:'#5E7069',fontSize:8,fontWeight:'800',letterSpacing:1},
   memoryPointsValue:{color:'#397454',fontSize:19,fontWeight:'900',marginTop:4},
   memoryBonusHint:{color:'#A16B50',fontSize:10,fontWeight:'700',maxWidth:120,textAlign:'right'},
   viewListsLink:{alignSelf:'center',padding:16},listPage:{paddingTop:8},
-  travelPlanBack:{paddingVertical:8,marginBottom:10},travelPlanBackText:{color:'#39758A',fontWeight:'800',fontSize:13},
-  travelPlanDetailHero:{backgroundColor:'#174B65',borderRadius:20,padding:19,marginBottom:18},
-  travelPlanDetailTitle:{color:'#FFF',fontSize:26,fontWeight:'900',marginTop:10},travelPlanDetailSub:{color:'#D9E5E6',fontSize:11,marginTop:14,fontWeight:'700'},
-  travelPlanSectionTitle:{color:'#263238',fontSize:17,fontWeight:'900',marginBottom:6},
-  travelPlanAreaCard:{backgroundColor:'#FFF',borderRadius:17,padding:15,marginTop:13,borderWidth:1,borderColor:'#E8E1D6'},
+  travelPlanBack:{paddingVertical:8,marginBottom:10},travelPlanBackText:{color:'#326E73',fontWeight:'800',fontSize:13},
+  travelPlanDetailHero:{backgroundColor:'#174C54',marginBottom:18,padding:22,borderRadius:23},
+  travelPlanDetailTitle:{color:'#FFF',marginTop:10,fontFamily:Platform.OS==='web'?'Georgia':undefined,fontWeight:'700',fontSize:31,lineHeight:37},travelPlanDetailSub:{color:'#D9E5E6',marginTop:14,fontWeight:'700',fontSize:13,lineHeight:19},
+  travelPlanSectionTitle:{color:'#203835',fontWeight:'900',marginBottom:6,fontSize:20},
+  travelPlanAreaCard:{backgroundColor:'#FFF',marginTop:13,borderWidth:1,borderColor:'#E8E1D6',padding:17,borderRadius:17},
   travelPlanAreaHeader:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',paddingBottom:10,borderBottomWidth:1,borderBottomColor:'#EEEAE2'},
-  travelPlanAreaName:{color:'#263238',fontSize:17,fontWeight:'900'},travelPlanAreaCount:{color:'#8A7568',fontSize:10,marginTop:3},travelPlanAreaPin:{fontSize:22,color:'#4D91A5'},
-  travelPlanLinkedItem:{flexDirection:'row',alignItems:'center',paddingVertical:11,borderBottomWidth:1,borderBottomColor:'#F0EDE7'},
-  travelPlanLinkedTitle:{color:'#263238',fontSize:12,fontWeight:'800'},travelPlanLinkedCheck:{color:'#4D91A5',fontSize:17,fontWeight:'900'},
-  travelPlanAddIdeaLink:{paddingVertical:12},travelPlanAddIdeaText:{color:'#A45F48',fontSize:11,fontWeight:'900'},
-  travelPlanPickerItem:{flexDirection:'row',alignItems:'center',paddingVertical:10,paddingHorizontal:9,backgroundColor:'#F7F5ED',borderRadius:10,marginBottom:6},
-  travelPlanPickerAction:{color:'#39758A',fontSize:10,fontWeight:'900'},
+  travelPlanAreaName:{color:'#203835',fontWeight:'900',fontSize:18},travelPlanAreaCount:{color:'#8A7568',marginTop:3,fontSize:12},travelPlanAreaPin:{fontSize:22,color:'#357E83'},
+  travelPlanLinkedItem:{flexDirection:'row',alignItems:'center',paddingVertical:11,borderBottomWidth:1,borderBottomColor:'#E4E6DE'},
+  travelPlanLinkedTitle:{color:'#203835',fontWeight:'800',fontSize:14},travelPlanLinkedCheck:{color:'#357E83',fontSize:17,fontWeight:'900'},
+  travelPlanAddIdeaLink:{paddingVertical:12},travelPlanAddIdeaText:{color:'#A44D37',fontSize:11,fontWeight:'900'},
+  travelPlanPickerItem:{flexDirection:'row',alignItems:'center',paddingVertical:10,paddingHorizontal:9,backgroundColor:'#F8F5EF',borderRadius:10,marginBottom:6},
+  travelPlanPickerAction:{color:'#326E73',fontSize:10,fontWeight:'900'},
   myListSectionSwitch:{flexDirection:'row',backgroundColor:'#EDE9DF',borderRadius:15,padding:4,marginBottom:16},
   myListSectionTab:{flex:1,paddingVertical:11,paddingHorizontal:8,borderRadius:12,alignItems:'center'},
-  myListSectionTabActive:{backgroundColor:'#174B65'},myListSectionTabText:{color:'#53636A',fontSize:13,fontWeight:'800'},
-  myListSectionTabTextActive:{color:'#FFF'},myListSectionTabHint:{color:'#78817E',fontSize:9,marginTop:3},
-  myListSectionTabHintActive:{color:'#D9E5E6'},travelPlansHero:{backgroundColor:'#174B65',borderRadius:22,padding:20,marginBottom:18,overflow:'hidden'},
-  travelPlanCreateButton:{alignSelf:'flex-start',backgroundColor:'#F2C477',paddingVertical:11,paddingHorizontal:15,borderRadius:12,marginTop:18},
-  travelPlanCreateButtonText:{color:'#263238',fontSize:12,fontWeight:'900'},
+  myListSectionTabActive:{backgroundColor:'#174C54'},myListSectionTabText:{color:'#53636A',fontWeight:'800',fontSize:14},
+  myListSectionTabTextActive:{color:'#FFF'},myListSectionTabHint:{color:'#78817E',marginTop:3,fontSize:11},
+  myListSectionTabHintActive:{color:'#D9E5E6'},travelPlansHero:{backgroundColor:'#174C54',borderRadius:22,padding:20,marginBottom:18,overflow:'hidden'},
+  travelPlanCreateButton:{alignSelf:'flex-start',backgroundColor:'#E8BA69',paddingVertical:11,paddingHorizontal:15,borderRadius:12,marginTop:18},
+  travelPlanCreateButtonText:{color:'#203835',fontSize:12,fontWeight:'900'},
   travelPlanForm:{backgroundColor:'#FFF',borderRadius:17,padding:16,marginBottom:17,borderWidth:1,borderColor:'#E8E1D6',gap:10},
-  travelPlanCard:{backgroundColor:'#FFF',borderRadius:18,padding:17,marginBottom:13,borderWidth:1,borderColor:'#E8E1D6'},
+  travelPlanCard:{backgroundColor:'#FFF',marginBottom:13,borderWidth:1,borderColor:'#E8E1D6',padding:19,borderRadius:18},
   travelPlanCardTop:{flexDirection:'row',justifyContent:'space-between',alignItems:'center'},
   travelPlanCardEyebrow:{color:'#A16B50',fontSize:9,fontWeight:'900',letterSpacing:1.3},travelPlanCardIcon:{fontSize:23},
-  travelPlanCardTitle:{color:'#263238',fontSize:21,fontWeight:'900',marginTop:10},travelPlanCardDestination:{color:'#39758A',fontSize:13,fontWeight:'800',marginTop:5},
-  travelPlanCardHint:{color:'#68736F',fontSize:11,lineHeight:17,marginTop:10},travelPlanCardFooter:{borderTopWidth:1,borderTopColor:'#EEEAE2',marginTop:14,paddingTop:11},
-  travelPlanCardStatus:{color:'#8E5845',fontSize:8,fontWeight:'900',letterSpacing:1},
-  myListHero:{backgroundColor:'#174B65',borderRadius:22,padding:20,marginBottom:18,overflow:'hidden'},
-  myListEyebrow:{color:'#F2C477',fontSize:9,fontWeight:'900',letterSpacing:1.6},
-  myListTitle:{color:'#F7F5ED',fontSize:32,fontWeight:'900',letterSpacing:-1,marginTop:7},
-  myListIntro:{color:'#E1EBED',fontSize:12,lineHeight:18,marginTop:4},
+  travelPlanCardTitle:{color:'#203835',marginTop:10,fontSize:23,fontFamily:Platform.OS==='web'?'Georgia':undefined,fontWeight:'700'},travelPlanCardDestination:{color:'#326E73',fontSize:13,fontWeight:'800',marginTop:5},
+  travelPlanCardHint:{color:'#68736F',marginTop:10,fontSize:13,lineHeight:19},travelPlanCardFooter:{borderTopWidth:1,borderTopColor:'#EEEAE2',marginTop:14,paddingTop:11},
+  travelPlanCardStatus:{color:'#874D38',fontSize:8,fontWeight:'900',letterSpacing:1},
+  myListHero:{backgroundColor:'#174C54',marginBottom:18,overflow:'hidden',borderRadius:24,padding:23},
+  myListEyebrow:{color:'#E8BA69',fontSize:9,fontWeight:'900',letterSpacing:1.6},
+  myListTitle:{color:'#F8F5EF',letterSpacing:-1,marginTop:7,fontFamily:Platform.OS==='web'?'Georgia':undefined,fontSize:36,fontWeight:'700'},
+  myListIntro:{color:'#E1EBED',marginTop:4,fontSize:14,lineHeight:21},
   myListStats:{flexDirection:'row',alignItems:'center',marginTop:22},
   myListStat:{flex:1},
   myListStatValue:{color:'#FFF',fontSize:24,fontWeight:'900'},
-  myListStatLabel:{color:'#D9E5E6',fontSize:8,fontWeight:'800',letterSpacing:1,marginTop:3},
+  myListStatLabel:{color:'#D9E5E6',fontWeight:'800',letterSpacing:1,marginTop:3,fontSize:10},
   myListStatDivider:{width:1,height:31,backgroundColor:'rgba(255,255,255,0.22)',marginHorizontal:12},
-  myListControls:{backgroundColor:'#F3EFE7',borderRadius:17,padding:14,marginBottom:17,borderWidth:1,borderColor:'#E8E1D6'},
-  myListControlTitle:{color:'#8E5845',fontSize:9,fontWeight:'900',letterSpacing:1.3,marginBottom:11},
+  myListControls:{backgroundColor:'#F0ECE3',borderRadius:17,padding:14,marginBottom:17,borderWidth:1,borderColor:'#E8E1D6'},
+  myListControlTitle:{color:'#874D38',fontSize:9,fontWeight:'900',letterSpacing:1.3,marginBottom:11},
   myListChipRow:{flexDirection:'row',flexWrap:'wrap',gap:7},
-  myListChip:{paddingVertical:8,paddingHorizontal:11,borderRadius:18,backgroundColor:'#FFF',borderWidth:1,borderColor:'#E8E1D6'},
-  myListChipActive:{backgroundColor:'#174B65',borderColor:'#174B65'},
-  myListChipText:{color:'#59615D',fontSize:10,fontWeight:'700'},
+  myListChip:{backgroundColor:'#FFF',borderWidth:1,borderColor:'#E8E1D6',paddingVertical:9,paddingHorizontal:12,borderRadius:12},
+  myListChipActive:{backgroundColor:'#174C54',borderColor:'#174C54'},
+  myListChipText:{color:'#59615D',fontWeight:'700',fontSize:12},
   myListChipTextActive:{color:'#FFF'},
   myListChipDisabled:{backgroundColor:'#EAE5DC',borderColor:'#EAE5DC'},
   myListChipDisabledText:{color:'#92938C',fontSize:10,fontWeight:'700'},
-  myListPrivacyNote:{color:'#85877F',fontSize:9,lineHeight:14,marginTop:10},
-  myListGroup:{backgroundColor:'#FFF',borderRadius:16,padding:13,marginBottom:11,borderWidth:1,borderColor:'#EEEAE3'},
+  myListPrivacyNote:{marginTop:10,fontSize:11,lineHeight:16,color:'#5E7069'},
+  myListGroup:{backgroundColor:'#FFF',marginBottom:11,borderWidth:1,borderColor:'#E1E4DB',padding:15,borderRadius:17},
   myListGroupHeader:{flexDirection:'row',alignItems:'center',paddingVertical:3},
-  myListGroupTitle:{color:'#263B35',fontSize:16,fontWeight:'800'},
-  myListGroupCount:{color:'#8A8D85',fontSize:10,marginTop:3},
-  myListGroupChevron:{color:'#B56549',fontSize:22,fontWeight:'700',paddingHorizontal:7},
-  myListActivity:{flexDirection:'row',alignItems:'center',paddingVertical:12,borderTopWidth:1,borderTopColor:'#F0EDE7'},
-  ideaMoveButton:{width:40,minHeight:44,alignItems:'center',justifyContent:'center',borderRadius:10,backgroundColor:'#F3EFE7',borderWidth:1,borderColor:'#E8E1D6'},
-  ideaMoveText:{color:'#174B65',fontSize:20,fontWeight:'800'},
+  myListGroupTitle:{color:'#203F3D',fontWeight:'800',fontSize:18},
+  myListGroupCount:{marginTop:3,fontSize:12,color:'#5E7069'},
+  myListGroupChevron:{color:'#9F5038',fontSize:22,fontWeight:'700',paddingHorizontal:7},
+  myListActivity:{flexDirection:'row',alignItems:'center',paddingVertical:12,borderTopWidth:1,borderTopColor:'#E4E6DE'},
+  ideaMoveButton:{width:40,minHeight:44,alignItems:'center',justifyContent:'center',borderRadius:10,backgroundColor:'#F0ECE3',borderWidth:1,borderColor:'#E8E1D6'},
+  ideaMoveText:{color:'#174C54',fontSize:20,fontWeight:'800'},
   myListActivityIcon:{width:42,height:42,borderRadius:13,backgroundColor:'#F5E9E1',alignItems:'center',justifyContent:'center'},
   catalogueStatus:{flexDirection:'row',alignItems:'center',gap:10,paddingVertical:16,paddingHorizontal:8},catalogueError:{color:'#9B553E',fontSize:12,lineHeight:18,paddingVertical:12},
-  activity:{backgroundColor:'#FFF',borderRadius:17,padding:12,marginBottom:10,flexDirection:'row',alignItems:'center',borderWidth:1,borderColor:'#F0EDE7'},
-  activityIcon:{width:58,height:58,borderRadius:13,backgroundColor:'#F3EAE0',alignItems:'center',justifyContent:'center',resizeMode:'cover'},memoryListStory:{color:'#686C66',fontSize:11,lineHeight:15,marginTop:5},
-  tag:{color:'#C47759',fontSize:8,fontWeight:'800',letterSpacing:1.2},activityTitle:{color:'#282B27',fontSize:13,fontWeight:'800',marginTop:4},
-  plus:{color:'#C96E4F',fontSize:24,paddingHorizontal:5},footer:{textAlign:'center',color:'#A3A49E',fontSize:10,marginTop:24,letterSpacing:0.5},
+  activity:{backgroundColor:'#FFF',flexDirection:'row',alignItems:'center',borderWidth:1,padding:14,borderRadius:16,marginBottom:11,borderColor:'#E0E5DC'},
+  activityIcon:{alignItems:'center',justifyContent:'center',resizeMode:'cover',width:62,height:62,borderRadius:13,backgroundColor:'#F2E5D7'},memoryListStory:{color:'#686C66',fontSize:11,lineHeight:15,marginTop:5},
+  tag:{fontWeight:'800',fontSize:10,letterSpacing:0.9,color:'#9F5038'},activityTitle:{marginTop:4,fontSize:15,fontWeight:'800',color:'#243A36'},
+  plus:{color:'#AB5039',fontSize:24,paddingHorizontal:5},footer:{textAlign:'center',color:'#A3A49E',fontSize:10,marginTop:24,letterSpacing:0.5},
   empty:{alignItems:'center',justifyContent:'center',paddingTop:110,paddingHorizontal:18},emptyText:{color:'#858981',fontSize:13,lineHeight:20,textAlign:'center',marginTop:10,maxWidth:270},
-  profile:{alignItems:'center',paddingTop:34,paddingHorizontal:8},profileInput:{width:'100%',backgroundColor:'#FFF',borderWidth:1,borderColor:'#E8E1D8',borderRadius:12,padding:13,color:'#282B27',fontSize:14,marginBottom:10},profileBioInput:{minHeight:84,textAlignVertical:'top'},profileBio:{color:'#777B74',fontSize:13,lineHeight:19,textAlign:'center',marginTop:8,maxWidth:300},editProfileButton:{borderWidth:1,borderColor:'#D9CFC3',borderRadius:20,paddingVertical:8,paddingHorizontal:18,marginTop:14},editProfileText:{color:'#8E5845',fontSize:11,fontWeight:'800'},profileActions:{flexDirection:'row',gap:10,marginBottom:8},profileSaveButton:{backgroundColor:'#263B35',borderRadius:20,paddingVertical:10,paddingHorizontal:18},profileSaveText:{color:'#FFF9F1',fontSize:11,fontWeight:'800'},profileCancelButton:{borderWidth:1,borderColor:'#D9CFC3',borderRadius:20,paddingVertical:10,paddingHorizontal:18},profileCancelText:{color:'#8E5845',fontSize:11,fontWeight:'700'},profileMessage:{color:'#397454',fontSize:11,marginTop:8,textAlign:'center'},profileAvatar:{width:88,height:88,borderRadius:44,backgroundColor:'#F0E7DC',alignItems:'center',justifyContent:'center',marginBottom:18},
-  profileAvatarButton:{alignItems:'center',marginBottom:4},profileAvatarImage:{width:88,height:88,borderRadius:44},avatarUploading:{position:'absolute',left:0,right:0,top:0,bottom:0,borderRadius:44,backgroundColor:'rgba(38,59,53,0.65)',alignItems:'center',justifyContent:'center'},changePhotoText:{color:'#B56549',fontSize:10,fontWeight:'800',marginTop:8},profileAvatarText:{fontSize:42,color:'#C56D4D'},profileCard:{backgroundColor:'#FFF',borderRadius:17,padding:18,marginTop:18,width:'100%',borderWidth:1,borderColor:'#F0EDE7'},
-  progressCard:{backgroundColor:'#263B35',borderRadius:20,padding:20,marginTop:24,width:'100%'},pointsValue:{color:'#FFF9F1',fontSize:34,fontWeight:'800',marginTop:10},pointsUnit:{color:'#D6B99D',fontSize:10,letterSpacing:1.5},progressCaption:{color:'#D8DED8',fontSize:11,marginTop:4},progressStats:{flexDirection:'row',marginTop:20,borderTopWidth:1,borderTopColor:'#53645D',paddingTop:14},progressStat:{flex:1},statNumber:{color:'#FFF9F1',fontSize:22,fontWeight:'800'},statLabel:{color:'#D6B99D',fontSize:8,fontWeight:'800',letterSpacing:1.2,marginTop:3},
-  pointRow:{flexDirection:'row',alignItems:'center',paddingVertical:12,borderBottomWidth:1,borderBottomColor:'#F0EDE7'},pointReason:{color:'#282B27',fontSize:12,fontWeight:'700'},pointDate:{color:'#898C85',fontSize:10,marginTop:3},pointAmount:{color:'#397454',fontSize:13,fontWeight:'800'},
-  badgeRow:{flexDirection:'row',alignItems:'center',paddingVertical:12,borderBottomWidth:1,borderBottomColor:'#F0EDE7',gap:12},badgeIcon:{fontSize:28},badgeName:{color:'#282B27',fontSize:13,fontWeight:'800'},badgeDescription:{color:'#898C85',fontSize:10,marginTop:3},badgeCheck:{color:'#397454',fontSize:18,fontWeight:'800'},
-  profileCopy:{color:'#777B74',fontSize:13,lineHeight:20,marginTop:10},rewardValue:{color:'#E8B58E',fontSize:14,fontWeight:'900',letterSpacing:1.2,marginTop:14},secondaryButton:{borderWidth:1,borderColor:'#D9CFC3',borderRadius:22,paddingVertical:12,paddingHorizontal:24,marginTop:24},
-  secondaryButtonText:{color:'#8E5845',fontWeight:'700',fontSize:12},
+  profile:{alignItems:'center',paddingTop:34,paddingHorizontal:8},profileInput:{width:'100%',backgroundColor:'#FFF',borderWidth:1,borderColor:'#E8E1D8',borderRadius:12,padding:13,color:'#243A36',fontSize:14,marginBottom:10},profileBioInput:{minHeight:84,textAlignVertical:'top'},profileBio:{color:'#586962',fontSize:13,lineHeight:19,textAlign:'center',marginTop:8,maxWidth:300},editProfileButton:{borderWidth:1,borderColor:'#C9D5CB',borderRadius:20,paddingVertical:8,paddingHorizontal:18,marginTop:14},editProfileText:{color:'#874D38',fontSize:11,fontWeight:'800'},profileActions:{flexDirection:'row',gap:10,marginBottom:8},profileSaveButton:{backgroundColor:'#203F3D',borderRadius:20,paddingVertical:10,paddingHorizontal:18},profileSaveText:{color:'#FFF9F1',fontSize:11,fontWeight:'800'},profileCancelButton:{borderWidth:1,borderColor:'#C9D5CB',borderRadius:20,paddingVertical:10,paddingHorizontal:18},profileCancelText:{color:'#874D38',fontSize:11,fontWeight:'700'},profileMessage:{color:'#397454',fontSize:11,marginTop:8,textAlign:'center'},profileAvatar:{width:88,height:88,borderRadius:44,backgroundColor:'#F0E3D2',alignItems:'center',justifyContent:'center',marginBottom:18},
+  profileAvatarButton:{alignItems:'center',marginBottom:4},profileAvatarImage:{width:88,height:88,borderRadius:44},avatarUploading:{position:'absolute',left:0,right:0,top:0,bottom:0,borderRadius:44,backgroundColor:'rgba(38,59,53,0.65)',alignItems:'center',justifyContent:'center'},changePhotoText:{color:'#9F5038',fontSize:10,fontWeight:'800',marginTop:8},profileAvatarText:{fontSize:42,color:'#C56D4D'},profileCard:{backgroundColor:'#FFF',marginTop:18,width:'100%',borderWidth:1,borderColor:'#E4E6DE',padding:19,borderRadius:18},
+  progressCard:{backgroundColor:'#203F3D',borderRadius:20,padding:20,marginTop:24,width:'100%'},pointsValue:{color:'#FFF9F1',fontSize:34,fontWeight:'800',marginTop:10},pointsUnit:{color:'#D6B99D',fontSize:10,letterSpacing:1.5},progressCaption:{color:'#D8DED8',fontSize:11,marginTop:4},progressStats:{flexDirection:'row',marginTop:20,borderTopWidth:1,borderTopColor:'#53645D',paddingTop:14},progressStat:{flex:1},statNumber:{color:'#FFF9F1',fontSize:22,fontWeight:'800'},statLabel:{color:'#D6B99D',fontSize:8,fontWeight:'800',letterSpacing:1.2,marginTop:3},
+  pointRow:{flexDirection:'row',alignItems:'center',paddingVertical:12,borderBottomWidth:1,borderBottomColor:'#E4E6DE'},pointReason:{color:'#243A36',fontSize:12,fontWeight:'700'},pointDate:{color:'#5E7069',fontSize:10,marginTop:3},pointAmount:{color:'#397454',fontSize:13,fontWeight:'800'},
+  badgeRow:{flexDirection:'row',alignItems:'center',paddingVertical:12,borderBottomWidth:1,borderBottomColor:'#E4E6DE',gap:12},badgeIcon:{fontSize:28},badgeName:{color:'#243A36',fontSize:13,fontWeight:'800'},badgeDescription:{color:'#5E7069',fontSize:10,marginTop:3},badgeCheck:{color:'#397454',fontSize:18,fontWeight:'800'},
+  profileCopy:{color:'#586962',marginTop:10,fontSize:14,lineHeight:21},rewardValue:{color:'#E8B58E',fontSize:14,fontWeight:'900',letterSpacing:1.2,marginTop:14},secondaryButton:{borderWidth:1,borderRadius:12,borderColor:'#CBD9CE',backgroundColor:'#FFFDF8',paddingVertical:12,paddingHorizontal:19,marginTop:16},
+  secondaryButtonText:{fontSize:13,color:'#345B53',fontWeight:'800'},
   profilePage:{paddingTop:8,paddingBottom:24},
-  profileIdentityCard:{backgroundColor:'#FFF',borderRadius:22,padding:16,flexDirection:'row',flexWrap:'wrap',alignItems:'flex-start',gap:12,borderWidth:1,borderColor:'#F0EDE7'},
+  profileIdentityCard:{backgroundColor:'#FFF',flexDirection:'row',flexWrap:'wrap',alignItems:'flex-start',gap:12,borderWidth:1,borderColor:'#E4E6DE',padding:19,borderRadius:22},
   profileIdentityDetails:{flex:1,minWidth:0},
-  profileDisplayName:{color:'#242923',fontSize:23,lineHeight:28,fontWeight:'800',letterSpacing:-0.7,marginTop:3},
-  profileEmail:{color:'#969991',fontSize:10,marginTop:4},
+  profileDisplayName:{color:'#203835',letterSpacing:-0.7,marginTop:3,fontFamily:Platform.OS==='web'?'Georgia':undefined,fontSize:29,lineHeight:34,fontWeight:'700'},
+  profileEmail:{color:'#65766E',fontSize:10,marginTop:4},
   profileEditLabel:{color:'#A36B52',fontSize:8,fontWeight:'800',letterSpacing:1,marginTop:4,marginBottom:4},
   profileLevelHeader:{flexDirection:'row',justifyContent:'space-between',alignItems:'center'},
   profileLevelName:{color:'#FFF9F1',fontSize:14,fontWeight:'700',marginTop:7},
   profileLevelIcon:{color:'#E6B58F',fontSize:30},
   levelTrack:{height:6,backgroundColor:'#53645D',borderRadius:6,overflow:'hidden',marginTop:17},
   levelFill:{height:6,backgroundColor:'#E18A68',borderRadius:6},
-  profileStatsGrid:{width:'100%',flexDirection:'row',gap:5,marginTop:2,paddingTop:11,borderTopWidth:1,borderTopColor:'#F0EDE7'},
+  profileStatsGrid:{width:'100%',flexDirection:'row',gap:5,marginTop:2,paddingTop:11,borderTopWidth:1,borderTopColor:'#E4E6DE'},
   profileStatTile:{flex:1,alignItems:'center',backgroundColor:'transparent',paddingVertical:2,paddingHorizontal:1,minHeight:0},
-  profileStatIcon:{fontSize:17,color:'#C47759'},
-  profileStatNumber:{color:'#282B27',fontSize:17,fontWeight:'800'},
-  profileStatLabel:{color:'#898C85',fontSize:7,fontWeight:'800',letterSpacing:0.5,marginTop:2,textAlign:'center'},
+  profileStatIcon:{fontSize:17,color:'#9F5038'},
+  profileStatNumber:{color:'#243A36',fontWeight:'800',fontSize:20},
+  profileStatLabel:{fontWeight:'800',letterSpacing:0.5,marginTop:2,textAlign:'center',fontSize:9,color:'#53675F'},
   profileSection:{marginTop:26},
   profileSectionHeading:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',marginBottom:13},
-  profileSectionCount:{color:'#B56549',fontSize:8,fontWeight:'800',letterSpacing:1},
-  profileEmptyCard:{backgroundColor:'#FFF',borderRadius:17,padding:20,alignItems:'center',borderWidth:1,borderColor:'#F0EDE7'},
+  profileSectionCount:{color:'#9F5038',fontSize:8,fontWeight:'800',letterSpacing:1},
+  profileEmptyCard:{backgroundColor:'#FFF',borderRadius:17,padding:20,alignItems:'center',borderWidth:1,borderColor:'#E4E6DE'},
   profileEmptyIcon:{fontSize:32,marginBottom:8},
-  profileEmptyTitle:{color:'#282B27',fontSize:14,fontWeight:'800'},
+  profileEmptyTitle:{color:'#243A36',fontWeight:'800',fontSize:16},
   badgeGrid:{flexDirection:'row',flexWrap:'wrap',gap:10},
-  badgeTile:{width:'48%',flexGrow:1,backgroundColor:'#FFF',borderRadius:16,padding:14,borderWidth:1,borderColor:'#F0EDE7',minHeight:132},
+  badgeTile:{width:'48%',flexGrow:1,backgroundColor:'#FFF',borderRadius:16,padding:14,borderWidth:1,borderColor:'#E4E6DE',minHeight:132},
   badgeGridIcon:{fontSize:27,marginBottom:8},
-  badgeGridName:{color:'#282B27',fontSize:12,fontWeight:'800'},
-  badgeGridDescription:{color:'#898C85',fontSize:9,lineHeight:14,marginTop:4},
+  badgeGridName:{color:'#243A36',fontSize:12,fontWeight:'800'},
+  badgeGridDescription:{color:'#5E7069',fontSize:9,lineHeight:14,marginTop:4},
   profileMemoryRow:{gap:12,paddingRight:20},
-  profileMemoryCard:{width:150,backgroundColor:'#FFF',borderRadius:16,padding:9,borderWidth:1,borderColor:'#F0EDE7'},
-  profileMemoryPhoto:{width:'100%',height:112,borderRadius:11,resizeMode:'cover'},
-  profileMemoryPhotoEmpty:{backgroundColor:'#F1E8DE',alignItems:'center',justifyContent:'center'},
-  profileMemoryEmoji:{fontSize:32,color:'#B56549'},
-  profileMemoryTitle:{color:'#282B27',fontSize:11,fontWeight:'800',lineHeight:15,marginTop:9},
-  profileMemoryLocation:{color:'#898C85',fontSize:9,marginTop:4},
-  highlightChoice:{backgroundColor:'#FFF',borderRadius:15,padding:10,marginBottom:9,flexDirection:'row',alignItems:'center',gap:12,borderWidth:1,borderColor:'#F0EDE7'},
-  highlightChoiceSelected:{borderColor:'#C96E4F',backgroundColor:'#FCF6F1'},
+  profileMemoryCard:{backgroundColor:'#FFF',borderRadius:16,borderWidth:1,borderColor:'#E4E6DE',width:168,padding:10},
+  profileMemoryPhoto:{width:'100%',borderRadius:11,resizeMode:'cover',height:128},
+  profileMemoryPhotoEmpty:{backgroundColor:'#F1E5D6',alignItems:'center',justifyContent:'center'},
+  profileMemoryEmoji:{fontSize:32,color:'#9F5038'},
+  profileMemoryTitle:{color:'#243A36',fontWeight:'800',marginTop:9,fontSize:13,lineHeight:18},
+  profileMemoryLocation:{color:'#5E7069',marginTop:4,fontSize:11},
+  highlightChoice:{backgroundColor:'#FFF',borderRadius:15,padding:10,marginBottom:9,flexDirection:'row',alignItems:'center',gap:12,borderWidth:1,borderColor:'#E4E6DE'},
+  highlightChoiceSelected:{borderColor:'#AB5039',backgroundColor:'#FCF6F1'},
   highlightChoicePhoto:{width:58,height:58,borderRadius:11,resizeMode:'cover'},
-  highlightChoiceMark:{width:28,height:28,borderRadius:14,textAlign:'center',textAlignVertical:'center',backgroundColor:'#F1E8DE',color:'#B56549',fontSize:18,fontWeight:'800'},
-  highlightPinnedLabel:{color:'#B56549',fontSize:7,fontWeight:'900',letterSpacing:1,marginTop:7},
-  tabs:{flexDirection:'row',borderTopWidth:1,borderTopColor:'#EEEAE3',backgroundColor:'#FFFEFC',paddingTop:10,paddingBottom:8},
-  tab:{flex:1,alignItems:'center',gap:3},tabIcon:{color:'#A2A49D',fontSize:21,height:24},
-  tabLabel:{color:'#969991',fontSize:9,fontWeight:'600'},active:{color:'#C96E4F',fontWeight:'800'}
+  highlightChoiceMark:{width:28,height:28,borderRadius:14,textAlign:'center',textAlignVertical:'center',backgroundColor:'#F1E5D6',color:'#9F5038',fontSize:18,fontWeight:'800'},
+  highlightPinnedLabel:{color:'#9F5038',fontSize:7,fontWeight:'900',letterSpacing:1,marginTop:7},
+  tabs:{flexDirection:'row',borderTopWidth:1,paddingTop:7,paddingBottom:7,paddingHorizontal:8,gap:4,backgroundColor:'#FFFDF8',borderTopColor:'#DCE4DA'},
+  tab:{flex:1,alignItems:'center',minHeight:50,paddingVertical:6,borderRadius:13,justifyContent:'center',gap:3},tabIcon:{fontSize:23,height:26,color:'#607A72'},
+  tabLabel:{fontWeight:'600',fontSize:11,color:'#5B7067'},active:{color:'#174C54',fontWeight:'800'}
 });
