@@ -45,8 +45,21 @@ type Activity = { id: string; cityId: string; title: string; description: string
 type AdminActivityRow={id:string;city_id:string;title:string;description:string|null;category:string|null;
   estimated_minutes:number|null;publication_status:'draft'|'published'|'archived';
   verification_status:'unverified'|'verified'|'rejected';is_official_city_list:boolean;
-  address:string|null;website_url:string|null;verified_at:string|null;verified_by:string|null};
-const adminActivityFields='id,city_id,title,description,category,estimated_minutes,publication_status,verification_status,is_official_city_list,address,website_url,verified_at,verified_by';
+  address:string|null;website_url:string|null;image_url:string|null;verified_at:string|null;verified_by:string|null};
+const adminActivityFields='id,city_id,title,description,category,estimated_minutes,publication_status,verification_status,is_official_city_list,address,website_url,image_url,verified_at,verified_by';
+type AdminEditorialAction='verify'|'return_to_review'|'publish'|'add_official'|'remove_official';
+type AdminEditorialReview={userId:string;row:AdminActivityRow;action:AdminEditorialAction};
+const editorialActionLabels:Record<AdminEditorialAction,string>={
+  verify:'Review & verify',return_to_review:'Return to editing',publish:'Publish experience',
+  add_official:'Add to official list',remove_official:'Remove from official list'
+};
+const editorialActionDescriptions:Record<AdminEditorialAction,string>={
+  verify:'Confirm you have reviewed the actual experience, its city and the details below for accuracy. Verification records you as the reviewer; it does not publish a draft or change official membership.',
+  return_to_review:'This clears the verification of the private draft so its details can be edited again. It remains private.',
+  publish:'This verified draft will become discoverable to explorers. Members can save, complete and share it. It will remain outside the official city list unless you add it separately.',
+  add_official:'This published experience will count toward the current official city list and future city completion. Previously earned city achievements are retained.',
+  remove_official:'This removes the experience from the current official city checklist, but it stays published. Existing saves, memories and earned city achievements are retained. Re-adding requires verification.'
+};
 const catalogueDraftCategories=['Adventure','Culture','Food & Drink','Iconic View','Neighbourhood','Outdoors'];
 type AdminDraftValues={cityId:string;title:string;description:string;category:string;estimatedMinutes:string;address:string;websiteUrl:string};
 type AdminDraftEditor={userId:string;original:AdminActivityRow|null;values:AdminDraftValues};
@@ -130,6 +143,58 @@ async function loadAdminDashboard(client:NonNullable<typeof supabase>,userId:str
 
 function isEditableCatalogueDraft(row:AdminActivityRow):boolean {
   return row.publication_status==='draft'&&row.verification_status==='unverified'&&!row.is_official_city_list&&row.verified_at===null&&row.verified_by===null;
+}
+
+function availableCatalogueActions(row:AdminActivityRow):AdminEditorialAction[] {
+  const actions:AdminEditorialAction[]=[];
+  const audited=row.verification_status==='verified'&&!!row.verified_at&&!!row.verified_by;
+  if(row.publication_status==='draft'&&!row.is_official_city_list){
+    if(row.verification_status==='unverified'&&!!row.title.trim())actions.push('verify');
+    if(row.verification_status==='verified'){
+      if(audited)actions.push('publish');
+      actions.push('return_to_review');
+    }
+  }
+  if(row.publication_status==='published'){
+    if(row.verification_status==='unverified'&&!!row.title.trim())actions.push('verify');
+    if(audited&&!row.is_official_city_list)actions.push('add_official');
+    if(row.is_official_city_list)actions.push('remove_official');
+  }
+  return actions;
+}
+
+// Exact content and editorial state reviewed by the administrator. The RPC
+// locks the row and rejects a stale snapshot, including changes to image URL.
+function editorialReviewSnapshot(row:AdminActivityRow) {
+  return {city_id:row.city_id,title:row.title,description:row.description,category:row.category,
+    estimated_minutes:row.estimated_minutes,address:row.address,website_url:row.website_url,image_url:row.image_url,
+    publication_status:row.publication_status,verification_status:row.verification_status,is_official_city_list:row.is_official_city_list};
+}
+
+async function applyEditorialReview(client:NonNullable<typeof supabase>,review:AdminEditorialReview,stillCurrent:()=>boolean):Promise<AdminActivityRow> {
+  if(!stillCurrent()||!availableCatalogueActions(review.row).includes(review.action))throw new Error('This action is no longer available. Refresh and review the experience.');
+  const expected=editorialReviewSnapshot(review.row);
+  // The deployed RPC independently checks the signed-in administrator and
+  // duplicate/state constraints. Never update editorial columns directly.
+  const result=await client.rpc('apply_catalogue_editorial_action',{p_activity_id:review.row.id,p_action:review.action,p_expected:expected});
+  if(result.error)throw result.error;
+  const row=result.data?.activity as AdminActivityRow|null|undefined;
+  if(result.data?.success!==true||!row||row.id!==review.row.id)throw new Error('The editorial action was not confirmed. Refresh the catalogue to check the current status.');
+  const after={...expected};
+  switch(review.action){
+    case 'verify':after.verification_status='verified';break;
+    case 'return_to_review':after.verification_status='unverified';break;
+    case 'publish':after.publication_status='published';after.is_official_city_list=false;break;
+    case 'add_official':after.is_official_city_list=true;break;
+    case 'remove_official':after.is_official_city_list=false;break;
+  }
+  const actual=editorialReviewSnapshot(row);
+  if((Object.keys(after) as (keyof typeof after)[]).some((key)=>actual[key]!==after[key]) ||
+    (review.action==='verify'&&(row.verified_by!==review.userId||!row.verified_at)) ||
+    (review.action==='return_to_review'&&(row.verified_by!==null||row.verified_at!==null))){
+    throw new Error('The returned state does not match the requested action. Refresh the catalogue to check the current status.');
+  }
+  return row;
 }
 
 function catalogueTitleKey(title:string):string {
@@ -537,6 +602,8 @@ export default function App() {
   const [adminDraftPending,setAdminDraftPending]=useState<{userId:string}|null>(null);
   const [adminDraftError,setAdminDraftError]=useState('');
   const [adminDraftFeedback,setAdminDraftFeedback]=useState('');
+  const [adminEditorialReview,setAdminEditorialReview]=useState<AdminEditorialReview|null>(null);
+  const [adminEditorialError,setAdminEditorialError]=useState('');
   const [settingsScreen, setSettingsScreen] = useState(false);
   const [notificationError, setNotificationError] = useState('');
   const [markingAllNotificationsRead, setMarkingAllNotificationsRead] = useState(false);
@@ -669,6 +736,7 @@ export default function App() {
     setAdminScreenOwner(null);setAdminDashboard(null);setAdminDashboardError('');setAdminDashboardLoading(false);
     setAdminView('experiences');setAdminFilter('all');setAdminCityFilter('');setAdminSearch('');
     setAdminDraftEditor(null);setAdminDraftError('');setAdminDraftFeedback('');
+    setAdminEditorialReview(null);setAdminEditorialError('');
   },[currentUserId]);
   useEffect(()=>{
     setAdminRole(null);
@@ -1754,6 +1822,7 @@ export default function App() {
     setShowAccountMenu(false);setMessagesScreen(false);setNotificationScreen(false);setSettingsScreen(false);
     setAdminDashboard(null);setAdminDashboardLoading(true);setAdminDashboardError('');
     setAdminDraftEditor(null);setAdminDraftError('');setAdminDraftFeedback('');
+    setAdminEditorialReview(null);setAdminEditorialError('');
     setAdminScreenOwner(currentUserId);setAdminDashboardRefresh((value)=>value+1);
   }
 
@@ -1827,21 +1896,91 @@ export default function App() {
     </View>;
   }
 
+  function openEditorialReview(row:AdminActivityRow,action:AdminEditorialAction) {
+    if(!catalogueAdminAllowed||!currentUserId||adminDashboard?.userId!==currentUserId||adminDraftPendingRef.current||
+      !availableCatalogueActions(row).includes(action))return;
+    setAdminEditorialError('');setAdminDraftFeedback('');setAdminDraftEditor(null);
+    setAdminEditorialReview({userId:currentUserId,row,action});
+  }
+
+  async function confirmEditorialReview() {
+    const review=adminEditorialReview,userId=currentUserId,client=supabase;
+    if(!client||!userId||!catalogueAdminAllowed||currentUserIdRef.current!==userId||!review||review.userId!==userId||adminDraftPendingRef.current)return;
+    const operation={userId};adminDraftPendingRef.current=operation;setAdminDraftPending(operation);
+    setAdminEditorialError('');setAdminDraftFeedback('');
+    try{
+      const row=await applyEditorialReview(client,review,()=>currentUserIdRef.current===userId);
+      if(currentUserIdRef.current!==userId)return;
+      setAdminEditorialReview(null);
+      setAdminDraftFeedback(review.action==='verify'?(row.publication_status==='draft'?'Verified. This draft remains private.':'Verified. Publication and official status are unchanged.'):
+        review.action==='return_to_review'?'Private draft returned to editing.':
+        review.action==='publish'?'Published. This experience is discoverable outside the official city list.':
+        review.action==='add_official'?'Added to the official city list.':'Removed from the official city list. The experience remains published.');
+      setAdminView('experiences');setAdminFilter(row.publication_status);setAdminCityFilter(row.city_id);setAdminSearch('');
+      setAdminDashboardLoading(true);setAdminDashboardRefresh((value)=>value+1);
+      // Refresh the member catalogue so city counts and official progress are
+      // recalculated without altering saves, completions or earned snapshots.
+      setCatalogueLoading(true);setCatalogueRefresh((value)=>value+1);
+    }catch(error){
+      if(currentUserIdRef.current===userId)setAdminEditorialError(error&&typeof error==='object'&&'message'in error&&typeof error.message==='string'?error.message:'Could not confirm the editorial action.');
+    }finally{
+      if(adminDraftPendingRef.current===operation){adminDraftPendingRef.current=null;setAdminDraftPending(null);}
+    }
+  }
+
+  function renderEditorialReview(review:AdminEditorialReview,data:AdminDashboard) {
+    const row=review.row;const city=data.cities.find((entry)=>entry.id===row.city_id);
+    const busy=adminDraftPending?.userId===currentUserId;
+    const disabled=!!adminDraftPending||!catalogueAdminAllowed;
+    return <View style={s.adminRecord}>
+      <Text style={s.sectionTitle}>{editorialActionLabels[review.action]}</Text>
+      <Text style={s.activityTitle}>{row.title}</Text>
+      <Text style={s.sub}>{city?city.name+' · '+city.country:'Unknown city'}</Text>
+      <View style={s.myListChipRow}>
+        <Text style={s.adminStatus}>{row.publication_status.toUpperCase()}</Text>
+        <Text style={s.adminStatus}>{row.verification_status.toUpperCase()}</Text>
+        <Text style={s.adminStatus}>{row.is_official_city_list?'OFFICIAL CITY LIST':'OUTSIDE OFFICIAL LIST'}</Text>
+      </View>
+      {!!row.description&&<Text style={s.profileCopy}>{row.description}</Text>}
+      <Text style={s.sub}>{row.category||'No category'} · {row.estimated_minutes===null?'Flexible timing':row.estimated_minutes+' min'}</Text>
+      {!!row.address&&<Text style={s.sub}>Address: {row.address}</Text>}
+      {!!row.website_url&&<Text style={s.sub}>Website: {row.website_url}</Text>}
+      {!!row.image_url&&<Text style={s.sub}>Image URL: {row.image_url}</Text>}
+      <View style={[s.questComposer,{marginTop:8}]}>
+        <Text style={s.activityTitle}>Before you confirm</Text>
+        <Text style={s.profileCopy}>{editorialActionDescriptions[review.action]}</Text>
+      </View>
+      {!!adminEditorialError&&<View>
+        <Text style={s.catalogueError} accessibilityRole="alert">{adminEditorialError}</Text>
+        <TouchableOpacity accessibilityRole="button" disabled={busy} style={{alignSelf:'flex-start',paddingVertical:8}} onPress={()=>{
+          setAdminEditorialReview(null);setAdminEditorialError('');setAdminDashboardLoading(true);setAdminDashboardRefresh((value)=>value+1);
+        }}><Text style={s.seeAll}>Refresh and review again</Text></TouchableOpacity>
+      </View>}
+      <TouchableOpacity accessibilityRole="button" accessibilityState={{disabled,busy}} disabled={disabled}
+        style={[s.cta,disabled&&s.disabled]} onPress={()=>void confirmEditorialReview()}>
+        <Text style={s.ctaText}>{busy?'Confirming…':review.action==='verify'?'Confirm verification':'Confirm '+editorialActionLabels[review.action].toLowerCase()}</Text>
+      </TouchableOpacity>
+      <TouchableOpacity accessibilityRole="button" disabled={busy} onPress={()=>{setAdminEditorialReview(null);setAdminEditorialError('');}}
+        style={[s.secondaryButton,busy&&s.disabled]}><Text style={s.secondaryButtonText}>Cancel</Text></TouchableOpacity>
+    </View>;
+  }
+
   function renderCatalogueAdmin() {
     const data=adminDashboard&&adminDashboard.userId===currentUserId?adminDashboard:null;
     const editor=adminDraftEditor?.userId===currentUserId?adminDraftEditor:null;
+    const review=adminEditorialReview?.userId===currentUserId?adminEditorialReview:null;
     return <View style={s.listPage}>
-      <TouchableOpacity accessibilityRole="button" disabled={adminDraftPending?.userId===currentUserId} onPress={()=>{if(editor){setAdminDraftEditor(null);setAdminDraftError('');}else{setAdminScreenOwner(null);setAdminDashboard(null);}}} style={s.backLink}><Text style={s.backText}>← Back</Text></TouchableOpacity>
+      <TouchableOpacity accessibilityRole="button" disabled={adminDraftPending?.userId===currentUserId} onPress={()=>{if(review){setAdminEditorialReview(null);setAdminEditorialError('');}else if(editor){setAdminDraftEditor(null);setAdminDraftError('');}else{setAdminScreenOwner(null);setAdminDashboard(null);}}} style={s.backLink}><Text style={s.backText}>← Back</Text></TouchableOpacity>
       <View style={s.adminHero}>
         <Text style={s.tag}>STC ADMINISTRATION</Text>
         <Text style={s.cityHeroTitle}>Catalogue management</Text>
         <Text style={s.sub}>Review the official city lists, published catalogue, collections and submission queue.</Text>
       </View>
-      {!editor && <TouchableOpacity accessibilityRole="button" style={{alignSelf:'flex-end',paddingVertical:10}} onPress={()=>setAdminDashboardRefresh((value)=>value+1)}
+      {!editor && !review && <TouchableOpacity accessibilityRole="button" style={{alignSelf:'flex-end',paddingVertical:10}} onPress={()=>setAdminDashboardRefresh((value)=>value+1)}
         disabled={adminDashboardLoading}><Text style={s.seeAll}>{adminDashboardLoading?'Refreshing…':'Refresh catalogue'}</Text></TouchableOpacity>}
       {adminDashboardLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F"/><Text style={s.sub}>Checking administrator access and loading the catalogue…</Text></View> :
         !!adminDashboardError ? <Text style={s.catalogueError} accessibilityRole="alert">{adminDashboardError}</Text> :
-        data&&catalogueAdminAllowed ? (editor?renderCatalogueDraftEditor(editor,data):renderAdminDashboard(data)) : <Text style={s.sub}>Catalogue administrator access is required.</Text>}
+        data&&catalogueAdminAllowed ? (review?renderEditorialReview(review,data):editor?renderCatalogueDraftEditor(editor,data):renderAdminDashboard(data)) : <Text style={s.sub}>Catalogue administrator access is required.</Text>}
     </View>;
   }
 
@@ -1876,15 +2015,20 @@ export default function App() {
       {!!adminDraftFeedback&&<Text style={s.cityStatusText}>{adminDraftFeedback}</Text>}
       {adminView==='experiences' ? <View style={{marginVertical:8,gap:8}}>
         <TouchableOpacity accessibilityRole="button" style={[s.cta,!!adminDraftPending&&s.disabled]} disabled={!!adminDraftPending} onPress={()=>openCatalogueDraft()}><Text style={s.ctaText}>＋ Create experience draft</Text></TouchableOpacity>
-        <Text style={s.sub}>Only private, unverified drafts can be edited. Publishing and verification tools will follow.</Text>
+        <Text style={s.sub}>Verify a draft before publishing. Official city-list placement is a separate choice.</Text>
       </View> : <Text style={s.sub}>Read-only review · Approval tools will follow.</Text>}
       {adminView==='experiences' ? (activities.length===0?<Text style={s.sub}>No matching experiences.</Text>:activities.map((row)=><View key={row.id} style={s.adminRecord}>
         <Text style={s.activityTitle}>{row.title}</Text><Text style={s.sub}>{cityLabel(row.city_id)}</Text>
         <View style={s.myListChipRow}><Text style={s.adminStatus}>{row.publication_status.toUpperCase()}</Text><Text style={s.adminStatus}>{row.verification_status.toUpperCase()}</Text>
           <Text style={s.adminStatus}>{row.is_official_city_list?'OFFICIAL CITY LIST':'OUTSIDE OFFICIAL LIST'}</Text></View>
         {!!row.description&&<Text style={s.sub}>{row.description}</Text>}
-        {isEditableCatalogueDraft(row)&&<TouchableOpacity accessibilityRole="button" style={[s.questButton,{alignSelf:'flex-start'},!!adminDraftPending&&s.disabled]} disabled={!!adminDraftPending}
-          onPress={()=>openCatalogueDraft(row)}><Text style={s.questButtonText}>Edit draft</Text></TouchableOpacity>}
+        {!!row.verified_at&&<Text style={s.sub}>Verified {new Date(row.verified_at).toLocaleDateString()}</Text>}
+        <View style={s.questActions}>
+          {isEditableCatalogueDraft(row)&&<TouchableOpacity accessibilityRole="button" style={[s.questButton,!!adminDraftPending&&s.disabled]} disabled={!!adminDraftPending}
+            onPress={()=>openCatalogueDraft(row)}><Text style={s.questButtonText}>Edit draft</Text></TouchableOpacity>}
+          {availableCatalogueActions(row).map((action)=><TouchableOpacity key={action} accessibilityRole="button" style={[s.questButton,action==='remove_official'&&s.questDangerButton,!!adminDraftPending&&s.disabled]}
+            disabled={!!adminDraftPending} onPress={()=>openEditorialReview(row,action)}><Text style={[s.questButtonText,action==='remove_official'&&s.questDangerText]}>{editorialActionLabels[action]}</Text></TouchableOpacity>)}
+        </View>
       </View>)) : adminView==='collections' ? (collections.length===0?<Text style={s.sub}>No matching collections.</Text>:collections.map((row)=><View key={row.id} style={s.adminRecord}>
         <Text style={s.activityTitle}>{row.title}</Text><Text style={s.sub}>{row.publication_status.toUpperCase()} · {row.verification_status.toUpperCase()}</Text>
       </View>)) : (submissions.length===0?<View style={s.adminRecord}><Text style={s.activityTitle}>No matching submissions</Text><Text style={s.sub}>New member suggestions will appear here when submission tools are introduced.</Text></View>:
