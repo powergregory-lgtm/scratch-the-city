@@ -14,6 +14,7 @@ PUBLISH="$ROOT/supabase/maintenance/publish_first_collection.sql"
 CITY_MIGRATION="$ROOT/supabase/migrations/202612300012_official_city_completion.sql"
 CITY_TESTS="$ROOT/supabase/tests/official_city_completion_regression.sql"
 ADMIN_BOOTSTRAP="$ROOT/supabase/maintenance/bootstrap_first_catalogue_admin.sql"
+DRAFT_EDITOR_TESTS="$ROOT/supabase/tests/catalogue_draft_editor_regression.sql"
 DB="stc_catalogue_fixture"
 
 if ! command -v docker >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; then
@@ -21,7 +22,7 @@ if ! command -v docker >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; then
   echo "Do not substitute your main Supabase database."
   exit 1
 fi
-for file in "$FIXTURE" "$REWARDS" "$UNDO" "$RETURN" "$MIGRATION" "$TESTS" "$DRAFT" "$PUBLISH" "$CITY_MIGRATION" "$CITY_TESTS" "$ADMIN_BOOTSTRAP"; do
+for file in "$FIXTURE" "$REWARDS" "$UNDO" "$RETURN" "$MIGRATION" "$TESTS" "$DRAFT" "$PUBLISH" "$CITY_MIGRATION" "$CITY_TESTS" "$ADMIN_BOOTSTRAP" "$DRAFT_EDITOR_TESTS"; do
   if [[ ! -f "$file" ]]; then
     echo "Missing test input: $file"
     exit 1
@@ -444,5 +445,7 @@ $$;
 reset role;
 SQL
 echo "PASS: guarded first administrator setup and account authorization"
+echo "Checking private catalogue draft creation and editing..."
+run_sql "$DRAFT_EDITOR_TESTS"
 echo "PASS: disposable catalogue migration test completed."
 echo "No main database connection was made."
