@@ -8,6 +8,8 @@ import { OFF_GRID_PAGE_SIZE, newCityDiscovery, cityDiscoveryFor, offGridCityItem
 import type { CityDiscoveryState } from './lib/offGridDiscovery';
 import { PROPOSAL_CATEGORIES, emptyProposal, proposalPayload, findProposalMatches, proposalTitleKey } from './lib/experienceProposals';
 import type { ProposalValues } from './lib/experienceProposals';
+import { memberSubmissionActions, visibleMemberSubmissions, approvalLabel, approvalMessage, managementLabels, managementDescriptions, managementFeedback, manageOwnSubmission } from './lib/submissionLifecycle';
+import type { SubmissionStatus, ApprovalAction, SubmissionManagementAction } from './lib/submissionLifecycle';
 
 type Tab = 'Explore' | 'My Lists' | 'Community' | 'Profile';
 type Explorer = { id: string; username: string | null; display_name: string | null; bio: string | null; avatar_path: string | null; followers: number; following: boolean; avatarUrl?: string | null };
@@ -180,19 +182,20 @@ function prioritizeSubmission<T extends {id:string}>(rows:T[],focusId:string|nul
   const target=rows.find((row)=>row.id===focusId);
   return target?[target,...rows.filter((row)=>row.id!==focusId)]:rows;
 }
-type SubmissionStatus='pending'|'under_review'|'changes_requested'|'approved'|'declined'|'withdrawn';
 type AdminSubmissionRow={id:string;submitter_id:string;city_id:string;proposed_title:string;submission_type:'suggestion'|'full_submission';
   proposed_description:string|null;proposed_category:string|null;proposed_image_url:string|null;proposed_address:string|null;
   proposed_website_url:string|null;proposed_estimated_minutes:number|null;status:SubmissionStatus;created_at:string;updated_at:string;
-  reviewer_id:string|null;reviewed_at:string|null;review_notes:string|null;resulting_activity_id:string|null};
-const submissionFields='id,submitter_id,city_id,proposed_title,submission_type,proposed_description,proposed_category,proposed_image_url,proposed_address,proposed_website_url,proposed_estimated_minutes,status,created_at,updated_at,reviewer_id,reviewed_at,review_notes,resulting_activity_id';
+  reviewer_id:string|null;reviewed_at:string|null;review_notes:string|null;resulting_activity_id:string|null;
+  approval_action:ApprovalAction|null;dismissed_at:string|null};
+const submissionFields='id,submitter_id,city_id,proposed_title,submission_type,proposed_description,proposed_category,proposed_image_url,proposed_address,proposed_website_url,proposed_estimated_minutes,status,created_at,updated_at,reviewer_id,reviewed_at,review_notes,resulting_activity_id,approval_action,dismissed_at';
 const submissionStatusLabels:Record<SubmissionStatus,string>={pending:'Awaiting review',under_review:'Under review',changes_requested:'Changes requested',approved:'Approved',declined:'Declined',withdrawn:'Withdrawn'};
 type MemberSubmissionData={userId:string;cities:CityIdentity[];rows:AdminSubmissionRow[]};
 type SuggestionValues=ProposalValues;
 type SuggestionEditor={userId:string;original:AdminSubmissionRow|null;values:SuggestionValues};
 type SubmissionReviewAction='request_changes'|'decline'|'approve_draft'|'approve_existing';
 type SubmissionReview={userId:string;row:AdminSubmissionRow;action:SubmissionReviewAction|null;notes:string;existingId:string};
-type SubmissionFilter='all'|'awaiting'|'changes_requested'|'approved'|'declined';
+type SubmissionFilter='all'|'awaiting'|'changes_requested'|'approved'|'declined'|'withdrawn';
+type MemberSubmissionManagement={userId:string;row:AdminSubmissionRow;action:SubmissionManagementAction};
 const submissionReviewLabels:Record<SubmissionReviewAction,string>={
   request_changes:'Request changes',decline:'Decline',approve_draft:'Approve as private draft',approve_existing:'Link existing experience'
 };
@@ -371,7 +374,7 @@ async function saveMemberSuggestion(client:NonNullable<typeof supabase>,editor:S
     row.proposed_description!==payload.p_description||row.proposed_website_url!==payload.p_website_url||
     row.proposed_category!==payload.p_category||row.proposed_address!==payload.p_address||row.proposed_estimated_minutes!==payload.p_estimated_minutes||
     row.submission_type!=='suggestion'||row.status!=='pending'||row.resulting_activity_id!==null||
-    row.reviewer_id!==null||row.reviewed_at!==null||row.review_notes!==null||!row.updated_at)
+    row.reviewer_id!==null||row.reviewed_at!==null||row.review_notes!==null||row.approval_action!==null||row.dismissed_at!==null||!row.updated_at)
     throw new Error('Submission was not confirmed. Refresh your submissions before trying again.');
   return row;
 }
@@ -401,6 +404,7 @@ async function reviewMemberSubmission(client:NonNullable<typeof supabase>,review
   const expectedStatus=action==='request_changes'?'changes_requested':action==='decline'?'declined':'approved';
   if(result.data?.success!==true||!next||next.id!==row.id||next.submitter_id!==row.submitter_id||next.city_id!==row.city_id||
     next.status!==expectedStatus||next.reviewer_id!==review.userId||!next.reviewed_at||!next.updated_at||next.review_notes!==notes||
+    next.approval_action!==(expectedStatus==='approved'?action:null)||next.dismissed_at!==null||
     (action==='approve_existing'&&next.resulting_activity_id!==target?.id)||
     (action==='approve_draft'&&typeof next.resulting_activity_id!=='string')||
     (expectedStatus!=='approved'&&next.resulting_activity_id!==null))
@@ -1482,6 +1486,8 @@ export default function App() {
   const [memberSubmissionLoadError,setMemberSubmissionLoadError]=useState('');
   const [memberSubmissionRefresh,setMemberSubmissionRefresh]=useState(0);
   const [suggestionEditor,setSuggestionEditor]=useState<SuggestionEditor|null>(null);
+  const [submissionManagement,setSubmissionManagement]=useState<MemberSubmissionManagement|null>(null);
+  const [showDismissedSubmissions,setShowDismissedSubmissions]=useState(false);
   const [suggestionError,setSuggestionError]=useState('');
   const [suggestionFeedback,setSuggestionFeedback]=useState('');
   const [suggestionCitySearch,setSuggestionCitySearch]=useState('');
@@ -1637,7 +1643,7 @@ export default function App() {
     suggestionVisitRef.current++;
     setSubmissionNotificationFocus(null);
     setSubmissionScreenOwner(null);setMemberSubmissionData(null);setMemberSubmissionLoading(false);setMemberSubmissionLoadError('');
-    setSuggestionEditor(null);setSuggestionError('');setSuggestionFeedback('');setSuggestionCitySearch('');
+    setSuggestionEditor(null);setSubmissionManagement(null);setShowDismissedSubmissions(false);setSuggestionError('');setSuggestionFeedback('');setSuggestionCitySearch('');
   },[currentUserId]);
   useEffect(()=>{
     if(!adminScreenActive){correctionHistoryVersion.current++;setAdminCorrection(null);setAdminCorrectionError('');setAdminCorrectionHistory(null);setAdminLifecycle(null);setAdminLifecycleError('');setAdminCollectionDraft(null);setAdminCollectionDraftError('');setAdminCollectionEditorial(null);setAdminCollectionEditorialError('');collectionManagementHistoryVersion.current++;setAdminCollectionManagement(null);setAdminCollectionManagementError('');setAdminCollectionManagementHistory(null);setAdminCollectionRevision(null);setAdminCollectionRevisionError('');}
@@ -2790,7 +2796,8 @@ export default function App() {
   function closeSubmissionScreen() {
     suggestionVisitRef.current++;
     setSubmissionScreenOwner(null);setMemberSubmissionData(null);setMemberSubmissionLoading(false);setMemberSubmissionLoadError('');
-    setSuggestionEditor(null);setSuggestionError('');setSuggestionFeedback('');setSuggestionCitySearch('');
+    setSuggestionEditor(null);setSubmissionManagement(null);setShowDismissedSubmissions(false);setSuggestionError('');setSuggestionFeedback('');setSuggestionCitySearch('');
+    setSubmissionNotificationFocus((current)=>current?.scope==='member'?null:current);
   }
 
   function openSubmissionScreen(cityId?:string,focusId?:string) {
@@ -2807,7 +2814,7 @@ export default function App() {
   function openSuggestionEditor(row?:AdminSubmissionRow) {
     if(!currentUserId||memberSubmissionData?.userId!==currentUserId||suggestionPendingRef.current||
       (row&&!canEditSuggestion(row,currentUserId)))return;
-    setSuggestionError('');setSuggestionFeedback('');setSuggestionCitySearch('');
+    setSubmissionManagement(null);setSuggestionError('');setSuggestionFeedback('');setSuggestionCitySearch('');
     setSuggestionEditor({userId:currentUserId,original:row??null,values:{
       cityId:row?.city_id??'',title:row?.proposed_title??'',description:row?.proposed_description??'',websiteUrl:row?.proposed_website_url??'',
       category:row?.proposed_category??'',address:row?.proposed_address??'',estimatedMinutes:row?.proposed_estimated_minutes==null?'':String(row.proposed_estimated_minutes)
@@ -2838,6 +2845,46 @@ export default function App() {
     }
   }
 
+  function openSubmissionManagement(row:AdminSubmissionRow,action:SubmissionManagementAction) {
+    if(!currentUserId||currentUserIdRef.current!==currentUserId||!submissionScreenActive||memberSubmissionData?.userId!==currentUserId||
+      suggestionPendingRef.current||!memberSubmissionActions(row,currentUserId).includes(action))return;
+    setSuggestionError('');setSuggestionFeedback('');
+    setSubmissionManagement({userId:currentUserId,row,action});
+  }
+
+  async function confirmSubmissionManagement() {
+    const userId=currentUserId,client=supabase,management=submissionManagement,data=memberSubmissionData;
+    if(!userId||!client||!submissionScreenActive||currentUserIdRef.current!==userId||!management||
+      management.userId!==userId||data?.userId!==userId||suggestionPendingRef.current)return;
+    const fresh=data.rows.find((row)=>row.id===management.row.id);
+    if(!fresh||fresh.updated_at!==management.row.updated_at||!memberSubmissionActions(fresh,userId).includes(management.action)){
+      setSubmissionManagement(null);setSuggestionError('This submission has changed. Refresh before managing it.');return;
+    }
+    const visit=suggestionVisitRef.current,operation={userId};
+    suggestionPendingRef.current=operation;setSuggestionPending(operation);
+    const stillCurrent=()=>currentUserIdRef.current===userId&&suggestionVisitRef.current===visit&&suggestionPendingRef.current===operation;
+    setSuggestionError('');setSuggestionFeedback('');
+    try{
+      await manageOwnSubmission(fresh,userId,management.action,stillCurrent,(name,args)=>client.rpc(name,args));
+      if(!stillCurrent())return;
+      setSubmissionManagement(null);setSuggestionFeedback(managementFeedback[management.action]);
+      if(management.action==='dismiss')setSubmissionNotificationFocus((current)=>
+        current?.scope==='member'&&current.userId===userId&&current.submissionId===fresh.id?null:current);
+      setMemberSubmissionLoading(true);setMemberSubmissionRefresh((value)=>value+1);
+    }catch(error){
+      if(stillCurrent())setSuggestionError(error&&typeof error==='object'&&'message' in error&&typeof error.message==='string'?error.message:'Could not manage the submission. Refresh before trying again.');
+    }finally{
+      if(suggestionPendingRef.current===operation){suggestionPendingRef.current=null;setSuggestionPending(null);}
+    }
+  }
+
+  function openAdminDraftFromSubmissions() {
+    if(!catalogueAdminAllowed||!currentUserId||currentUserIdRef.current!==currentUserId||suggestionPendingRef.current||adminDraftPendingRef.current)return;
+    openCatalogueAdmin();
+    setAdminView('experiences');setAdminFilter('draft');setAdminCityFilter('');setAdminSearch('');
+    setAdminDraftEditor({userId:currentUserId,original:null,values:emptyProposal()});
+  }
+
   function renderSuggestionEditor(editor:SuggestionEditor,data:MemberSubmissionData) {
     const values=editor.values,selected=data.cities.find((city)=>city.id===values.cityId);
     const disabled=!!suggestionPending,busy=suggestionPending?.userId===currentUserId;
@@ -2847,6 +2894,7 @@ export default function App() {
     return <View style={s.adminRecord}>
       <Text style={s.sectionTitle}>{editor.original?'Revise suggestion':'Suggest an experience'}</Text>
       <Text style={s.sub}>Suggest a real experience in an existing city. Add as much detail as you like, or just a title and city. Your submission and review feedback stay private to you and catalogue administrators until a separate publication decision.</Text>
+      {catalogueAdminAllowed&&<Text style={s.sub}>As an administrator, use Create catalogue draft from My submissions for editorial entries. Member suggestions require another administrator's review.</Text>}
       {!!editor.original?.review_notes&&<View style={s.questComposer}><Text style={s.activityTitle}>Administrator feedback</Text><Text style={s.profileCopy}>{editor.original.review_notes}</Text></View>}
       <Text style={s.memoryFieldLabel}>City (required)</Text>
       <Text style={s.activityTitle}>{selected?selected.name+' · '+selected.country:'Choose a city'}</Text>
@@ -2907,43 +2955,69 @@ export default function App() {
     const editor=suggestionEditor?.userId===currentUserId?suggestionEditor:null;
     const busy=suggestionPending?.userId===currentUserId;
     const focusId=submissionNotificationFocus?.userId===currentUserId&&submissionNotificationFocus.scope==='member'?submissionNotificationFocus.submissionId:null;
+    const management=submissionManagement?.userId===currentUserId?submissionManagement:null;
+    const dismissedCount=data?.rows.filter((row)=>row.dismissed_at!==null).length??0;
+    const visibleRows=data?visibleMemberSubmissions(data.rows,data.userId,showDismissedSubmissions,focusId):[];
     return <View style={s.listPage}>
       <TouchableOpacity accessibilityRole="button" disabled={busy} style={s.backLink} onPress={()=>{
         if(editor){setSuggestionEditor(null);setSuggestionError('');setSuggestionCitySearch('');}
+        else if(management){setSubmissionManagement(null);setSuggestionError('');}
         else closeSubmissionScreen();
-      }}><Text style={s.backText}>← {editor?'My submissions':'Back'}</Text></TouchableOpacity>
+      }}><Text style={s.backText}>← {editor?'My submissions':management?'Cancel action':'Back'}</Text></TouchableOpacity>
       <View style={s.adminHero}><Text style={s.cityHeroTitle}>My submissions</Text><Text style={s.sub}>Help Scratch the City discover experiences worth sharing.</Text></View>
       {!!suggestionFeedback&&<Text style={s.cityStatusText} accessibilityRole="alert">{suggestionFeedback}</Text>}
       {memberSubmissionLoading?<View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F"/><Text style={s.sub}>Loading your submissions…</Text></View>:
         memberSubmissionLoadError?<View style={s.adminRecord}><Text style={s.catalogueError} accessibilityRole="alert">{memberSubmissionLoadError}</Text><TouchableOpacity style={s.secondaryButton} accessibilityRole="button" onPress={()=>setMemberSubmissionRefresh((value)=>value+1)}><Text style={s.secondaryButtonText}>Try again</Text></TouchableOpacity></View>:
         data?(editor?renderSuggestionEditor(editor,data):<>
+          {catalogueAdminAllowed&&<View style={s.questComposer}>
+            <Text style={s.activityTitle}>Adding an experience as an administrator?</Text>
+            <Text style={s.sub}>Create a private catalogue draft directly. Member suggestions need independent review, even if you are an administrator.</Text>
+            <TouchableOpacity accessibilityRole="button" disabled={!!suggestionPending||!!adminDraftPending} style={[s.secondaryButton,(!!suggestionPending||!!adminDraftPending)&&s.disabled]} onPress={openAdminDraftFromSubmissions}><Text style={s.secondaryButtonText}>Create catalogue draft →</Text></TouchableOpacity>
+          </View>}
+          {!!suggestionError&&!management&&<Text style={s.catalogueError} accessibilityRole="alert">{suggestionError}</Text>}
           <View style={s.questActions}>
             <TouchableOpacity accessibilityRole="button" disabled={!!suggestionPending} style={[s.cta,!!suggestionPending&&s.disabled]} onPress={()=>openSuggestionEditor()}><Text style={s.ctaText}>＋ Suggest an experience</Text></TouchableOpacity>
-            <TouchableOpacity accessibilityRole="button" style={{padding:8,alignSelf:'center'}} onPress={()=>{setMemberSubmissionLoading(true);setMemberSubmissionRefresh((value)=>value+1);setCatalogueRefresh((value)=>value+1);}}><Text style={s.seeAll}>Refresh</Text></TouchableOpacity>
+            <TouchableOpacity accessibilityRole="button" disabled={!!suggestionPending} style={{padding:8,alignSelf:'center'}} onPress={()=>{setSubmissionManagement(null);setSuggestionError('');setMemberSubmissionLoading(true);setMemberSubmissionRefresh((value)=>value+1);setCatalogueRefresh((value)=>value+1);}}><Text style={s.seeAll}>Refresh</Text></TouchableOpacity>
           </View>
+          {dismissedCount>0&&<TouchableOpacity accessibilityRole="button" accessibilityState={{expanded:showDismissedSubmissions,disabled:!!suggestionPending}} disabled={!!suggestionPending} style={[s.secondaryButton,!!suggestionPending&&s.disabled]} onPress={()=>{setSubmissionManagement(null);setSuggestionError('');setShowDismissedSubmissions((value)=>!value);}}><Text style={s.secondaryButtonText}>{showDismissedSubmissions?'Hide dismissed submissions':`Show dismissed (${dismissedCount})`}</Text></TouchableOpacity>}
           {focusId&&!data.rows.some((row)=>row.id===focusId)&&<Text style={s.sub}>This submission is no longer available.</Text>}
-          {data.rows.length===0?<View style={s.profileEmptyCard}><Text style={s.profileCopy}>You haven't submitted any experiences yet.</Text></View>:
-            prioritizeSubmission(data.rows,focusId).map((row)=>{
+          {visibleRows.length===0?<View style={s.profileEmptyCard}><Text style={s.profileCopy}>{data.rows.length===0?"You haven't submitted any experiences yet.":'No visible submissions. Show dismissed to view your history.'}</Text></View>:
+            prioritizeSubmission(visibleRows,focusId).map((row)=>{
               const city=data.cities.find((entry)=>entry.id===row.city_id);
               const published=row.status==='approved'?publishedActivities.find((a)=>a.id===row.resulting_activity_id):undefined;
+              const approval=approvalMessage(row,published?.title),actions=memberSubmissionActions(row,data.userId);
+              const selectedManagement=management?.row.id===row.id?management:null;
               return <View key={row.id} style={[s.adminRecord,row.id===focusId&&s.notificationTargetCard]}>
-                {row.id===focusId&&<Text style={s.adminStatus}>From notification</Text>}
+                {row.id===focusId&&<Text style={s.adminStatus}>Selected submission</Text>}
                 <Text style={s.activityTitle}>{row.proposed_title}</Text><Text style={s.sub}>{city?city.name+' · '+city.country:'Unknown city'} · {new Date(row.created_at).toLocaleDateString()}</Text>
-                <View style={s.myListChipRow}><Text style={s.adminStatus}>{submissionStatusLabels[row.status]}</Text></View>
+                <View style={s.myListChipRow}><Text style={s.adminStatus}>{approvalLabel(row)??submissionStatusLabels[row.status]}</Text>{row.dismissed_at!==null&&<Text style={s.adminStatus}>Dismissed</Text>}</View>
                 {!!row.proposed_description&&<Text style={s.profileCopy}>{row.proposed_description}</Text>}
                 {!!row.proposed_category&&<Text style={s.sub}>Category: {row.proposed_category}</Text>}
                 {!!row.proposed_address&&<Text style={s.sub}>Address: {row.proposed_address}</Text>}
                 {row.proposed_estimated_minutes!==null&&<Text style={s.sub}>Duration: {row.proposed_estimated_minutes} minutes</Text>}
                 {!!row.proposed_website_url&&<Text style={s.sub}>Website: {row.proposed_website_url}</Text>}
                 {!!row.review_notes&&<View style={s.questComposer}><Text style={s.activityTitle}>Administrator feedback</Text><Text style={s.profileCopy}>{row.review_notes}</Text></View>}
-                {row.status==='approved'&&<Text style={s.sub}>{published?'The linked experience is published.':'Accepted into the catalogue workflow. Verification and publication are separate editorial decisions.'}</Text>}
-                {published&&<TouchableOpacity accessibilityRole="button" style={s.questButton} onPress={()=>{
+                {!!approval&&<Text style={s.sub}>{approval}</Text>}
+                {catalogueAdminAllowed&&isAwaitingSubmissionReview(row)&&<Text style={s.sub}>Another administrator must review your member suggestion. You can withdraw it and create a catalogue draft separately if appropriate.</Text>}
+                {published&&<TouchableOpacity accessibilityRole="button" disabled={!!suggestionPending} style={[s.questButton,!!suggestionPending&&s.disabled]} onPress={()=>{
                   closeSubmissionScreen();setViewedProfileId(null);setViewedProfile(null);setActivityCityReturnId(null);setActivityCollectionReturnId(null);
                   setSelectedActivity(published);setSaveMessage('');setTab('Explore');setScreen('activity');
                 }}><Text style={s.questButtonText}>View published experience →</Text></TouchableOpacity>}
                 {canEditSuggestion(row,data.userId)&&<TouchableOpacity accessibilityRole="button" disabled={!!suggestionPending}
                   style={[s.questButton,!!suggestionPending&&s.disabled]} onPress={()=>openSuggestionEditor(row)}>
                   <Text style={s.questButtonText}>{row.status==='changes_requested'?'Revise and resubmit':'Edit suggestion'}</Text></TouchableOpacity>}
+                {!selectedManagement&&actions.map((action)=><TouchableOpacity key={action} accessibilityRole="button" disabled={!!suggestionPending}
+                  style={[s.questButton,action==='withdraw'&&s.questDangerButton,!!suggestionPending&&s.disabled]} onPress={()=>openSubmissionManagement(row,action)}>
+                  <Text style={[s.questButtonText,action==='withdraw'&&s.questDangerText]}>{managementLabels[action]}</Text>
+                </TouchableOpacity>)}
+                {selectedManagement&&<View style={s.questComposer}>
+                  <Text style={s.activityTitle}>{managementLabels[selectedManagement.action]}</Text>
+                  <Text style={s.profileCopy}>{managementDescriptions[selectedManagement.action]}</Text>
+                  {!!suggestionError&&<View><Text style={s.catalogueError} accessibilityRole="alert">{suggestionError}</Text><TouchableOpacity accessibilityRole="button" disabled={!!suggestionPending} style={s.secondaryButton} onPress={()=>{setSubmissionManagement(null);setSuggestionError('');setMemberSubmissionLoading(true);setMemberSubmissionRefresh((value)=>value+1);}}><Text style={s.secondaryButtonText}>Refresh submissions</Text></TouchableOpacity></View>}
+                  <TouchableOpacity accessibilityRole="button" accessibilityState={{busy,disabled:!!suggestionPending}} disabled={!!suggestionPending}
+                    style={[s.cta,!!suggestionPending&&s.disabled]} onPress={()=>void confirmSubmissionManagement()}><Text style={s.ctaText}>{busy?'Saving…':'Confirm '+(selectedManagement.action==='withdraw'?'withdrawal':selectedManagement.action==='dismiss'?'dismissal':'restore')}</Text></TouchableOpacity>
+                  <TouchableOpacity accessibilityRole="button" disabled={!!suggestionPending} style={[s.secondaryButton,!!suggestionPending&&s.disabled]} onPress={()=>{setSubmissionManagement(null);setSuggestionError('');}}><Text style={s.secondaryButtonText}>Cancel</Text></TouchableOpacity>
+                </View>}
               </View>;
             })}
         </>):null}
@@ -4027,7 +4101,7 @@ export default function App() {
           onPress={()=>setAdminFilter(status)} style={[s.myListChip,adminFilter===status&&s.myListChipActive]}><Text style={[s.myListChipText,adminFilter===status&&s.myListChipTextActive]}>{status==='all'?'All statuses':status[0].toUpperCase()+status.slice(1)}</Text></TouchableOpacity>)}
       </View>}
       {adminView==='submissions'&&<View style={[s.myListChipRow,{marginVertical:10}]}>
-        {([['all','All submissions'],['awaiting','Awaiting review'],['changes_requested','Changes requested'],['approved','Approved'],['declined','Declined']] as [SubmissionFilter,string][]).map(([filter,label])=>
+        {([['all','All submissions'],['awaiting','Awaiting review'],['changes_requested','Changes requested'],['approved','Approved'],['declined','Declined'],['withdrawn','Withdrawn']] as [SubmissionFilter,string][]).map(([filter,label])=>
           <TouchableOpacity key={filter} accessibilityRole="button" accessibilityState={{selected:adminSubmissionFilter===filter}} onPress={()=>setAdminSubmissionFilter(filter)}
             style={[s.myListChip,adminSubmissionFilter===filter&&s.myListChipActive]}><Text style={[s.myListChipText,adminSubmissionFilter===filter&&s.myListChipTextActive]}>{label}</Text></TouchableOpacity>)}
       </View>}
@@ -4036,7 +4110,7 @@ export default function App() {
       {adminView==='experiences' ? <View style={{marginVertical:8,gap:8}}>
         <TouchableOpacity accessibilityRole="button" style={[s.cta,!!adminDraftPending&&s.disabled]} disabled={!!adminDraftPending} onPress={()=>openCatalogueDraft()}><Text style={s.ctaText}>＋ Create experience draft</Text></TouchableOpacity>
         <Text style={s.sub}>Verify a draft before publishing. Official city-list placement is a separate choice.</Text>
-      </View> : adminView==='submissions'?<Text style={s.sub}>Review member suggestions. Approval and publication are separate decisions.</Text>:<View style={{marginVertical:8,gap:8}}>
+      </View> : adminView==='submissions'?<View style={s.questComposer}><Text style={s.sub}>Review member suggestions. Approval and publication are separate decisions. To add editorial content yourself, create a private experience draft instead.</Text><TouchableOpacity accessibilityRole="button" disabled={!!adminDraftPending} style={[s.secondaryButton,!!adminDraftPending&&s.disabled]} onPress={()=>{setAdminView('experiences');setAdminFilter('draft');openCatalogueDraft();}}><Text style={s.secondaryButtonText}>Create experience draft →</Text></TouchableOpacity></View>:<View style={{marginVertical:8,gap:8}}>
         <TouchableOpacity accessibilityRole="button" disabled={!!adminDraftPending} style={[s.cta,!!adminDraftPending&&s.disabled]} onPress={()=>void openCollectionDraft()}><Text style={s.ctaText}>＋ Create collection draft</Text></TouchableOpacity>
         <Text style={s.sub}>Build a private checklist from existing published experiences across cities. Verify separately before publishing. Correct published details or archive/restore with an audit reason. Revise a verified published checklist separately; each revision preserves earlier earned achievements.</Text>
         {!!adminCollectionDraftError&&<Text style={s.catalogueError} accessibilityRole="alert">{adminCollectionDraftError}</Text>}
@@ -4078,15 +4152,16 @@ export default function App() {
           return <View key={row.id} style={[s.adminRecord,row.id===focusId&&s.notificationTargetCard]}>
             {row.id===focusId&&<Text style={s.adminStatus}>From notification</Text>}
             <Text style={s.activityTitle}>{row.proposed_title}</Text><Text style={s.sub}>{cityLabel(row.city_id)} · {new Date(row.created_at).toLocaleDateString()}</Text>
-            <View style={s.myListChipRow}><Text style={s.adminStatus}>{submissionStatusLabels[row.status]}</Text><Text style={s.adminStatus}>{row.submission_type==='suggestion'?'Member suggestion':'Full submission'}</Text></View>
+            <View style={s.myListChipRow}><Text style={s.adminStatus}>{approvalLabel(row)??submissionStatusLabels[row.status]}</Text><Text style={s.adminStatus}>{row.submission_type==='suggestion'?'Member suggestion':'Full submission'}</Text></View>
             {!!row.proposed_description&&<Text style={s.profileCopy}>{row.proposed_description}</Text>}
             {!!row.proposed_category&&<Text style={s.sub}>Category: {row.proposed_category}</Text>}
             {!!row.proposed_address&&<Text style={s.sub}>Address: {row.proposed_address}</Text>}
             {row.proposed_estimated_minutes!==null&&<Text style={s.sub}>Duration: {row.proposed_estimated_minutes} minutes</Text>}
             {!!row.proposed_website_url&&<Text style={s.sub}>Website: {row.proposed_website_url}</Text>}
             {!!row.review_notes&&<Text style={s.profileCopy}>Feedback: {row.review_notes}</Text>}
-            {linked&&<Text style={s.sub}>Linked experience: {linked.title} · {linked.publication_status}</Text>}
-            {isAwaitingSubmissionReview(row)&&(row.submitter_id===data.userId?<Text style={s.sub}>Your own suggestion must be reviewed by another administrator.</Text>:
+            {linked&&<Text style={s.sub}>Catalogue experience: {linked.title} · {linked.publication_status}</Text>}
+            {row.dismissed_at!==null&&<Text style={s.sub}>Dismissed by member · retained in admin history</Text>}
+            {isAwaitingSubmissionReview(row)&&(row.submitter_id===data.userId?<View style={s.questComposer}><Text style={s.sub}>Your own suggestion must be reviewed by another administrator. You can withdraw it in My submissions.</Text><TouchableOpacity accessibilityRole="button" disabled={!!adminDraftPending} style={[s.questButton,!!adminDraftPending&&s.disabled]} onPress={()=>openSubmissionScreen(undefined,row.id)}><Text style={s.questButtonText}>Manage my submission →</Text></TouchableOpacity></View>:
               <TouchableOpacity accessibilityRole="button" disabled={!!adminDraftPending} style={[s.questButton,!!adminDraftPending&&s.disabled]} onPress={()=>openSubmissionReview(row)}><Text style={s.questButtonText}>Review submission →</Text></TouchableOpacity>)}
           </View>;
         }))}
