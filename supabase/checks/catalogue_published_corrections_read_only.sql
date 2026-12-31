@@ -1,0 +1,63 @@
+-- Read-only pre/postflight: counts and aggregate fingerprints, not member records.
+-- Pause app writes when comparing the two runs. No database changes.
+select 'Catalogue and member history baseline' as section,
+ jsonb_build_object(
+ 'cities',(select count(*) from public.cities),
+ 'activities',(select count(*) from public.activities),
+ 'published',(select count(*) from public.activities where publication_status='published'),
+ 'official_published',(select count(*) from public.activities where publication_status='published' and is_official_city_list),
+ 'completions',(select count(*) from public.completions),
+ 'saved_ideas',(select count(*) from public.list_activities),
+ 'community_posts',(select count(*) from public.community_posts),
+ 'travel_plan_items',(select count(*) from public.travel_plan_activities),
+ 'point_transactions',(select count(*) from public.point_transactions),
+ 'user_badges',(select count(*) from public.user_badges),
+ 'city_achievements',(select count(*) from public.user_city_completions),
+ 'collection_links',(select count(*) from public.catalogue_collection_activities),
+ 'saved_collections',(select count(*) from public.user_saved_collections),
+ 'submissions',(select count(*) from public.catalogue_submissions),
+ 'notifications',(select count(*) from public.notifications),
+ 'admins',(select count(*) from public.catalogue_admins)
+ ) as findings
+union all
+select 'Exact aggregate fingerprints (unchanged across migration)',
+ jsonb_build_object(
+ 'activity_rows',(select md5(coalesce(jsonb_agg(to_jsonb(x) order by to_jsonb(x)::text)::text,'[]')) from public.activities x),
+ 'memory_rows',(select md5(coalesce(jsonb_agg(to_jsonb(x) order by to_jsonb(x)::text)::text,'[]')) from public.completions x),
+ 'saved_idea_rows',(select md5(coalesce(jsonb_agg(to_jsonb(x) order by to_jsonb(x)::text)::text,'[]')) from public.list_activities x),
+ 'post_rows',(select md5(coalesce(jsonb_agg(to_jsonb(x) order by to_jsonb(x)::text)::text,'[]')) from public.community_posts x),
+ 'plan_item_rows',(select md5(coalesce(jsonb_agg(to_jsonb(x) order by to_jsonb(x)::text)::text,'[]')) from public.travel_plan_activities x),
+ 'point_rows',(select md5(coalesce(jsonb_agg(to_jsonb(x) order by to_jsonb(x)::text)::text,'[]')) from public.point_transactions x),
+ 'city_achievement_rows',(select md5(coalesce(jsonb_agg(to_jsonb(x) order by to_jsonb(x)::text)::text,'[]')) from public.user_city_completions x),
+ 'collection_link_rows',(select md5(coalesce(jsonb_agg(to_jsonb(x) order by to_jsonb(x)::text)::text,'[]')) from public.catalogue_collection_activities x),
+ 'saved_collection_rows',(select md5(coalesce(jsonb_agg(to_jsonb(x) order by to_jsonb(x)::text)::text,'[]')) from public.user_saved_collections x),
+ 'submission_rows',(select md5(coalesce(jsonb_agg(to_jsonb(x) order by to_jsonb(x)::text)::text,'[]')) from public.catalogue_submissions x),
+ 'notification_rows',(select md5(coalesce(jsonb_agg(to_jsonb(x) order by to_jsonb(x)::text)::text,'[]')) from public.notifications x)
+ )
+union all
+select 'Protected activity foundation',
+ jsonb_build_object(
+ 'owner',pg_get_userbyid(c.relowner),'sql_role',current_user,
+ 'rls_enabled',c.relrowsecurity,'force_rls',c.relforcerowsecurity,
+ 'published_unique_index_valid',exists(select 1 from pg_index where indexrelid=to_regclass('public.activities_published_city_title_key') and indisunique and indisvalid),
+ 'draft_only_update_policy',exists(select 1 from pg_policies where schemaname='public' and tablename='activities' and policyname='Client catalogue updates must remain private drafts' and permissive='RESTRICTIVE' and cmd='UPDATE'),
+ 'editorial_rpc_present',to_regprocedure('public.apply_catalogue_editorial_action(uuid,text,jsonb)') is not null,
+ 'anon_delete_or_truncate',has_table_privilege('anon','public.activities','DELETE,TRUNCATE'),
+ 'authenticated_delete_or_truncate',has_table_privilege('authenticated','public.activities','DELETE,TRUNCATE')
+ )
+from pg_class c where c.oid='public.activities'::regclass
+union all
+select 'Published correction and audit permissions',
+ jsonb_build_object(
+ 'rpc_present',p.oid is not null,'rpc_security_definer',p.prosecdef,
+ 'anon_execute',case when p.oid is not null then has_function_privilege('anon',p.oid,'EXECUTE') end,
+ 'authenticated_execute',case when p.oid is not null then has_function_privilege('authenticated',p.oid,'EXECUTE') end,
+ 'audit_table_present',c.oid is not null,'audit_rls',c.relrowsecurity,
+ 'audit_admin_read_policy',exists(select 1 from pg_policies where schemaname='public' and tablename='catalogue_activity_edits' and policyname='Catalogue administrators can read activity edit history' and cmd='SELECT'),
+ 'anon_audit_access',case when c.oid is not null then has_table_privilege('anon',c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE') end,
+ 'authenticated_audit_read',case when c.oid is not null then has_table_privilege('authenticated',c.oid,'SELECT') end,
+ 'authenticated_audit_mutation',case when c.oid is not null then has_table_privilege('authenticated',c.oid,'INSERT,UPDATE,DELETE,TRUNCATE') end
+ )
+from (select 1) seed
+left join pg_proc p on p.oid=to_regprocedure('public.edit_published_catalogue_activity(uuid,jsonb,jsonb,text)')
+left join pg_class c on c.oid=to_regclass('public.catalogue_activity_edits');
