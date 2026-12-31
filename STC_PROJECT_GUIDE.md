@@ -225,6 +225,8 @@ Foundation review and rollout status (preflight items below are historical; outs
 
 ## 7. Ordered roadmap after the foundation
 
+- **Future feature — direct sharing of discoveries:** Founder requested that members be able to share an existing catalogue experience, city, or collection with a friend or a group. Preserve canonical IDs and existing access boundaries; a shared card/link should open the same item rather than create a duplicate, and receiving it should not automatically save it. Decide later how individual and group sharing fit the existing messaging and shared travel-plan flows. Keep personal goals/private drafts out of this initial catalogue-sharing scope. Deferred until the current official nomination rollout is complete.
+
 | Milestone | Intended outcome |
 |---|---|
 | Database foundation (deployed; metadata verified) | Catalogue governance, privacy, data integrity and preservation of existing features; post-rollout app smoke test pending |
@@ -469,6 +471,8 @@ Founder supplied all 20 read-only rows. New review/moderation tables (4) and RPC
 **Founder live verification:** Founder reports the submission lifecycle application checklist is working. Stable checkpoint: migration 027 deployed and verified, UI at `7a7c5ca3ea70223a73f355b556abcbc7d2a2806a`; no additional main SQL or backup required. Owner withdrawal, reversible dismissal, approval route labels and administrator draft guidance complete according to founder testing. Individual TypeScript/Node console output not separately supplied. Preserve existing admin self-review guard. Suggested next product discussion: official city-list placement requests on existing published nonofficial experiences (not another duplicate proposal), with clear separation from new experience submissions; regional scope, business claims/rating display, event recurrence, guide-created collections and gamification remain future decisions. No implementation decision made in this checkpoint.
 
 ### Official city-list nominations — database stage 028 (31 December 2026)
+
+- Founder ran the corrected disposable PostgreSQL regression and reported PASS for canonical official nominations, private audit, duplicate protection, review and history safeguards, and the complete migration suite. No main database connection was made. Next: main read-only preflight, verified backup, migration and postflight; only then implement UI.
 
 - Founder reports the live submission lifecycle UI works (withdrawal, reversible dismissal, existing-versus-new approval routes, administrator guidance). No new live nomination feature has been deployed yet.
 - Founder approved an editorial nomination pathway for an existing **published Off Grid** experience. All signed-in members may propose recognition using a reason and the existing activity ID; the city is derived server-side. One active nomination per activity globally, including while changes are requested. No approval fee, duplicate activity, new card, or automatic verification/publication. Declined nominations leave the experience publicly discoverable as Off Grid. Owners can edit/resubmit or withdraw active requests; resolved history remains. Reviewers must record reasons and cannot review their own requests. Current global administrators can use their independent editorial controls. Acceptance requires a current verified published activity through the existing editorial RPC; if a different editor has already added it, acceptance only acknowledges that fact. Existing memories, rewards, city achievements, and all activity IDs remain intact.
