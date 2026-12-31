@@ -48,6 +48,9 @@ COLLECTION_MEMBER_REVISION_CHECK="$ROOT/supabase/checks/collection_member_revisi
 COLLECTION_REVISION_EDITOR_MIGRATION="$ROOT/supabase/migrations/202612310023_catalogue_collection_revision_editor.sql"
 COLLECTION_REVISION_EDITOR_TESTS="$ROOT/supabase/tests/catalogue_collection_revision_editor_regression.sql"
 COLLECTION_REVISION_EDITOR_CHECK="$ROOT/supabase/checks/catalogue_collection_revision_editor_read_only.sql"
+PUBLIC_RATINGS_MIGRATION="$ROOT/supabase/migrations/202612310024_experience_public_ratings.sql"
+PUBLIC_RATINGS_TESTS="$ROOT/supabase/tests/experience_public_ratings_regression.sql"
+PUBLIC_RATINGS_CHECK="$ROOT/supabase/checks/experience_public_ratings_read_only.sql"
 DB="stc_catalogue_fixture"
 
 if ! command -v docker >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; then
@@ -55,7 +58,7 @@ if ! command -v docker >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; then
   echo "Do not substitute your main Supabase database."
   exit 1
 fi
-for file in "$FIXTURE" "$REWARDS" "$UNDO" "$RETURN" "$MIGRATION" "$TESTS" "$DRAFT" "$PUBLISH" "$CITY_MIGRATION" "$CITY_TESTS" "$ADMIN_BOOTSTRAP" "$DRAFT_EDITOR_TESTS" "$EDITORIAL_MIGRATION" "$EDITORIAL_TESTS" "$SUBMISSION_MIGRATION" "$SUBMISSION_TESTS" "$SUBMISSION_PREFLIGHT" "$NOTIFICATION_FIXTURE" "$NOTIFICATION_MIGRATION" "$NOTIFICATION_TESTS" "$PUBLISHED_EDIT_MIGRATION" "$PUBLISHED_EDIT_TESTS" "$PUBLISHED_EDIT_CHECK" "$LIFECYCLE_MIGRATION" "$LIFECYCLE_TESTS" "$LIFECYCLE_CHECK" "$COLLECTION_DRAFT_MIGRATION" "$COLLECTION_DRAFT_TESTS" "$COLLECTION_DRAFT_CHECK" "$COLLECTION_EDITORIAL_MIGRATION" "$COLLECTION_EDITORIAL_TESTS" "$COLLECTION_EDITORIAL_CHECK" "$COLLECTION_MANAGEMENT_MIGRATION" "$COLLECTION_MANAGEMENT_TESTS" "$COLLECTION_MANAGEMENT_CHECK" "$COLLECTION_REVISION_MIGRATION" "$COLLECTION_REVISION_TESTS" "$COLLECTION_REVISION_CHECK" "$COLLECTION_REVISION_POST" "$COLLECTION_MEMBER_REVISION_MIGRATION" "$COLLECTION_MEMBER_REVISION_TESTS" "$COLLECTION_MEMBER_REVISION_CHECK" "$COLLECTION_REVISION_EDITOR_MIGRATION" "$COLLECTION_REVISION_EDITOR_TESTS" "$COLLECTION_REVISION_EDITOR_CHECK"; do
+for file in "$FIXTURE" "$REWARDS" "$UNDO" "$RETURN" "$MIGRATION" "$TESTS" "$DRAFT" "$PUBLISH" "$CITY_MIGRATION" "$CITY_TESTS" "$ADMIN_BOOTSTRAP" "$DRAFT_EDITOR_TESTS" "$EDITORIAL_MIGRATION" "$EDITORIAL_TESTS" "$SUBMISSION_MIGRATION" "$SUBMISSION_TESTS" "$SUBMISSION_PREFLIGHT" "$NOTIFICATION_FIXTURE" "$NOTIFICATION_MIGRATION" "$NOTIFICATION_TESTS" "$PUBLISHED_EDIT_MIGRATION" "$PUBLISHED_EDIT_TESTS" "$PUBLISHED_EDIT_CHECK" "$LIFECYCLE_MIGRATION" "$LIFECYCLE_TESTS" "$LIFECYCLE_CHECK" "$COLLECTION_DRAFT_MIGRATION" "$COLLECTION_DRAFT_TESTS" "$COLLECTION_DRAFT_CHECK" "$COLLECTION_EDITORIAL_MIGRATION" "$COLLECTION_EDITORIAL_TESTS" "$COLLECTION_EDITORIAL_CHECK" "$COLLECTION_MANAGEMENT_MIGRATION" "$COLLECTION_MANAGEMENT_TESTS" "$COLLECTION_MANAGEMENT_CHECK" "$COLLECTION_REVISION_MIGRATION" "$COLLECTION_REVISION_TESTS" "$COLLECTION_REVISION_CHECK" "$COLLECTION_REVISION_POST" "$COLLECTION_MEMBER_REVISION_MIGRATION" "$COLLECTION_MEMBER_REVISION_TESTS" "$COLLECTION_MEMBER_REVISION_CHECK" "$COLLECTION_REVISION_EDITOR_MIGRATION" "$COLLECTION_REVISION_EDITOR_TESTS" "$COLLECTION_REVISION_EDITOR_CHECK" "$PUBLIC_RATINGS_MIGRATION" "$PUBLIC_RATINGS_TESTS" "$PUBLIC_RATINGS_CHECK"; do
   if [[ ! -f "$file" ]]; then
     echo "Missing test input: $file"
     exit 1
@@ -684,5 +687,32 @@ if [[ "$(application_counts)" != "$BEFORE_REVISION_EDITOR_COUNTS" ||
   exit 1
 fi
 run_sql "$COLLECTION_REVISION_EDITOR_TESTS"
+echo "Applying opt-in public experience rating foundation in the disposable database..."
+# Synthetic legacy fixture did not model the actual private journal rating
+# column. Add sample private ratings before taking the comparison baseline.
+run_inline <<'SQL'
+alter table public.completions add column if not exists rating integer;
+update public.completions set rating=4 where rating is null;
+SQL
+BEFORE_PUBLIC_RATINGS_COUNTS="$(application_counts)"
+BEFORE_PUBLIC_RATINGS_HISTORY="$(lifecycle_fingerprint)"
+BEFORE_PUBLIC_RATINGS_REVISION="$(member_revision_fingerprint)"
+private_rating_fingerprint() {
+  local result
+  result="$(docker exec -i "$CID" psql -X -Atq -v ON_ERROR_STOP=1 -U postgres -d "$DB" < "$PUBLIC_RATINGS_CHECK")"
+  printf '%s\n' "$result" | grep -F 'Private memory rating and completion identity baseline|'
+}
+BEFORE_PRIVATE_RATING="$(private_rating_fingerprint)"
+run_sql "$PUBLIC_RATINGS_CHECK"
+run_sql "$PUBLIC_RATINGS_MIGRATION"
+run_sql "$PUBLIC_RATINGS_CHECK"
+if [[ "$(application_counts)" != "$BEFORE_PUBLIC_RATINGS_COUNTS" ||
+      "$(lifecycle_fingerprint)" != "$BEFORE_PUBLIC_RATINGS_HISTORY" ||
+      "$(member_revision_fingerprint)" != "$BEFORE_PUBLIC_RATINGS_REVISION" ||
+      "$(private_rating_fingerprint)" != "$BEFORE_PRIVATE_RATING" ]]; then
+  echo "FAIL: public rating migration modified existing application, revision, or memory data." >&2
+  exit 1
+fi
+run_sql "$PUBLIC_RATINGS_TESTS"
 echo "PASS: disposable catalogue migration test completed."
 echo "No main database connection was made."
