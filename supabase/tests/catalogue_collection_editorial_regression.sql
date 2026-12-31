@@ -1,4 +1,22 @@
 -- Disposable synthetic fixture only, after collection draft regression.
+-- The runner opens a fresh psql connection for each file; a session
+-- setting created by the preceding regression cannot cross that boundary.
+-- Resolve exactly the synthetic draft that suite created and validate its
+-- identity/order before initializing this connection's setting.
+do $fixture$
+declare v_id uuid;
+begin
+  select id into strict v_id from public.catalogue_collections
+    where title='Fixture revised collection' and publication_status='draft'
+      and verification_status='unverified' and verified_at is null and verified_by is null
+      and created_by='00000000-0000-4000-8000-000000000001'::uuid;
+  if (select array_agg(activity_id order by position,activity_id) from public.catalogue_collection_activities where collection_id=v_id)
+    is distinct from array['87000000-0000-4000-8000-000000000002'::uuid,'87000000-0000-4000-8000-000000000007'::uuid] then
+    raise exception 'FAIL: expected previous synthetic collection draft and ordered links';
+  end if;
+  perform set_config('stc.test_collection_id',v_id::text,false);
+end;
+$fixture$;
 insert into public.catalogue_collections(id,title,publication_status)
 values('89000000-0000-4000-8000-000000000001','Fixture empty collection editorial','draft'),
  ('89000000-0000-4000-8000-000000000002','Fixture unavailable collection editorial','draft'),
