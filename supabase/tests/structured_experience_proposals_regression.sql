@@ -26,7 +26,10 @@ do $test$
 declare
   v_member uuid:='00000000-0000-4000-8000-000000000002';
   v_admin uuid:='00000000-0000-4000-8000-000000000001';
-  v_other uuid:='00000000-0000-4000-8000-000000000003';
+  -- The notification regression intentionally made account 003 a second
+  -- administrator and created 004 as an ordinary outsider. Keep that setup.
+  v_admin2 uuid:='00000000-0000-4000-8000-000000000003';
+  v_other uuid:='00000000-0000-4000-8000-000000000004';
   v_city uuid:='10000000-0000-4000-8000-000000000001';
   v_id uuid;
   v_other_id uuid;
@@ -145,8 +148,16 @@ begin
     raise exception using errcode='XX000',message='FAIL: member self-approved';
   exception when insufficient_privilege then null; end;
 
-  -- Another account may suggest the same title without seeing the original.
+  -- The second administrator is specifically allowed to see the queue.
+  perform set_config('request.jwt.claim.sub',v_admin2::text,true);
+  if not public.is_catalogue_admin() or not exists(select 1 from public.catalogue_submissions where id=v_id) then
+    raise exception 'FAIL: second-administrator fixture or queue visibility';
+  end if;
+  -- An ordinary outsider can suggest the same title without seeing the original.
   perform set_config('request.jwt.claim.sub',v_other::text,true);
+  if public.is_catalogue_admin() or public.is_catalogue_contributor() then
+    raise exception 'FAIL: privacy fixture requires an ordinary outsider account';
+  end if;
   if exists(select 1 from public.catalogue_submissions where id=v_id) then
     raise exception 'FAIL: another member read the private proposal';
   end if;
