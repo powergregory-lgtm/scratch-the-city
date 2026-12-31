@@ -17,6 +17,9 @@ ADMIN_BOOTSTRAP="$ROOT/supabase/maintenance/bootstrap_first_catalogue_admin.sql"
 DRAFT_EDITOR_TESTS="$ROOT/supabase/tests/catalogue_draft_editor_regression.sql"
 EDITORIAL_MIGRATION="$ROOT/supabase/migrations/202612300013_catalogue_editorial_workflow.sql"
 EDITORIAL_TESTS="$ROOT/supabase/tests/catalogue_editorial_workflow_regression.sql"
+SUBMISSION_MIGRATION="$ROOT/supabase/migrations/202612300014_catalogue_submission_workflow.sql"
+SUBMISSION_TESTS="$ROOT/supabase/tests/catalogue_submission_workflow_regression.sql"
+SUBMISSION_PREFLIGHT="$ROOT/supabase/checks/catalogue_submission_workflow_read_only.sql"
 DB="stc_catalogue_fixture"
 
 if ! command -v docker >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; then
@@ -24,7 +27,7 @@ if ! command -v docker >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; then
   echo "Do not substitute your main Supabase database."
   exit 1
 fi
-for file in "$FIXTURE" "$REWARDS" "$UNDO" "$RETURN" "$MIGRATION" "$TESTS" "$DRAFT" "$PUBLISH" "$CITY_MIGRATION" "$CITY_TESTS" "$ADMIN_BOOTSTRAP" "$DRAFT_EDITOR_TESTS" "$EDITORIAL_MIGRATION" "$EDITORIAL_TESTS"; do
+for file in "$FIXTURE" "$REWARDS" "$UNDO" "$RETURN" "$MIGRATION" "$TESTS" "$DRAFT" "$PUBLISH" "$CITY_MIGRATION" "$CITY_TESTS" "$ADMIN_BOOTSTRAP" "$DRAFT_EDITOR_TESTS" "$EDITORIAL_MIGRATION" "$EDITORIAL_TESTS" "$SUBMISSION_MIGRATION" "$SUBMISSION_TESTS" "$SUBMISSION_PREFLIGHT"; do
   if [[ ! -f "$file" ]]; then
     echo "Missing test input: $file"
     exit 1
@@ -457,5 +460,15 @@ if [[ "$(application_counts)" != "$BEFORE_EDITORIAL_COUNTS" ]]; then
   exit 1
 fi
 run_sql "$EDITORIAL_TESTS"
+echo "Applying member catalogue submission workflow in the disposable database..."
+BEFORE_SUBMISSION_COUNTS="$(application_counts)"
+run_sql "$SUBMISSION_PREFLIGHT"
+run_sql "$SUBMISSION_MIGRATION"
+if [[ "$(application_counts)" != "$BEFORE_SUBMISSION_COUNTS" ]]; then
+  echo "FAIL: submission migration changed existing application counts." >&2
+  exit 1
+fi
+run_sql "$SUBMISSION_PREFLIGHT"
+run_sql "$SUBMISSION_TESTS"
 echo "PASS: disposable catalogue migration test completed."
 echo "No main database connection was made."
