@@ -771,6 +771,29 @@ if [[ "$(printf '%s\n' "$BEFORE_PROPOSALS" | grep -v '^Structured proposal RPC m
   exit 1
 fi
 run_sql "$PROPOSAL_TESTS"
+# Live SQL Editor preserved CRLF line endings in the legacy review function.
+# Reproduce that exact representation in the disposable fixture. Only normalize
+# CRLF to LF for the body comparison; never ignore other whitespace/code changes.
+run_inline <<'SQL'
+do $line_endings$
+declare
+  v_oid regprocedure:='public.review_catalogue_submission(uuid,timestamptz,text,text,uuid,text)'::regprocedure;
+  v_definition text;
+  v_source text;
+  v_crlf text;
+begin
+  select pg_get_functiondef(p.oid),p.prosrc into v_definition,v_source from pg_proc p where p.oid=v_oid;
+  if md5(replace(v_source,chr(13)||chr(10),chr(10))) is distinct from '2354d42334024477ff2c6d32ae357fca' then
+    raise exception 'FAIL: unexpected legacy review body before line-ending fixture';
+  end if;
+  v_crlf:=replace(replace(v_source,chr(13)||chr(10),chr(10)),chr(10),chr(13)||chr(10));
+  execute replace(v_definition,v_source,v_crlf);
+  if (select md5(prosrc) from pg_proc where oid=v_oid) is distinct from '4103df8d91b2087f05a4b064ff237fd9' then
+    raise exception 'FAIL: could not reproduce live CRLF review body';
+  end if;
+end;
+$line_endings$;
+SQL
 echo "Applying submission withdrawal and explicit approval routes in the disposable database..."
 submission_lifecycle_snapshot() {
   docker exec -i "$CID" psql -X -Atq -v ON_ERROR_STOP=1 -U postgres -d "$DB" < "$SUBMISSION_LIFECYCLE_CHECK"
