@@ -26,6 +26,9 @@ NOTIFICATION_TESTS="$ROOT/supabase/tests/catalogue_submission_notification_regre
 PUBLISHED_EDIT_MIGRATION="$ROOT/supabase/migrations/202612300016_catalogue_published_corrections.sql"
 PUBLISHED_EDIT_TESTS="$ROOT/supabase/tests/catalogue_published_correction_regression.sql"
 PUBLISHED_EDIT_CHECK="$ROOT/supabase/checks/catalogue_published_corrections_read_only.sql"
+LIFECYCLE_MIGRATION="$ROOT/supabase/migrations/202612300017_catalogue_activity_lifecycle.sql"
+LIFECYCLE_TESTS="$ROOT/supabase/tests/catalogue_activity_lifecycle_regression.sql"
+LIFECYCLE_CHECK="$ROOT/supabase/checks/catalogue_activity_lifecycle_read_only.sql"
 DB="stc_catalogue_fixture"
 
 if ! command -v docker >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; then
@@ -33,7 +36,7 @@ if ! command -v docker >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; then
   echo "Do not substitute your main Supabase database."
   exit 1
 fi
-for file in "$FIXTURE" "$REWARDS" "$UNDO" "$RETURN" "$MIGRATION" "$TESTS" "$DRAFT" "$PUBLISH" "$CITY_MIGRATION" "$CITY_TESTS" "$ADMIN_BOOTSTRAP" "$DRAFT_EDITOR_TESTS" "$EDITORIAL_MIGRATION" "$EDITORIAL_TESTS" "$SUBMISSION_MIGRATION" "$SUBMISSION_TESTS" "$SUBMISSION_PREFLIGHT" "$NOTIFICATION_FIXTURE" "$NOTIFICATION_MIGRATION" "$NOTIFICATION_TESTS" "$PUBLISHED_EDIT_MIGRATION" "$PUBLISHED_EDIT_TESTS" "$PUBLISHED_EDIT_CHECK"; do
+for file in "$FIXTURE" "$REWARDS" "$UNDO" "$RETURN" "$MIGRATION" "$TESTS" "$DRAFT" "$PUBLISH" "$CITY_MIGRATION" "$CITY_TESTS" "$ADMIN_BOOTSTRAP" "$DRAFT_EDITOR_TESTS" "$EDITORIAL_MIGRATION" "$EDITORIAL_TESTS" "$SUBMISSION_MIGRATION" "$SUBMISSION_TESTS" "$SUBMISSION_PREFLIGHT" "$NOTIFICATION_FIXTURE" "$NOTIFICATION_MIGRATION" "$NOTIFICATION_TESTS" "$PUBLISHED_EDIT_MIGRATION" "$PUBLISHED_EDIT_TESTS" "$PUBLISHED_EDIT_CHECK" "$LIFECYCLE_MIGRATION" "$LIFECYCLE_TESTS" "$LIFECYCLE_CHECK"; do
   if [[ ! -f "$file" ]]; then
     echo "Missing test input: $file"
     exit 1
@@ -521,5 +524,28 @@ if [[ "$(application_counts)" != "$BEFORE_EDIT_COUNTS" ||
   exit 1
 fi
 run_sql "$PUBLISHED_EDIT_TESTS"
+echo "Applying catalogue archive and restore workflow in the disposable database..."
+lifecycle_fingerprint() {
+  local output fingerprint
+  output="$(docker exec -i "$CID" psql -X -Atq -v ON_ERROR_STOP=1 -U postgres -d "$DB" < "$LIFECYCLE_CHECK")" || {
+    echo "FAIL: lifecycle read-only snapshot query failed." >&2
+    return 1
+  }
+  fingerprint="$(printf '%s\n' "$output" | grep -F 'Exact aggregate fingerprints (unchanged across migration)|')" || {
+    echo "FAIL: lifecycle fingerprint row not found." >&2
+    return 1
+  }
+  printf '%s\n' "$fingerprint"
+}
+BEFORE_LIFECYCLE_COUNTS="$(application_counts)"
+BEFORE_LIFECYCLE_FINGERPRINT="$(lifecycle_fingerprint)"
+run_sql "$LIFECYCLE_MIGRATION"
+AFTER_LIFECYCLE_FINGERPRINT="$(lifecycle_fingerprint)"
+if [[ "$(application_counts)" != "$BEFORE_LIFECYCLE_COUNTS" ||
+      "$AFTER_LIFECYCLE_FINGERPRINT" != "$BEFORE_LIFECYCLE_FINGERPRINT" ]]; then
+  echo "FAIL: lifecycle migration modified existing application or audit data." >&2
+  exit 1
+fi
+run_sql "$LIFECYCLE_TESTS"
 echo "PASS: disposable catalogue migration test completed."
 echo "No main database connection was made."
