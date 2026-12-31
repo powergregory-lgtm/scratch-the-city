@@ -51,6 +51,9 @@ COLLECTION_REVISION_EDITOR_CHECK="$ROOT/supabase/checks/catalogue_collection_rev
 PUBLIC_RATINGS_MIGRATION="$ROOT/supabase/migrations/202612310024_experience_public_ratings.sql"
 PUBLIC_RATINGS_TESTS="$ROOT/supabase/tests/experience_public_ratings_regression.sql"
 PUBLIC_RATINGS_CHECK="$ROOT/supabase/checks/experience_public_ratings_read_only.sql"
+PUBLIC_REVIEWS_MIGRATION="$ROOT/supabase/migrations/202612310025_experience_public_reviews.sql"
+PUBLIC_REVIEWS_TESTS="$ROOT/supabase/tests/experience_public_reviews_regression.sql"
+PUBLIC_REVIEWS_CHECK="$ROOT/supabase/checks/experience_public_reviews_read_only.sql"
 DB="stc_catalogue_fixture"
 
 if ! command -v docker >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; then
@@ -58,7 +61,7 @@ if ! command -v docker >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; then
   echo "Do not substitute your main Supabase database."
   exit 1
 fi
-for file in "$FIXTURE" "$REWARDS" "$UNDO" "$RETURN" "$MIGRATION" "$TESTS" "$DRAFT" "$PUBLISH" "$CITY_MIGRATION" "$CITY_TESTS" "$ADMIN_BOOTSTRAP" "$DRAFT_EDITOR_TESTS" "$EDITORIAL_MIGRATION" "$EDITORIAL_TESTS" "$SUBMISSION_MIGRATION" "$SUBMISSION_TESTS" "$SUBMISSION_PREFLIGHT" "$NOTIFICATION_FIXTURE" "$NOTIFICATION_MIGRATION" "$NOTIFICATION_TESTS" "$PUBLISHED_EDIT_MIGRATION" "$PUBLISHED_EDIT_TESTS" "$PUBLISHED_EDIT_CHECK" "$LIFECYCLE_MIGRATION" "$LIFECYCLE_TESTS" "$LIFECYCLE_CHECK" "$COLLECTION_DRAFT_MIGRATION" "$COLLECTION_DRAFT_TESTS" "$COLLECTION_DRAFT_CHECK" "$COLLECTION_EDITORIAL_MIGRATION" "$COLLECTION_EDITORIAL_TESTS" "$COLLECTION_EDITORIAL_CHECK" "$COLLECTION_MANAGEMENT_MIGRATION" "$COLLECTION_MANAGEMENT_TESTS" "$COLLECTION_MANAGEMENT_CHECK" "$COLLECTION_REVISION_MIGRATION" "$COLLECTION_REVISION_TESTS" "$COLLECTION_REVISION_CHECK" "$COLLECTION_REVISION_POST" "$COLLECTION_MEMBER_REVISION_MIGRATION" "$COLLECTION_MEMBER_REVISION_TESTS" "$COLLECTION_MEMBER_REVISION_CHECK" "$COLLECTION_REVISION_EDITOR_MIGRATION" "$COLLECTION_REVISION_EDITOR_TESTS" "$COLLECTION_REVISION_EDITOR_CHECK" "$PUBLIC_RATINGS_MIGRATION" "$PUBLIC_RATINGS_TESTS" "$PUBLIC_RATINGS_CHECK"; do
+for file in "$FIXTURE" "$REWARDS" "$UNDO" "$RETURN" "$MIGRATION" "$TESTS" "$DRAFT" "$PUBLISH" "$CITY_MIGRATION" "$CITY_TESTS" "$ADMIN_BOOTSTRAP" "$DRAFT_EDITOR_TESTS" "$EDITORIAL_MIGRATION" "$EDITORIAL_TESTS" "$SUBMISSION_MIGRATION" "$SUBMISSION_TESTS" "$SUBMISSION_PREFLIGHT" "$NOTIFICATION_FIXTURE" "$NOTIFICATION_MIGRATION" "$NOTIFICATION_TESTS" "$PUBLISHED_EDIT_MIGRATION" "$PUBLISHED_EDIT_TESTS" "$PUBLISHED_EDIT_CHECK" "$LIFECYCLE_MIGRATION" "$LIFECYCLE_TESTS" "$LIFECYCLE_CHECK" "$COLLECTION_DRAFT_MIGRATION" "$COLLECTION_DRAFT_TESTS" "$COLLECTION_DRAFT_CHECK" "$COLLECTION_EDITORIAL_MIGRATION" "$COLLECTION_EDITORIAL_TESTS" "$COLLECTION_EDITORIAL_CHECK" "$COLLECTION_MANAGEMENT_MIGRATION" "$COLLECTION_MANAGEMENT_TESTS" "$COLLECTION_MANAGEMENT_CHECK" "$COLLECTION_REVISION_MIGRATION" "$COLLECTION_REVISION_TESTS" "$COLLECTION_REVISION_CHECK" "$COLLECTION_REVISION_POST" "$COLLECTION_MEMBER_REVISION_MIGRATION" "$COLLECTION_MEMBER_REVISION_TESTS" "$COLLECTION_MEMBER_REVISION_CHECK" "$COLLECTION_REVISION_EDITOR_MIGRATION" "$COLLECTION_REVISION_EDITOR_TESTS" "$COLLECTION_REVISION_EDITOR_CHECK" "$PUBLIC_RATINGS_MIGRATION" "$PUBLIC_RATINGS_TESTS" "$PUBLIC_RATINGS_CHECK" "$PUBLIC_REVIEWS_MIGRATION" "$PUBLIC_REVIEWS_TESTS" "$PUBLIC_REVIEWS_CHECK"; do
   if [[ ! -f "$file" ]]; then
     echo "Missing test input: $file"
     exit 1
@@ -714,5 +717,38 @@ if [[ "$(application_counts)" != "$BEFORE_PUBLIC_RATINGS_COUNTS" ||
   exit 1
 fi
 run_sql "$PUBLIC_RATINGS_TESTS"
+echo "Applying opt-in written experience reviews and report/moderation foundation in the disposable database..."
+# Seed a deliberately opted-in public score and two private memories BEFORE
+# migration so the no-backfill/fingerprint checks are not merely empty-table tests.
+run_inline <<'SQL'
+insert into public.activities(id,city_id,title,publication_status)
+values ('99100000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000001','Fixture written review experience','published'),
+       ('99100000-0000-4000-8000-000000000002','10000000-0000-4000-8000-000000000001','Fixture written review draft','draft');
+set role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',false);
+select public.complete_experience('99100000-0000-4000-8000-000000000001');
+update public.completions set rating=2,story='Private journal one: never a public review'
+  where user_id=auth.uid() and activity_id='99100000-0000-4000-8000-000000000001';
+select public.save_public_experience_rating('99100000-0000-4000-8000-000000000001',1);
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000002',false);
+select public.complete_experience('99100000-0000-4000-8000-000000000001');
+update public.completions set rating=4,story='Private journal two: no public contribution'
+  where user_id=auth.uid() and activity_id='99100000-0000-4000-8000-000000000001';
+reset role;
+SQL
+review_check_snapshot() {
+  docker exec -i "$CID" psql -X -Atq -v ON_ERROR_STOP=1 -U postgres -d "$DB" < "$PUBLIC_REVIEWS_CHECK"
+}
+BEFORE_PUBLIC_REVIEWS="$(review_check_snapshot)"
+printf '%s\n' "$BEFORE_PUBLIC_REVIEWS"
+run_sql "$PUBLIC_REVIEWS_MIGRATION"
+AFTER_PUBLIC_REVIEWS="$(review_check_snapshot)"
+printf '%s\n' "$AFTER_PUBLIC_REVIEWS"
+if [[ "$(printf '%s\n' "$BEFORE_PUBLIC_REVIEWS" | grep -v '^Written review and moderation workflow metadata|')" != \
+      "$(printf '%s\n' "$AFTER_PUBLIC_REVIEWS" | grep -v '^Written review and moderation workflow metadata|')" ]]; then
+  echo "FAIL: written review migration modified an existing baseline, rating or permission fingerprint." >&2
+  exit 1
+fi
+run_sql "$PUBLIC_REVIEWS_TESTS"
 echo "PASS: disposable catalogue migration test completed."
 echo "No main database connection was made."
