@@ -42,6 +42,9 @@ COLLECTION_REVISION_MIGRATION="$ROOT/supabase/migrations/202612310021_catalogue_
 COLLECTION_REVISION_TESTS="$ROOT/supabase/tests/catalogue_collection_revision_regression.sql"
 COLLECTION_REVISION_CHECK="$ROOT/supabase/checks/catalogue_collection_revision_read_only.sql"
 COLLECTION_REVISION_POST="$ROOT/supabase/checks/catalogue_collection_revision_backfill_read_only.sql"
+COLLECTION_MEMBER_REVISION_MIGRATION="$ROOT/supabase/migrations/202612310022_collection_member_revision_read_model.sql"
+COLLECTION_MEMBER_REVISION_TESTS="$ROOT/supabase/tests/collection_member_revision_read_model_regression.sql"
+COLLECTION_MEMBER_REVISION_CHECK="$ROOT/supabase/checks/collection_member_revision_read_model_read_only.sql"
 DB="stc_catalogue_fixture"
 
 if ! command -v docker >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; then
@@ -49,7 +52,7 @@ if ! command -v docker >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; then
   echo "Do not substitute your main Supabase database."
   exit 1
 fi
-for file in "$FIXTURE" "$REWARDS" "$UNDO" "$RETURN" "$MIGRATION" "$TESTS" "$DRAFT" "$PUBLISH" "$CITY_MIGRATION" "$CITY_TESTS" "$ADMIN_BOOTSTRAP" "$DRAFT_EDITOR_TESTS" "$EDITORIAL_MIGRATION" "$EDITORIAL_TESTS" "$SUBMISSION_MIGRATION" "$SUBMISSION_TESTS" "$SUBMISSION_PREFLIGHT" "$NOTIFICATION_FIXTURE" "$NOTIFICATION_MIGRATION" "$NOTIFICATION_TESTS" "$PUBLISHED_EDIT_MIGRATION" "$PUBLISHED_EDIT_TESTS" "$PUBLISHED_EDIT_CHECK" "$LIFECYCLE_MIGRATION" "$LIFECYCLE_TESTS" "$LIFECYCLE_CHECK" "$COLLECTION_DRAFT_MIGRATION" "$COLLECTION_DRAFT_TESTS" "$COLLECTION_DRAFT_CHECK" "$COLLECTION_EDITORIAL_MIGRATION" "$COLLECTION_EDITORIAL_TESTS" "$COLLECTION_EDITORIAL_CHECK" "$COLLECTION_MANAGEMENT_MIGRATION" "$COLLECTION_MANAGEMENT_TESTS" "$COLLECTION_MANAGEMENT_CHECK" "$COLLECTION_REVISION_MIGRATION" "$COLLECTION_REVISION_TESTS" "$COLLECTION_REVISION_CHECK" "$COLLECTION_REVISION_POST"; do
+for file in "$FIXTURE" "$REWARDS" "$UNDO" "$RETURN" "$MIGRATION" "$TESTS" "$DRAFT" "$PUBLISH" "$CITY_MIGRATION" "$CITY_TESTS" "$ADMIN_BOOTSTRAP" "$DRAFT_EDITOR_TESTS" "$EDITORIAL_MIGRATION" "$EDITORIAL_TESTS" "$SUBMISSION_MIGRATION" "$SUBMISSION_TESTS" "$SUBMISSION_PREFLIGHT" "$NOTIFICATION_FIXTURE" "$NOTIFICATION_MIGRATION" "$NOTIFICATION_TESTS" "$PUBLISHED_EDIT_MIGRATION" "$PUBLISHED_EDIT_TESTS" "$PUBLISHED_EDIT_CHECK" "$LIFECYCLE_MIGRATION" "$LIFECYCLE_TESTS" "$LIFECYCLE_CHECK" "$COLLECTION_DRAFT_MIGRATION" "$COLLECTION_DRAFT_TESTS" "$COLLECTION_DRAFT_CHECK" "$COLLECTION_EDITORIAL_MIGRATION" "$COLLECTION_EDITORIAL_TESTS" "$COLLECTION_EDITORIAL_CHECK" "$COLLECTION_MANAGEMENT_MIGRATION" "$COLLECTION_MANAGEMENT_TESTS" "$COLLECTION_MANAGEMENT_CHECK" "$COLLECTION_REVISION_MIGRATION" "$COLLECTION_REVISION_TESTS" "$COLLECTION_REVISION_CHECK" "$COLLECTION_REVISION_POST" "$COLLECTION_MEMBER_REVISION_MIGRATION" "$COLLECTION_MEMBER_REVISION_TESTS" "$COLLECTION_MEMBER_REVISION_CHECK"; do
   if [[ ! -f "$file" ]]; then
     echo "Missing test input: $file"
     exit 1
@@ -645,5 +648,24 @@ if [[ "$(application_counts)" != "$BEFORE_COLLECTION_REVISION_COUNTS" ||
   exit 1
 fi
 run_sql "$COLLECTION_REVISION_TESTS"
+echo "Applying protected member revision read model in the disposable database..."
+member_revision_fingerprint() {
+  local result
+  result="$(docker exec -i "$CID" psql -X -Atq -v ON_ERROR_STOP=1 -U postgres -d "$DB" < "$COLLECTION_MEMBER_REVISION_CHECK")"
+  printf '%s\n' "$result" | grep -E '^(Exact revision and achievement fingerprints \(unchanged across migration\)|Collection management audit fingerprint \(unchanged across migration\))\|'
+}
+BEFORE_MEMBER_REVISION_COUNTS="$(application_counts)"
+BEFORE_MEMBER_REVISION_HISTORY="$(lifecycle_fingerprint)"
+BEFORE_MEMBER_REVISION_FINGERPRINT="$(member_revision_fingerprint)"
+run_sql "$COLLECTION_MEMBER_REVISION_CHECK"
+run_sql "$COLLECTION_MEMBER_REVISION_MIGRATION"
+run_sql "$COLLECTION_MEMBER_REVISION_CHECK"
+if [[ "$(application_counts)" != "$BEFORE_MEMBER_REVISION_COUNTS" ||
+      "$(lifecycle_fingerprint)" != "$BEFORE_MEMBER_REVISION_HISTORY" ||
+      "$(member_revision_fingerprint)" != "$BEFORE_MEMBER_REVISION_FINGERPRINT" ]]; then
+  echo "FAIL: member revision read model migration modified existing data." >&2
+  exit 1
+fi
+run_sql "$COLLECTION_MEMBER_REVISION_TESTS"
 echo "PASS: disposable catalogue migration test completed."
 echo "No main database connection was made."
