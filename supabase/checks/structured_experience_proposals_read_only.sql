@@ -1,0 +1,127 @@
+-- STC: read-only structured proposal pre/postflight. Requires migration 025.
+-- Pause app writes when comparing runs. Only counts, consistency fingerprints and permissions.
+select 'Catalogue, submissions and member history row fingerprints' as section,
+  jsonb_object_agg(table_name,jsonb_build_object('rows',row_count,'fingerprint',fingerprint) order by table_name) as findings
+from (
+  select 'cities' as table_name,count(*) as row_count,md5(coalesce(jsonb_agg(to_jsonb(r) order by to_jsonb(r)::text)::text,'[]')) as fingerprint from public.cities r
+  union all
+  select 'activities' as table_name,count(*) as row_count,md5(coalesce(jsonb_agg(to_jsonb(r) order by to_jsonb(r)::text)::text,'[]')) as fingerprint from public.activities r
+  union all
+  select 'catalogue_submissions' as table_name,count(*) as row_count,md5(coalesce(jsonb_agg(to_jsonb(r) order by to_jsonb(r)::text)::text,'[]')) as fingerprint from public.catalogue_submissions r
+  union all
+  select 'catalogue_admins' as table_name,count(*) as row_count,md5(coalesce(jsonb_agg(to_jsonb(r) order by to_jsonb(r)::text)::text,'[]')) as fingerprint from public.catalogue_admins r
+  union all
+  select 'catalogue_contributors' as table_name,count(*) as row_count,md5(coalesce(jsonb_agg(to_jsonb(r) order by to_jsonb(r)::text)::text,'[]')) as fingerprint from public.catalogue_contributors r
+  union all
+  select 'notifications' as table_name,count(*) as row_count,md5(coalesce(jsonb_agg(to_jsonb(r) order by to_jsonb(r)::text)::text,'[]')) as fingerprint from public.notifications r
+  union all
+  select 'catalogue_activity_edits' as table_name,count(*) as row_count,md5(coalesce(jsonb_agg(to_jsonb(r) order by to_jsonb(r)::text)::text,'[]')) as fingerprint from public.catalogue_activity_edits r
+  union all
+  select 'user_lists' as table_name,count(*) as row_count,md5(coalesce(jsonb_agg(to_jsonb(r) order by to_jsonb(r)::text)::text,'[]')) as fingerprint from public.user_lists r
+  union all
+  select 'list_activities' as table_name,count(*) as row_count,md5(coalesce(jsonb_agg(to_jsonb(r) order by to_jsonb(r)::text)::text,'[]')) as fingerprint from public.list_activities r
+  union all
+  select 'completions' as table_name,count(*) as row_count,md5(coalesce(jsonb_agg(to_jsonb(r) order by to_jsonb(r)::text)::text,'[]')) as fingerprint from public.completions r
+  union all
+  select 'point_transactions' as table_name,count(*) as row_count,md5(coalesce(jsonb_agg(to_jsonb(r) order by to_jsonb(r)::text)::text,'[]')) as fingerprint from public.point_transactions r
+  union all
+  select 'user_badges' as table_name,count(*) as row_count,md5(coalesce(jsonb_agg(to_jsonb(r) order by to_jsonb(r)::text)::text,'[]')) as fingerprint from public.user_badges r
+  union all
+  select 'badge_catalog' as table_name,count(*) as row_count,md5(coalesce(jsonb_agg(to_jsonb(r) order by to_jsonb(r)::text)::text,'[]')) as fingerprint from public.badge_catalog r
+  union all
+  select 'user_city_visits' as table_name,count(*) as row_count,md5(coalesce(jsonb_agg(to_jsonb(r) order by to_jsonb(r)::text)::text,'[]')) as fingerprint from public.user_city_visits r
+  union all
+  select 'user_saved_cities' as table_name,count(*) as row_count,md5(coalesce(jsonb_agg(to_jsonb(r) order by to_jsonb(r)::text)::text,'[]')) as fingerprint from public.user_saved_cities r
+  union all
+  select 'user_city_completions' as table_name,count(*) as row_count,md5(coalesce(jsonb_agg(to_jsonb(r) order by to_jsonb(r)::text)::text,'[]')) as fingerprint from public.user_city_completions r
+  union all
+  select 'personal_experiences' as table_name,count(*) as row_count,md5(coalesce(jsonb_agg(to_jsonb(r) order by to_jsonb(r)::text)::text,'[]')) as fingerprint from public.personal_experiences r
+  union all
+  select 'community_posts' as table_name,count(*) as row_count,md5(coalesce(jsonb_agg(to_jsonb(r) order by to_jsonb(r)::text)::text,'[]')) as fingerprint from public.community_posts r
+  union all
+  select 'travel_plans' as table_name,count(*) as row_count,md5(coalesce(jsonb_agg(to_jsonb(r) order by to_jsonb(r)::text)::text,'[]')) as fingerprint from public.travel_plans r
+  union all
+  select 'travel_plan_areas' as table_name,count(*) as row_count,md5(coalesce(jsonb_agg(to_jsonb(r) order by to_jsonb(r)::text)::text,'[]')) as fingerprint from public.travel_plan_areas r
+  union all
+  select 'travel_plan_members' as table_name,count(*) as row_count,md5(coalesce(jsonb_agg(to_jsonb(r) order by to_jsonb(r)::text)::text,'[]')) as fingerprint from public.travel_plan_members r
+  union all
+  select 'travel_plan_activities' as table_name,count(*) as row_count,md5(coalesce(jsonb_agg(to_jsonb(r) order by to_jsonb(r)::text)::text,'[]')) as fingerprint from public.travel_plan_activities r
+) baseline
+union all
+select 'Collection and public rating/review history fingerprints' as section,
+  jsonb_object_agg(table_name,jsonb_build_object('rows',row_count,'fingerprint',fingerprint) order by table_name) as findings
+from (
+  select 'catalogue_collections' as table_name,count(*) as row_count,md5(coalesce(jsonb_agg(to_jsonb(r) order by to_jsonb(r)::text)::text,'[]')) as fingerprint from public.catalogue_collections r
+  union all
+  select 'catalogue_collection_activities' as table_name,count(*) as row_count,md5(coalesce(jsonb_agg(to_jsonb(r) order by to_jsonb(r)::text)::text,'[]')) as fingerprint from public.catalogue_collection_activities r
+  union all
+  select 'catalogue_collection_edits' as table_name,count(*) as row_count,md5(coalesce(jsonb_agg(to_jsonb(r) order by to_jsonb(r)::text)::text,'[]')) as fingerprint from public.catalogue_collection_edits r
+  union all
+  select 'user_saved_collections' as table_name,count(*) as row_count,md5(coalesce(jsonb_agg(to_jsonb(r) order by to_jsonb(r)::text)::text,'[]')) as fingerprint from public.user_saved_collections r
+  union all
+  select 'catalogue_collection_revisions' as table_name,count(*) as row_count,md5(coalesce(jsonb_agg(to_jsonb(r) order by to_jsonb(r)::text)::text,'[]')) as fingerprint from public.catalogue_collection_revisions r
+  union all
+  select 'user_collection_revision_achievements' as table_name,count(*) as row_count,md5(coalesce(jsonb_agg(to_jsonb(r) order by to_jsonb(r)::text)::text,'[]')) as fingerprint from public.user_collection_revision_achievements r
+  union all
+  select 'experience_public_ratings' as table_name,count(*) as row_count,md5(coalesce(jsonb_agg(to_jsonb(r) order by to_jsonb(r)::text)::text,'[]')) as fingerprint from public.experience_public_ratings r
+  union all
+  select 'experience_rating_display_settings' as table_name,count(*) as row_count,md5(coalesce(jsonb_agg(to_jsonb(r) order by to_jsonb(r)::text)::text,'[]')) as fingerprint from public.experience_rating_display_settings r
+  union all
+  select 'experience_public_reviews' as table_name,count(*) as row_count,md5(coalesce(jsonb_agg(to_jsonb(r) order by to_jsonb(r)::text)::text,'[]')) as fingerprint from public.experience_public_reviews r
+  union all
+  select 'experience_review_reports' as table_name,count(*) as row_count,md5(coalesce(jsonb_agg(to_jsonb(r) order by to_jsonb(r)::text)::text,'[]')) as fingerprint from public.experience_review_reports r
+  union all
+  select 'experience_review_moderation_holds' as table_name,count(*) as row_count,md5(coalesce(jsonb_agg(to_jsonb(r) order by to_jsonb(r)::text)::text,'[]')) as fingerprint from public.experience_review_moderation_holds r
+  union all
+  select 'experience_review_moderation_audit' as table_name,count(*) as row_count,md5(coalesce(jsonb_agg(to_jsonb(r) order by to_jsonb(r)::text)::text,'[]')) as fingerprint from public.experience_review_moderation_audit r
+) baseline
+union all
+select 'Catalogue duplication and submission baseline',
+  jsonb_build_object(
+    'published',(select count(*) from public.activities where publication_status='published'),
+    'official_published',(select count(*) from public.activities where publication_status='published' and is_official_city_list),
+    'nonofficial_published',(select count(*) from public.activities where publication_status='published' and not is_official_city_list),
+    'submission_status_counts',(select coalesce(jsonb_agg(to_jsonb(s) order by s.submission_type,s.status),'[]'::jsonb) from (
+      select submission_type,status,count(*) as count from public.catalogue_submissions group by submission_type,status) s),
+    'same_member_active_duplicate_groups',(select count(*) from (
+      select submitter_id,city_id,lower(btrim(regexp_replace(normalize(proposed_title,NFKC),'[[:space:]]+',' ','g'))) as title_key
+      from public.catalogue_submissions where status in ('pending','under_review','changes_requested') group by 1,2,3 having count(*)>1) d),
+    'active_title_groups_with_multiple_submitters',(select count(*) from (
+      select city_id,lower(btrim(regexp_replace(normalize(proposed_title,NFKC),'[[:space:]]+',' ','g'))) as title_key
+      from public.catalogue_submissions where status in ('pending','under_review','changes_requested') group by 1,2 having count(distinct submitter_id)>1) d),
+    'published_normalized_title_duplicate_groups',(select count(*) from (
+      select city_id,lower(btrim(regexp_replace(normalize(title,NFKC),'[[:space:]]+',' ','g'))) as title_key
+      from public.activities where publication_status='published' group by 1,2 having count(*)>1) d)
+  )
+union all
+select 'Existing submission security and canonical review metadata',
+  jsonb_build_object(
+    'sql_role',current_user,'submission_rls',(select relrowsecurity from pg_class where oid='public.catalogue_submissions'::regclass),
+    'submission_force_rls',(select relforcerowsecurity from pg_class where oid='public.catalogue_submissions'::regclass),
+    'submission_owner',(select pg_get_userbyid(relowner) from pg_class where oid='public.catalogue_submissions'::regclass),
+    'published_title_index_valid',exists(select 1 from pg_index where indexrelid=to_regclass('public.activities_published_city_title_key') and indisunique and indisvalid),
+    'anon_read',has_any_column_privilege('anon','public.catalogue_submissions','SELECT'),
+    'authenticated_read',has_table_privilege('authenticated','public.catalogue_submissions','SELECT'),
+    'anon_mutate',has_table_privilege('anon','public.catalogue_submissions','INSERT,UPDATE,DELETE,TRUNCATE') or has_any_column_privilege('anon','public.catalogue_submissions','INSERT,UPDATE'),
+    'authenticated_mutate',has_table_privilege('authenticated','public.catalogue_submissions','INSERT,UPDATE,DELETE,TRUNCATE') or has_any_column_privilege('authenticated','public.catalogue_submissions','INSERT,UPDATE'),
+    'policies',(select jsonb_agg(to_jsonb(p) order by p.policyname) from pg_policies p where schemaname='public' and tablename='catalogue_submissions'),
+    'triggers',(select jsonb_agg(jsonb_build_object('name',tgname,'enabled',tgenabled,'definition',pg_get_triggerdef(oid)) order by tgname)
+      from pg_trigger where tgrelid='public.catalogue_submissions'::regclass and not tgisinternal),
+    'legacy_rpcs',(select jsonb_agg(jsonb_build_object('name',x.name,'present',p.oid is not null,'security_definer',p.prosecdef,
+      'fingerprint',case when p.oid is not null then md5(pg_get_functiondef(p.oid)) end,
+      'anon_execute',case when p.oid is not null then has_function_privilege('anon',p.oid,'EXECUTE') end,
+      'authenticated_execute',case when p.oid is not null then has_function_privilege('authenticated',p.oid,'EXECUTE') end) order by x.name)
+      from (values('save_catalogue_suggestion','public.save_catalogue_suggestion(uuid,text,text,text,uuid,timestamptz)'),
+        ('review_catalogue_submission','public.review_catalogue_submission(uuid,timestamptz,text,text,uuid,text)'),
+        ('guard_catalogue_submission_fields','public.guard_catalogue_submission_fields()'),
+        ('notify_catalogue_submission_transition','public.notify_catalogue_submission_transition()'),
+        ('is_catalogue_contributor','public.is_catalogue_contributor()'),('is_catalogue_admin','public.is_catalogue_admin()')) x(name,signature)
+        left join pg_proc p on p.oid=to_regprocedure(x.signature))
+  )
+union all
+select 'Structured proposal RPC metadata',
+  jsonb_build_object('present',p.oid is not null,'security_definer',p.prosecdef,'volatile',p.provolatile='v',
+    'anon_execute',case when p.oid is not null then has_function_privilege('anon',p.oid,'EXECUTE') end,
+    'authenticated_execute',case when p.oid is not null then has_function_privilege('authenticated',p.oid,'EXECUTE') end)
+from (select to_regprocedure('public.save_catalogue_experience_proposal(uuid,text,text,text,text,text,integer,uuid,timestamptz)') as oid) x
+left join pg_proc p on p.oid=x.oid;
