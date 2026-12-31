@@ -4,6 +4,8 @@ import * as ImagePicker from 'expo-image-picker';
 import type { Session } from '@supabase/supabase-js';
 import { supabase } from './lib/supabase';
 import { ExperienceReviews, ReviewModerationQueue } from './components/ExperienceReviews';
+import { OfficialNominations } from './components/OfficialNominations';
+import { canNominateActivity } from './lib/officialNominations';
 import { OFF_GRID_PAGE_SIZE, newCityDiscovery, cityDiscoveryFor, offGridCityItems, offGridCountsByCity, offGridCategories, offGridMatches } from './lib/offGridDiscovery';
 import type { CityDiscoveryState } from './lib/offGridDiscovery';
 import { PROPOSAL_CATEGORIES, emptyProposal, proposalPayload, findProposalMatches, proposalTitleKey } from './lib/experienceProposals';
@@ -207,7 +209,7 @@ const submissionReviewDescriptions:Record<SubmissionReviewAction,string>={
 };
 type AdminDashboard={userId:string;cities:CityIdentity[];activities:AdminActivityRow[];collections:AdminCollectionRow[];collectionLinks:AdminCollectionLink[];submissions:AdminSubmissionRow[]};
 type AdminRole={userId:string;allowed:boolean};
-type AdminView='experiences'|'collections'|'submissions'|'reviews';
+type AdminView='experiences'|'collections'|'submissions'|'reviews'|'nominations';
 type AdminPublicationFilter='all'|'published'|'draft'|'archived';
 type CatalogueCollection = {
   id: string; title: string; description: string | null; category: string | null;
@@ -3021,6 +3023,11 @@ export default function App() {
               </View>;
             })}
         </>):null}
+      {currentUserId&&!editor&&!management&&<OfficialNominations key={'member-nominations:'+currentUserId} userId={currentUserId}
+        mode="member" activities={publishedActivities} cities={cities} isAdmin={catalogueAdminAllowed}
+        onOpenActivity={(id)=>{const published=publishedActivities.find(a=>a.id===id);if(!published||currentUserIdRef.current!==currentUserId)return;
+          closeSubmissionScreen();setViewedProfileId(null);setViewedProfile(null);setActivityCityReturnId(null);setActivityCollectionReturnId(null);
+          setSelectedActivity(published);setSaveMessage('');setTab('Explore');setScreen('activity');}}/>}
     </View>;
   }
 
@@ -4086,11 +4093,18 @@ export default function App() {
           <View key={label} style={s.adminStat}><Text style={s.adminStatNumber}>{count}</Text><Text style={s.sub}>{label}</Text></View>)}
       </View>
       <View style={s.myListChipRow}>
-        {([['experiences',`Experiences (${data.activities.length})`],['collections',`Collections (${data.collections.length})`],['submissions',`Submissions (${data.submissions.length})`],['reviews','Review moderation']] as [AdminView,string][]).map(([view,label])=>
+        {([['experiences',`Experiences (${data.activities.length})`],['collections',`Collections (${data.collections.length})`],['submissions',`Submissions (${data.submissions.length})`],['nominations','Official nominations'],['reviews','Review moderation']] as [AdminView,string][]).map(([view,label])=>
           <TouchableOpacity key={view} accessibilityRole="button" disabled={!!adminDraftPending} accessibilityState={{selected:adminView===view,disabled:!!adminDraftPending}} style={[s.myListChip,adminView===view&&s.myListChipActive,!!adminDraftPending&&s.disabled]}
             onPress={()=>{setAdminView(view);setAdminFilter('all');setAdminCityFilter('');setAdminSearch('');setAdminSubmissionFilter('all');setAdminDraftFeedback('');setAdminCollectionDraftError('');setAdminCollectionEditorialError('');setAdminCollectionManagementError('');setAdminCollectionRevisionError('');}}><Text style={[s.myListChipText,adminView===view&&s.myListChipTextActive]}>{label}</Text></TouchableOpacity>)}
       </View>
-      {adminView==='reviews'?<ReviewModerationQueue key={data.userId} userId={data.userId} activities={data.activities.map(row=>({id:row.id,title:row.title}))}/>:<>
+      {adminView==='reviews'?<ReviewModerationQueue key={data.userId} userId={data.userId} activities={data.activities.map(row=>({id:row.id,title:row.title}))}/>:
+        adminView==='nominations'?<OfficialNominations key={'admin-nominations:'+data.userId} userId={data.userId} mode="admin" cities={data.cities}
+          onAccepted={(activityId)=>{
+            if(currentUserIdRef.current!==data.userId)return;
+            setAdminDashboard(current=>current?.userId===data.userId?{...current,activities:current.activities.map(a=>a.id===activityId?{...a,is_official_city_list:true}:a)}:current);
+            setSelectedActivity(current=>current?.id===activityId?{...current,officialCityList:true}:current);
+            setCatalogueLoading(true);setCatalogueRefresh(value=>value+1);
+          }}/>:<>
       <TextInput style={[s.input,{marginTop:12}]} value={adminSearch} onChangeText={setAdminSearch} placeholder={adminView==='collections'?'Search collections':'Search by title or city'} accessibilityLabel="Search catalogue"/>
       {adminView!=='collections' && <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{gap:7,paddingVertical:10}}>
         {[{id:'',name:'All cities'},...data.cities].map((city)=><TouchableOpacity key={city.id||'all'} accessibilityRole="button" accessibilityState={{selected:adminCityFilter===city.id}} style={[s.myListChip,adminCityFilter===city.id&&s.myListChipActive]}
@@ -6726,6 +6740,10 @@ export default function App() {
               </TouchableOpacity>:<Text style={s.sub}>This experience is unavailable for returning to My Ideas. Your Memory and earned rewards are retained.</Text>}
             </>}
             {(!showMemoryComposer || completedActivities.some((item) => item.id === selectedActivity.id)) && renderExperienceShare(selectedActivity, completedActivities.some((item) => item.id === selectedActivity.id))}
+            {currentUserId&&!catalogueLoading&&!catalogueError&&!showMemoryComposer&&
+              (()=>{const canonical=publishedActivities.find(a=>a.id===selectedActivity.id);
+                return canonical&&canNominateActivity(canonical)?<OfficialNominations key={'detail-nomination:'+currentUserId+':'+canonical.id}
+                  userId={currentUserId} mode="detail" activity={canonical} cities={cities} isAdmin={catalogueAdminAllowed}/>:null;})()}
           </> : <>
             <View style={s.hero}>
               <Text style={s.eyebrow}>A WORLD OF EXPERIENCES</Text>
