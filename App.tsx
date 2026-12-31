@@ -250,6 +250,63 @@ async function readCataloguePages<T>(read: (from:number,to:number) => PromiseLik
   }
 }
 
+type ExperienceRatingSummary = {visible:boolean;count:number|null;average:number|null};
+type ExperienceRatingData = {userId:string;summaries:Map<string,ExperienceRatingSummary>;mine:Map<string,number>};
+type ExperienceRatingScope = {userId:string;activityId:string};
+type ExperienceRatingDraft = ExperienceRatingScope & {value:number};
+type ExperienceRatingNotice = ExperienceRatingScope & {message:string;error:boolean};
+
+function validExperienceRating(value:unknown):value is number {
+  return typeof value==='number' && Number.isInteger(value) && value>=1 && value<=5;
+}
+
+async function readPublicExperienceRatings(client:NonNullable<typeof supabase>,userId:string,ids:string[],stillCurrent:()=>boolean):Promise<ExperienceRatingData|null> {
+  const summaries=new Map<string,ExperienceRatingSummary>();
+  const uniqueIds=[...new Set(ids)];
+  for(let offset=0;offset<uniqueIds.length;offset+=100){
+    if(!stillCurrent())return null;
+    const batch=uniqueIds.slice(offset,offset+100),requested=new Set(batch);
+    const {data,error}=await client.rpc('read_experience_rating_summaries',{p_activity_ids:batch});
+    if(error)throw error;
+    if(!stillCurrent())return null;
+    if(!Array.isArray(data))throw new Error('Ratings could not be validated.');
+    for(const row of data){
+      if(!isCollectionRecord(row)||typeof row.activity_id!=='string'||!requested.has(row.activity_id)||summaries.has(row.activity_id)||typeof row.ratings_visible!=='boolean')
+        throw new Error('Ratings could not be validated.');
+      const count=row.rating_count,average=row.average_rating;
+      if(row.ratings_visible){
+        if(typeof count!=='number'||!Number.isSafeInteger(count)||count<0||
+          (count===0?average!==null:typeof average!=='number'||!Number.isFinite(average)||average<1||average>5))
+          throw new Error('Ratings could not be validated.');
+        summaries.set(row.activity_id,{visible:true,count,average:average as number|null});
+      }else{
+        if(count!==null||average!==null)throw new Error('Hidden ratings could not be validated.');
+        summaries.set(row.activity_id,{visible:false,count:null,average:null});
+      }
+    }
+  }
+  const rows=await readCataloguePages<unknown>((from,to)=>client.from('experience_public_ratings')
+    .select('user_id,activity_id,rating').eq('user_id',userId).order('activity_id').range(from,to));
+  if(!stillCurrent())return null;
+  const mine=new Map<string,number>();
+  for(const row of rows){
+    if(!isCollectionRecord(row)||row.user_id!==userId||typeof row.activity_id!=='string'||!validExperienceRating(row.rating)||mine.has(row.activity_id))
+      throw new Error('Your public ratings could not be validated.');
+    mine.set(row.activity_id,row.rating);
+  }
+  return {userId,summaries,mine};
+}
+
+async function writePublicExperienceRating(client:NonNullable<typeof supabase>,scope:ExperienceRatingScope,rating:number|null,stillCurrent:()=>boolean):Promise<void> {
+  if(rating!==null&&!validExperienceRating(rating))throw new Error('Choose a rating from one to five stars.');
+  const {data:auth,error:authError}=await client.auth.getSession();
+  if(authError||auth.session?.user.id!==scope.userId||!stillCurrent())throw new Error('Your account changed. Please try again from your own memory.');
+  const {data,error}=await client.rpc('save_public_experience_rating',{p_activity_id:scope.activityId,p_rating:rating});
+  if(error)throw error;
+  if(!isCollectionRecord(data)||data.success!==true||data.activity_id!==scope.activityId||data.rating!==rating)
+    throw new Error('The rating result could not be confirmed. Refresh to check your contribution.');
+}
+
 async function checkCatalogueAdmin(client:NonNullable<typeof supabase>):Promise<boolean> {
   const result=await client.rpc('is_catalogue_admin');
   if(result.error)throw result.error;
@@ -1759,6 +1816,57 @@ export default function App() {
   const [showMemoryComposer, setShowMemoryComposer] = useState(false);
   const [memoryStory, setMemoryStory] = useState('');
   const [memoryRating, setMemoryRating] = useState<number | null>(null);
+  const [publicRatingConsent,setPublicRatingConsent]=useState<ExperienceRatingScope|null>(null);
+  const [publicRatingData,setPublicRatingData]=useState<ExperienceRatingData|null>(null);
+  const [publicRatingLoading,setPublicRatingLoading]=useState(false);
+  const [publicRatingError,setPublicRatingError]=useState<{userId:string;message:string}|null>(null);
+  const [publicRatingRefresh,setPublicRatingRefresh]=useState(0);
+  const publicRatingVersion=useRef(0);
+  const [publicRatingDraft,setPublicRatingDraft]=useState<ExperienceRatingDraft|null>(null);
+  const [publicRatingPending,setPublicRatingPending]=useState<ExperienceRatingScope|null>(null);
+  const publicRatingPendingRef=useRef<ExperienceRatingScope|null>(null);
+  const [publicRatingNotice,setPublicRatingNotice]=useState<ExperienceRatingNotice|null>(null);
+  const completionWriteRef=useRef<ExperienceRatingScope|null>(null);
+  const visiblePublicRatingData=publicRatingData?.userId===currentUserId?publicRatingData:null;
+  const visibleRatingError=publicRatingError?.userId===currentUserId?publicRatingError.message:'';
+  const publicRatingBusy=publicRatingPending?.userId===currentUserId;
+
+  function refreshPublicRatings(){
+    publicRatingVersion.current++;
+    setPublicRatingData(null);
+    setPublicRatingError(null);
+    setPublicRatingLoading(true);
+    setPublicRatingRefresh(value=>value+1);
+  }
+
+  useEffect(()=>{
+    setPublicRatingConsent(null);
+    setPublicRatingDraft(null);
+    setPublicRatingNotice(null);
+  },[currentUserId,selectedActivity?.id,screen]);
+
+  useEffect(()=>{
+    const client=supabase,userId=currentUserId,version=++publicRatingVersion.current;
+    let active=true;
+    const stillCurrent=()=>active&&version===publicRatingVersion.current&&currentUserIdRef.current===userId;
+    setPublicRatingData(null);
+    setPublicRatingError(null);
+    if(!client||!userId){setPublicRatingLoading(false);return;}
+    setPublicRatingLoading(true);
+    if(catalogueLoading)return;
+    const ids=publishedActivities.map(activity=>activity.id);
+    if(selectedActivity?.publicationStatus==='published')ids.push(selectedActivity.id);
+    readPublicExperienceRatings(client,userId,ids,stillCurrent).then(result=>{
+      if(result&&stillCurrent()){setPublicRatingData(result);setPublicRatingLoading(false);}
+    }).catch(()=>{
+      if(stillCurrent()){
+        setPublicRatingError({userId,message:'Public ratings could not be loaded. Please refresh to try again.'});
+        setPublicRatingLoading(false);
+      }
+    });
+    return ()=>{active=false;};
+  },[currentUserId,publishedActivities,catalogueLoading,tab,screen,selectedActivity?.id,selectedActivity?.publicationStatus,publicRatingRefresh]);
+
   const [memoryVisitedOn, setMemoryVisitedOn] = useState(new Date().toISOString().slice(0, 10));
   const [memoryPhoto, setMemoryPhoto] = useState<ImagePicker.ImagePickerAsset | null>(null);
   const [shareCompletionToCommunity, setShareCompletionToCommunity] = useState(false);
@@ -2633,7 +2741,7 @@ export default function App() {
                 {renderIdeasDragHandle(dragItem)}
                 <TouchableOpacity style={s.activityDetailLink} accessibilityRole="button" onPress={() => { setActivityCityReturnId(null); setActivityCollectionReturnId(null); setSelectedActivity(activity); setSaveMessage('Saved to My Lists!'); setTab('Explore'); setScreen('activity'); }}>
                   <View style={s.myListActivityIcon}><Text style={{fontSize:22}}>♡</Text></View>
-                  <View style={{flex:1,paddingHorizontal:12}}><Text style={s.tag}>{(activity.category || 'EXPERIENCE').toUpperCase()}</Text><Text style={s.activityTitle}>{activity.title}</Text><Text style={s.sub}>{activity.cityName} · {activity.country}</Text>{activity.publicationStatus==='archived'&&<Text style={s.sub}>Archived · No longer available</Text>}</View>
+                  <View style={{flex:1,paddingHorizontal:12}}><Text style={s.tag}>{(activity.category || 'EXPERIENCE').toUpperCase()}</Text><Text style={s.activityTitle}>{activity.title}</Text><Text style={s.sub}>{activity.cityName} · {activity.country}</Text>{renderPublicRatingSummary(activity)}{activity.publicationStatus==='archived'&&<Text style={s.sub}>Archived · No longer available</Text>}</View>
                   {!reorderingSavedIdeas && <Text style={s.plus}>›</Text>}
                 </TouchableOpacity>
                 {reorderingSavedIdeas && <View style={{flexDirection:'row',gap:4}}>
@@ -4013,6 +4121,7 @@ export default function App() {
             <Text style={s.tag}>{(activity.category||'EXPERIENCE').toUpperCase()}</Text>
             <Text style={s.activityTitle}>{activity.title}</Text>
             <Text style={s.sub}>{activity.estimated_minutes?`${activity.estimated_minutes} min`:'Flexible timing'}</Text>
+            {renderPublicRatingSummary(activity)}
             {savedListReady && !listsLoading && !listsError && collectionCompletedIds.has(activity.id) && <Text style={s.cityStatusText}>✓ Completed</Text>}
           </View>
           <Text style={s.plus}>›</Text>
@@ -4301,6 +4410,7 @@ export default function App() {
                 <View style={{flex:1,paddingHorizontal:12}}>
                   <Text style={s.activityTitle}>{activity.title}</Text>
                   <Text style={s.sub}>{activity.cityName} · {activity.country}</Text>
+                  {renderPublicRatingSummary(activity)}
                   {savedListReady && collectionCompletedIds.has(activity.id) && <Text style={s.collectionEarned}>✓ Completed</Text>}
                 </View>
                 <Text style={s.plus}>›</Text>
@@ -4311,6 +4421,93 @@ export default function App() {
           </View>)}
       </>}
     </>;
+  }
+
+  function publicRatingSummary(activity:Activity){
+    if(activity.publicationStatus!=='published'||allActivities.some(row=>row.id===activity.id&&row.publicationStatus!=='published'))return undefined;
+    return visiblePublicRatingData?.summaries.get(activity.id);
+  }
+
+  function renderPublicRatingSummary(activity:Activity){
+    const summary=publicRatingSummary(activity);
+    if(!summary?.visible||!summary.count||summary.average===null)return null;
+    return <Text style={s.publicRatingSummary} accessibilityLabel={summary.average.toFixed(1)+' out of 5, '+summary.count+' public ratings'}>★ {summary.average.toFixed(1)} · {summary.count} {summary.count===1?'rating':'ratings'}</Text>;
+  }
+
+  async function changePublicRating(activity:Activity,rating:number|null){
+    if(!supabase||!currentUserId||!savedListReady||listsLoading||!!listsError||!savedCompletionIds.includes(activity.id)||
+      !visiblePublicRatingData||publicRatingPendingRef.current||completionWriteRef.current||completingActivity)return;
+    if(rating===null?!visiblePublicRatingData.mine.has(activity.id):!validExperienceRating(rating)||publicRatingSummary(activity)?.visible!==true)return;
+    const scope={userId:currentUserId,activityId:activity.id};
+    const stillCurrent=()=>currentUserIdRef.current===scope.userId;
+    publicRatingPendingRef.current=scope;setPublicRatingPending(scope);setPublicRatingNotice(null);
+    try{
+      await writePublicExperienceRating(supabase,scope,rating,stillCurrent);
+      if(stillCurrent()){
+        setPublicRatingDraft(null);
+        setPublicRatingNotice({...scope,error:false,message:rating===null?'Your public rating was withdrawn.':'Your public rating was saved.'});
+      }
+    }catch{
+      if(stillCurrent())setPublicRatingNotice({...scope,error:true,message:'Your public rating could not be confirmed. Refresh to check it before trying again.'});
+    }finally{
+      if(publicRatingPendingRef.current===scope){publicRatingPendingRef.current=null;setPublicRatingPending(null);}
+      if(stillCurrent())refreshPublicRatings();
+    }
+  }
+
+  function renderPublicRatingPanel(activity:Activity){
+    const summary=publicRatingSummary(activity);
+    const mine=visiblePublicRatingData?.mine.get(activity.id);
+    const ownMemory=savedListReady&&!listsLoading&&!listsError&&savedCompletionIds.includes(activity.id);
+    const draft=publicRatingDraft&&publicRatingDraft.userId===currentUserId&&publicRatingDraft.activityId===activity.id?publicRatingDraft.value:mine??null;
+    const notice=publicRatingNotice&&publicRatingNotice.userId===currentUserId&&publicRatingNotice.activityId===activity.id?publicRatingNotice:null;
+    const busy=publicRatingBusy||completingActivity||publicRatingLoading;
+    const canContribute=ownMemory&&summary?.visible===true;
+    if(activity.publicationStatus!=='published'&&!ownMemory)return null;
+    return <View style={s.publicRatingPanel}>
+      <View style={{flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:8}}>
+        <Text style={[s.activityTitle,{flex:1}]}>Community ratings</Text>
+        <TouchableOpacity accessibilityRole="button" disabled={busy} onPress={refreshPublicRatings}><Text style={s.seeAll}>{publicRatingLoading?'Refreshing…':'Refresh'}</Text></TouchableOpacity>
+      </View>
+      {activity.publicationStatus==='archived'?<Text style={s.sub}>This experience is archived. Public ratings are not displayed.</Text>:
+        publicRatingLoading?<Text style={s.sub}>Loading public ratings…</Text>:
+        visibleRatingError?<Text style={s.catalogueError}>{visibleRatingError}</Text>:
+        summary?.visible===false?<Text style={s.sub}>Public ratings are not displayed for this experience.</Text>:
+        summary?.visible===true?(summary.count===0?<Text style={s.sub}>No public ratings yet.</Text>:renderPublicRatingSummary(activity)):
+        <Text style={s.sub}>Public ratings are currently unavailable.</Text>}
+      {ownMemory&&visiblePublicRatingData&&<>
+        <Text style={s.memoryFieldLabel}>YOUR PUBLIC CONTRIBUTION</Text>
+        <Text style={s.sub}>{mine!==undefined?'Your contributed rating: '+mine+' / 5':'You have not contributed a public rating.'} Your private journal is separate.</Text>
+        {canContribute&&<>
+          <View style={s.ratingRow}>{[1,2,3,4,5].map(value=><TouchableOpacity key={value} accessibilityRole="button" accessibilityLabel={'Choose '+value+' out of 5 stars for your public rating'} accessibilityState={{selected:draft===value,disabled:busy}} disabled={busy} onPress={()=>{if(currentUserId){setPublicRatingDraft({userId:currentUserId,activityId:activity.id,value});setPublicRatingNotice(null);}}}>
+            <Text style={[s.ratingStar,draft!==null&&value<=draft&&s.ratingStarSelected]}>★</Text>
+          </TouchableOpacity>)}</View>
+          <Text style={s.sub}>{draft===null?'Choose a star rating, then contribute it.':'Selected: '+draft+' / 5. Only your score contributes to the average.'}</Text>
+          <TouchableOpacity accessibilityRole="button" style={[s.secondaryButton,(busy||draft===null||draft===mine)&&s.disabled]} disabled={busy||draft===null||draft===mine} onPress={()=>{if(draft!==null)void changePublicRating(activity,draft);}}>
+            <Text style={s.secondaryButtonText}>{publicRatingBusy?'Saving…':mine===undefined?'Contribute public rating':'Update public rating'}</Text>
+          </TouchableOpacity>
+        </>}
+        {mine!==undefined&&<TouchableOpacity accessibilityRole="button" disabled={busy} style={[s.secondaryButton,busy&&s.disabled]} onPress={()=>void changePublicRating(activity,null)}>
+          <Text style={s.secondaryButtonText}>Withdraw public rating</Text>
+        </TouchableOpacity>}
+      </>}
+      {!!notice&&<Text accessibilityRole="alert" style={notice.error?s.catalogueError:s.successMessage}>{notice.message}</Text>}
+      {ownMemory&&<Text style={s.sub}>Public contributions are optional. Returning this experience to My Ideas also withdraws your public rating.</Text>}
+    </View>;
+  }
+
+  function renderMemoryPublicRatingConsent(activity:Activity){
+    const checked=!!publicRatingConsent&&publicRatingConsent.userId===currentUserId&&publicRatingConsent.activityId===activity.id;
+    const allowed=!!currentUserId&&validExperienceRating(memoryRating)&&publicRatingSummary(activity)?.visible===true;
+    return <View style={{marginTop:12}}>
+      <TouchableOpacity accessibilityRole="checkbox" accessibilityState={{checked,disabled:completingActivity||(!allowed&&!checked)}}
+        disabled={completingActivity||(!allowed&&!checked)} style={[s.publicRatingConsent,((!allowed&&!checked)||completingActivity)&&s.disabled]}
+        onPress={()=>setPublicRatingConsent(checked||!currentUserId?null:{userId:currentUserId,activityId:activity.id})}>
+        <View style={{width:22,height:22,borderRadius:6,borderWidth:1.5,borderColor:checked?'#397454':'#B9B7AD',backgroundColor:checked?'#397454':'#FFF',alignItems:'center',justifyContent:'center'}}><Text style={{color:'#FFF',fontWeight:'900'}}>{checked?'✓':''}</Text></View>
+        <View style={{flex:1}}><Text style={s.activityTitle}>Contribute this rating publicly</Text><Text style={s.sub}>Optional. Only your star rating contributes to the experience's public average. Your story and photo stay private unless you separately choose to share them.</Text></View>
+      </TouchableOpacity>
+      {!allowed&&<Text style={s.sub}>{!validExperienceRating(memoryRating)?'Choose a private rating first.':publicRatingLoading?'Checking rating availability…':'Public rating contributions are not currently available here. You can still save your memory.'}</Text>}
+    </View>;
   }
 
   function renderBucketError(activity: Activity) {
@@ -4328,6 +4525,7 @@ export default function App() {
           <Text style={s.tag}>CATALOGUE EXPERIENCE</Text>
           <Text style={s.activityTitle}>{activity.title}</Text>
           <Text style={s.activityLocation}>{activity.cityName} · {activity.country}</Text>
+          {renderPublicRatingSummary(activity)}
           <Text style={s.linkedExperienceHint}>{completed ? 'In your Memories' : saved ? 'Saved to My Ideas' : 'Save to My Ideas'}</Text>
         </View>
         {renderBucketButton(activity)}
@@ -5685,10 +5883,16 @@ export default function App() {
   }
 
   async function completeSelectedActivity() {
-    if (!supabase || !session?.user || !selectedActivity || selectedActivity.publicationStatus!=='published' || bucketPendingRef.current) return;
+    if (!supabase || !session?.user || !selectedActivity || selectedActivity.publicationStatus!=='published' || bucketPendingRef.current || completingActivity || completionWriteRef.current || publicRatingPendingRef.current) return;
+    const scope={userId:session.user.id,activityId:selectedActivity.id};
+    const stillCurrent=()=>currentUserIdRef.current===scope.userId;
+    const optedIn=!!publicRatingConsent&&publicRatingConsent.userId===scope.userId&&publicRatingConsent.activityId===scope.activityId&&validExperienceRating(memoryRating);
+    const canPublishNow=publicRatingSummary(selectedActivity)?.visible===true;
+    completionWriteRef.current=scope;
     setCompletingActivity(true);
     setCompletionMessage('');
     let communityShareMessage = '';
+    let ratingShareMessage = '';
     try {
       let photoPath: string | null = null;
       if (memoryPhoto) {
@@ -5698,12 +5902,26 @@ export default function App() {
         const upload = await supabase.storage.from('memory-photos').upload(photoPath, photoBytes, { contentType: memoryPhoto.mimeType || 'image/jpeg', upsert: true });
         if (upload.error) throw upload.error;
       }
+      if(!stillCurrent())return;
       const completed = await supabase.rpc('complete_experience', { p_activity_id: selectedActivity.id });
       if (completed.error) throw completed.error;
+      if(!stillCurrent())return;
       const result = completed.data as { already_completed?: boolean; points_earned?: number; reward_points?: number };
-      if (result.already_completed) { setCompletionMessage('This experience is already in your Memories.'); return; }
+      if (result.already_completed) { setCompletionMessage('This experience is already in your Memories.'); refreshPublicRatings();setSavedListRefresh(value=>value+1);return; }
       const journalUpdate = await supabase.from('completions').update({ story: memoryStory.trim() || null, photo_path: photoPath, rating: memoryRating, visited_on: memoryVisitedOn, shared_with_followers: false }).eq('user_id', session.user.id).eq('activity_id', selectedActivity.id);
       if (journalUpdate.error) throw journalUpdate.error;
+      if(!stillCurrent())return;
+      if(optedIn){
+        try{
+          if(!canPublishNow)throw new Error('Public ratings are not currently available.');
+          await writePublicExperienceRating(supabase,scope,memoryRating,stillCurrent);
+          ratingShareMessage=' Your public rating was contributed.';
+        }catch{
+          ratingShareMessage=' Your public rating could not be confirmed. Check Community ratings on this memory before trying again.';
+        }
+        if(stillCurrent())refreshPublicRatings();
+      }
+      if(!stillCurrent())return;
       if (shareCompletionToCommunity) {
         if (!profilePublic) {
           communityShareMessage = ' Your memory is saved privately. To share it with the Community, first make your profile public in Profile settings.';
@@ -5723,6 +5941,7 @@ export default function App() {
       }
       let photoUrl: string | null = null;
       if (photoPath) { const signed = await supabase.storage.from('memory-photos').createSignedUrl(photoPath, 3600); photoUrl = signed.data?.signedUrl || null; }
+      if(!stillCurrent())return;
       setSavedActivities((current) => current.filter((item) => item.id !== selectedActivity.id));
       setSavedCompletionIds((current) => current.includes(selectedActivity.id) ? current : [...current, selectedActivity.id]);
       savedListVersion.current += 1;
@@ -5730,35 +5949,41 @@ export default function App() {
       setCompletedActivities((current) => current.some((item) => item.id === selectedActivity.id) ? current : [{ ...selectedActivity, rewardPoints: result.reward_points || 10, story: memoryStory.trim(), photoPath, photoUrl, rating: memoryRating, visitedOn: memoryVisitedOn, sharedWithFollowers: false }, ...current]);
       setShowMemoryComposer(false);
       setShareCompletionToCommunity(false);
-      setCompletionMessage(shareCompletionToCommunity && !communityShareMessage ? 'Memory saved and shared with the Community! +50 points earned. Your scratch reward is waiting in Memories.' : 'Memory saved! +50 points earned. Your scratch reward is waiting in Memories.' + communityShareMessage);
-    } catch (error) { setCompletionMessage(error instanceof Error ? error.message : 'Could not save your memory. Please try again.'); }
-    finally { setCompletingActivity(false); }
+      setPublicRatingConsent(null);
+      setCompletionMessage((shareCompletionToCommunity && !communityShareMessage ? 'Memory saved and shared with the Community! +50 points earned. Your scratch reward is waiting in Memories.' : 'Memory saved! +50 points earned. Your scratch reward is waiting in Memories.' + communityShareMessage)+ratingShareMessage);
+    } catch (error) { if(stillCurrent())setCompletionMessage(error instanceof Error ? error.message : 'Could not save your memory. Please try again.'); }
+    finally { if(completionWriteRef.current===scope){completionWriteRef.current=null;setCompletingActivity(false);} }
   }
 
   async function returnSelectedMemoryToList() {
-    if (!supabase || !selectedActivity || selectedActivity.publicationStatus!=='published') return;
+    if (!supabase || !currentUserId || !selectedActivity || selectedActivity.publicationStatus!=='published'||publicRatingPendingRef.current||completionWriteRef.current||completingActivity) return;
+    const scope={userId:currentUserId,activityId:selectedActivity.id};
+    const stillCurrent=()=>currentUserIdRef.current===scope.userId;
+    completionWriteRef.current=scope;
     setCompletingActivity(true);
     setCompletionMessage('');
     try {
       const { error } = await supabase.rpc('return_experience_to_list', { p_activity_id: selectedActivity.id });
       if (error) throw error;
+      if(!stillCurrent())return;
       setCompletedActivities((current) => current.filter((item) => item.id !== selectedActivity.id));
       setSavedCompletionIds((current) => current.filter((id) => id !== selectedActivity.id));
       savedListVersion.current += 1;
       setSavedListRefresh((value) => value + 1);
       setSavedActivities((current) => current.some((item) => item.id === selectedActivity.id) ? current : [selectedActivity, ...current]);
       setActivityCollectionReturnId(null);setActivityCityReturnId(null);
-      setCompletionMessage('Returned to My Lists. You can complete this experience again whenever you are ready.');
+      setCompletionMessage('Returned to My Lists. Any public rating contribution was withdrawn. You can complete this experience again whenever you are ready.');
       setTab('My Lists');
       setScreen('home');
     } catch (error) {
       const details = error && typeof error === 'object' ? error as { message?: string; details?: string; hint?: string; code?: string } : null;
       const message = details?.message || (error instanceof Error ? error.message : 'Unknown error');
       const extra = [details?.details, details?.hint, details?.code].filter(Boolean).join(' · ');
-      setCompletionMessage(`Could not return this experience: ${message}${extra ? ` (${extra})` : ''}`);
+      if(stillCurrent())setCompletionMessage(`Could not return this experience: ${message}${extra ? ` (${extra})` : ''}`);
       console.warn('Could not return experience to My Lists:', error);
     } finally {
-      setCompletingActivity(false);
+      if(completionWriteRef.current===scope){completionWriteRef.current=null;setCompletingActivity(false);}
+      if(stillCurrent())refreshPublicRatings();
     }
   }
 
@@ -6265,9 +6490,10 @@ export default function App() {
             {!!selectedActivity.estimated_minutes && <Text style={s.duration}>◷  Approximately {selectedActivity.estimated_minutes} minutes</Text>}
             {!!selectedActivity.address&&<Text selectable style={s.sub}>Address: {selectedActivity.address}</Text>}
             {!!selectedActivity.websiteUrl&&<Text selectable style={s.sub}>Official website: {selectedActivity.websiteUrl}</Text>}
+            {renderPublicRatingPanel(selectedActivity)}
 
             {!!saveMessage && <Text style={(saveMessage === 'Saved to My Lists!' || saveMessage === 'Removed from My Lists.') ? s.successMessage : s.catalogueError}>{saveMessage}</Text>}
-            {!!completionMessage && <Text style={completionMessage.startsWith('Experience completed!') || completionMessage.startsWith('Memory revealed!') || completionMessage.startsWith('This experience is already') ? s.successMessage : s.catalogueError}>{completionMessage}</Text>}
+            {!!completionMessage && <Text style={completionMessage.startsWith('Experience completed!') || completionMessage.startsWith('Memory saved') || completionMessage.startsWith('Memory revealed!') || completionMessage.startsWith('This experience is already') ? s.successMessage : s.catalogueError}>{completionMessage}</Text>}
             {!completedActivities.some((item) => item.id === selectedActivity.id) ? <>
               {renderSavedListError()}
               {selectedActivity.publicationStatus === 'published' || savedActivityIds.has(selectedActivity.id) ? <TouchableOpacity
@@ -6276,25 +6502,26 @@ export default function App() {
                 disabled={!savedListReady || listsLoading || !!listsError || !!bucketPending || completingActivity || (!savedActivityIds.has(selectedActivity.id) && savedCompletionIds.includes(selectedActivity.id))}>
                 {bucketPending?.activityId === selectedActivity.id ? <ActivityIndicator color="#241F1B" /> : <Text style={s.ctaText}>{savedActivityIds.has(selectedActivity.id) ? '✓ Saved to My Ideas · Remove' : '＋ Save to My Ideas'}</Text>}
               </TouchableOpacity> : null}
-              {selectedActivity.publicationStatus !== 'published' ? <Text style={s.sub}>This experience is no longer available for new completions.</Text> : !showMemoryComposer ? <TouchableOpacity style={[s.cta, s.saveButton]} onPress={() => { setMemoryStory(''); setMemoryRating(null); setMemoryVisitedOn(new Date().toISOString().slice(0, 10)); setMemoryPhoto(null); setShareCompletionToCommunity(false); setShowMemoryComposer(true); }}><Text style={s.ctaText}>✓  I've completed this · Create memory</Text></TouchableOpacity> : <View style={s.memoryComposer}>
+              {selectedActivity.publicationStatus !== 'published' ? <Text style={s.sub}>This experience is no longer available for new completions.</Text> : !showMemoryComposer ? <TouchableOpacity style={[s.cta, s.saveButton]} onPress={() => { setMemoryStory(''); setMemoryRating(null); setPublicRatingConsent(null); setMemoryVisitedOn(new Date().toISOString().slice(0, 10)); setMemoryPhoto(null); setShareCompletionToCommunity(false); setShowMemoryComposer(true); }}><Text style={s.ctaText}>✓  I've completed this · Create memory</Text></TouchableOpacity> : <View style={s.memoryComposer}>
                 <Text style={s.sectionTitle}>Capture the moment</Text><Text style={s.sub}>Add a photo and a few words to remember this experience.</Text>
                 <TouchableOpacity style={s.photoPicker} onPress={chooseMemoryPhoto}>{memoryPhoto ? <Image source={{ uri: memoryPhoto.uri }} style={s.photoPreview} /> : <Text style={s.photoPickerText}>＋  Add a photo</Text>}</TouchableOpacity>
                 <TextInput style={[s.input, s.storyInput]} multiline value={memoryStory} onChangeText={setMemoryStory} placeholder="What made this experience special?" placeholderTextColor="#999" />
-                <Text style={s.memoryFieldLabel}>Rate this experience</Text><View style={s.ratingRow}>{[1,2,3,4,5].map((rating) => <TouchableOpacity key={rating} onPress={() => setMemoryRating(rating)}><Text style={[s.ratingStar, memoryRating === rating && s.ratingStarSelected]}>★</Text></TouchableOpacity>)}</View>
+                <Text style={s.memoryFieldLabel}>Your private memory rating</Text><View style={s.ratingRow}>{[1,2,3,4,5].map((rating) => <TouchableOpacity key={rating} accessibilityRole="button" accessibilityLabel={'Private memory rating '+rating+' out of 5'} accessibilityState={{selected:memoryRating===rating,disabled:completingActivity}} disabled={completingActivity} onPress={() => setMemoryRating(rating)}><Text style={[s.ratingStar, memoryRating!==null&&rating<=memoryRating&&s.ratingStarSelected]}>★</Text></TouchableOpacity>)}</View>
+                {renderMemoryPublicRatingConsent(selectedActivity)}
                 <Text style={s.memoryFieldLabel}>Date visited (YYYY-MM-DD)</Text><TextInput style={s.input} value={memoryVisitedOn} onChangeText={setMemoryVisitedOn} placeholder="2026-12-28" />
                 <TouchableOpacity style={{flexDirection:'row',alignItems:'center',gap:10,marginTop:18,padding:12,backgroundColor:'#F3F7F2',borderRadius:12,borderWidth:1,borderColor:'#DCE8DC'}} onPress={() => setShareCompletionToCommunity((value) => !value)}>
                   <View style={{width:22,height:22,borderRadius:6,borderWidth:1.5,borderColor:shareCompletionToCommunity ? '#397454' : '#B9B7AD',backgroundColor:shareCompletionToCommunity ? '#397454' : '#FFF',alignItems:'center',justifyContent:'center'}}><Text style={{color:'#FFF',fontWeight:'900'}}>{shareCompletionToCommunity ? '✓' : ''}</Text></View>
                   <View style={{flex:1}}><Text style={s.activityTitle}>Share with the Community</Text><Text style={s.sub}>Use this photo and story to create an “I've done this” post. Optional — your memory stays private unless you choose to share.</Text></View>
                 </TouchableOpacity>
                 <TouchableOpacity style={[s.cta, s.saveButton, completingActivity && s.disabled]} onPress={completeSelectedActivity} disabled={completingActivity || !!bucketPending}>{completingActivity ? <ActivityIndicator color="#241F1B" /> : <Text style={s.ctaText}>Save memory · Earn 50 points</Text>}</TouchableOpacity>
-                <TouchableOpacity style={s.cancelComposer} onPress={() => setShowMemoryComposer(false)}><Text style={s.secondaryButtonText}>Cancel</Text></TouchableOpacity>
+                <TouchableOpacity style={s.cancelComposer} disabled={completingActivity} onPress={() => {setPublicRatingConsent(null);setShowMemoryComposer(false);}}><Text style={s.secondaryButtonText}>Cancel</Text></TouchableOpacity>
               </View>}
             </> : <>
               <TouchableOpacity onPress={() => backFromCollectionActivity('profile')} style={s.viewListsLink}><Text style={s.backText}>← Back to {activityCollectionReturnId ? 'collection' : activityCityReturnId ? selectedActivity.cityName : 'Profile'}</Text></TouchableOpacity>
               {!!completedActivities.find((item) => item.id === selectedActivity.id)?.revealedAt && <TouchableOpacity style={[s.cta, s.saveButton]} onPress={shareSelectedMemory}>
                 <Text style={s.ctaText}>↗  Share this memory</Text>
               </TouchableOpacity>}
-              {selectedActivity.publicationStatus==='published'?<TouchableOpacity style={[s.secondaryButton, completingActivity && s.disabled]} onPress={returnSelectedMemoryToList} disabled={completingActivity}>
+              {selectedActivity.publicationStatus==='published'?<TouchableOpacity style={[s.secondaryButton, (completingActivity||publicRatingBusy) && s.disabled]} onPress={returnSelectedMemoryToList} disabled={completingActivity||publicRatingBusy}>
                 <Text style={s.secondaryButtonText}>{completingActivity ? 'Moving experience…' : '↶  Return to My Lists'}</Text>
               </TouchableOpacity>:<Text style={s.sub}>This experience is unavailable for returning to My Ideas. Your Memory and earned rewards are retained.</Text>}
             </>}
@@ -6344,6 +6571,7 @@ export default function App() {
                           <Text style={s.alleyCardCategory}>{(activity.category || 'EXPERIENCE').toUpperCase()}</Text>
                           <Text style={s.alleyCardTitle} numberOfLines={3}>{activity.title}</Text>
                           <Text style={s.alleyCardLocation}>{activity.cityName} · {activity.country}</Text>
+                          {renderPublicRatingSummary(activity)}
                           <View style={s.alleyCardBottom}>
                             <Text style={s.alleyCardHint}>A fresh idea for your next adventure</Text>
                             <TouchableOpacity activeOpacity={0.75} onPress={() => { setActivityCityReturnId(null); setActivityCollectionReturnId(null); setSelectedActivity(activity); setSaveMessage(''); setScreen('activity'); }}>
@@ -6442,7 +6670,7 @@ export default function App() {
                     <View style={s.activity}>
                       <TouchableOpacity activeOpacity={0.86} style={s.activityDetailLink} onPress={() => { setActivityCityReturnId(null); setActivityCollectionReturnId(null); setSelectedActivity(activity); setSaveMessage(''); setScreen('activity'); }}>
                         <View style={s.activityIcon}><Text style={{fontSize:26}}>{activity.category === 'Food & Drink' ? '🍜' : activity.category === 'Culture' ? '🏛️' : activity.category === 'Outdoors' ? '🌳' : activity.category === 'Adventure' ? '🧗' : '🌇'}</Text></View>
-                        <View style={s.activityInfo}><Text style={s.tag}>{(activity.category || 'EXPERIENCE').toUpperCase()}</Text><Text style={s.activityTitle}>{activity.title}</Text><Text style={s.activityLocation}>{activity.cityName} · {activity.country}</Text></View>
+                        <View style={s.activityInfo}><Text style={s.tag}>{(activity.category || 'EXPERIENCE').toUpperCase()}</Text><Text style={s.activityTitle}>{activity.title}</Text><Text style={s.activityLocation}>{activity.cityName} · {activity.country}</Text>{renderPublicRatingSummary(activity)}</View>
                         <View style={s.activityArrow}><Text style={s.activityArrowText}>↗</Text></View>
                       </TouchableOpacity>
                       {renderBucketButton(activity)}
@@ -6841,6 +7069,7 @@ export default function App() {
                           <View style={{flex:1}}>
                             <Text style={s.travelPlanLinkedTitle}>{activity.title}</Text>
                             <Text style={s.sub}>{activity.cityName} · {activity.country}{activity.publicationStatus==='archived'?' · Archived':''}</Text>
+                            {renderPublicRatingSummary(activity)}
                           </View>
                           {activeTravelPlan.owner_id === session?.user?.id && <TouchableOpacity onPress={() => confirmRemoveTravelPlanItem(item.id, activity.title)} style={{padding:7}}><Text style={{fontSize:11,color:'#A45F48',fontWeight:'900'}}>Remove</Text></TouchableOpacity>}<Text style={s.travelPlanLinkedCheck}>✓</Text>
                         </View>
@@ -7012,6 +7241,7 @@ export default function App() {
                            <View style={{flex:1}}>
                              <Text style={s.travelPlanLinkedTitle}>{activity.title}</Text>
                              <Text style={s.sub}>{area?.name || 'No neighbourhood assigned'} · {activity.cityName}{activity.publicationStatus==='archived'?' · Archived':''}</Text>
+                             {renderPublicRatingSummary(activity)}
                              {item.planned_time && <Text style={{fontSize:11,color:'#39758A',fontWeight:'800',marginTop:3}}>{(() => { const [h,m]=item.planned_time!.slice(0,5).split(':').map(Number); return `${h%12||12}:${String(m).padStart(2,'0')} ${h>=12?'PM':'AM'}`; })()}</Text>}
                            </View>
                            {activeTravelPlan.owner_id === session?.user?.id && <TouchableOpacity onPress={() => confirmRemoveTravelPlanItem(item.id, activity.title)} style={{padding:8}}><Text style={{fontSize:10,color:'#A45F48',fontWeight:'900'}}>Remove</Text></TouchableOpacity>}
@@ -7352,6 +7582,7 @@ const s = StyleSheet.create({
   saveButton:{alignSelf:'stretch',alignItems:'center',paddingVertical:16},
   scratchCard:{backgroundColor:'#263B35',borderRadius:20,padding:22,marginTop:22,marginBottom:10},scratchEyebrow:{color:'#D6B99D',fontSize:9,fontWeight:'800',letterSpacing:1.6},scratchTitle:{color:'#FFF9F1',fontSize:22,lineHeight:28,fontWeight:'800',marginTop:14},scratchCopy:{color:'#D8DED8',fontSize:12,lineHeight:18,marginTop:8},scratchSurface:{backgroundColor:'#D9B99C',borderRadius:16,padding:18,marginTop:18,minHeight:112,justifyContent:'center',borderWidth:2,borderColor:'#E8CFB8'},scratchSurfaceTitle:{color:'#3D342D',fontSize:11,fontWeight:'900',letterSpacing:1.5,textAlign:'center'},scratchSurfaceCopy:{color:'#5E5146',fontSize:11,lineHeight:17,textAlign:'center',marginTop:8},scratchTrack:{height:7,backgroundColor:'#B99A7F',borderRadius:5,overflow:'hidden',marginTop:14},scratchFill:{height:7,backgroundColor:'#F8E8D8',borderRadius:5},scratchHint:{color:'#6A5849',fontSize:9,fontWeight:'700',textAlign:'right',marginTop:6},
   successMessage:{color:'#397454',fontSize:13,fontWeight:'700',marginTop:18},
+  publicRatingSummary:{color:'#9A5A28',fontSize:12,fontWeight:'800',marginTop:5},publicRatingPanel:{backgroundColor:'#FFF',borderRadius:18,borderWidth:1,borderColor:'#EEEAE3',padding:16,marginTop:16,gap:6},publicRatingConsent:{flexDirection:'row',gap:10,alignItems:'center',padding:12,backgroundColor:'#F3F7F2',borderRadius:12,borderWidth:1,borderColor:'#DCE8DC'},
   memoryComposer:{backgroundColor:'#FFF',borderRadius:18,borderWidth:1,borderColor:'#EEEAE3',padding:16,marginTop:18},photoPicker:{height:150,borderRadius:14,borderWidth:1,borderStyle:'dashed',borderColor:'#D9CFC3',backgroundColor:'#FBF9F6',alignItems:'center',justifyContent:'center',marginTop:14,overflow:'hidden'},photoPickerText:{color:'#B56549',fontSize:13,fontWeight:'800'},photoPreview:{width:'100%',height:'100%',resizeMode:'cover'},storyInput:{height:110,textAlignVertical:'top'},memoryFieldLabel:{color:'#686C66',fontSize:11,fontWeight:'800',marginTop:16},ratingRow:{flexDirection:'row',gap:12,marginTop:8},ratingStar:{fontSize:27,color:'#D9CFC3'},ratingStarSelected:{color:'#D78A4E'},cancelComposer:{alignSelf:'center',padding:12,marginTop:4},memoryJournal:{backgroundColor:'#FFF',borderRadius:18,padding:16,marginTop:16,borderWidth:1,borderColor:'#EEEAE3'},memoryPhoto:{width:'100%',height:210,borderRadius:12,marginTop:12,resizeMode:'cover'},memoryStory:{color:'#4D514B',fontSize:14,lineHeight:22,marginTop:12},memoryMeta:{color:'#898C85',fontSize:11,marginTop:8},
   memoryDetail:{backgroundColor:'#FFF',borderRadius:22,overflow:'hidden',borderWidth:1,borderColor:'#EEEAE3',marginBottom:18},
   memoryCover:{width:'100%',height:270,resizeMode:'cover'},memoryCoverEmpty:{backgroundColor:'#F1E8DE',alignItems:'center',justifyContent:'center'},
