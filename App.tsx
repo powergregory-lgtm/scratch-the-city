@@ -65,6 +65,75 @@ type AdminDraftValues={cityId:string;title:string;description:string;category:st
 type AdminDraftEditor={userId:string;original:AdminActivityRow|null;values:AdminDraftValues};
 type AdminDraftPayload={city_id:string;title:string;description:string|null;category:string|null;estimated_minutes:number|null;address:string|null;website_url:string|null};
 type AdminCollectionRow={id:string;title:string;publication_status:'draft'|'published'|'archived';verification_status:'unverified'|'verified'|'rejected'};
+type NotificationType='new_follower'|'travel_plan_invitation'|'community_comment'|'community_like'|
+  'catalogue_submission_received'|'catalogue_submission_resubmitted'|'catalogue_submission_changes_requested'|'catalogue_submission_approved'|'catalogue_submission_declined'|'unknown';
+type AppNotification={id:string;recipientId:string;actorId:string;actorName:string;createdAt:string;read:boolean;notificationType:NotificationType;
+  planName:string|null;travelPlanMemberId:string|null;postId:string|null;catalogueSubmissionId:string|null};
+type NotificationSnapshot={userId:string;rows:AppNotification[];totalCount:number;unreadCount:number};
+type NotificationOperation={userId:string;kind:'all'|'open';noticeId?:string};
+type SubmissionNotificationFocus={userId:string;submissionId:string;scope:'admin'|'member'};
+const supportedNotificationTypes:readonly NotificationType[]=['new_follower','travel_plan_invitation','community_comment','community_like',
+  'catalogue_submission_received','catalogue_submission_resubmitted','catalogue_submission_changes_requested','catalogue_submission_approved','catalogue_submission_declined'];
+function notificationTypeOf(value:unknown):NotificationType {
+  return typeof value==='string'&&supportedNotificationTypes.includes(value as NotificationType)?value as NotificationType:'unknown';
+}
+function notificationDestination(notice:AppNotification):'admin_submission'|'member_submission'|'plan'|'post'|'profile'|'none' {
+  switch(notice.notificationType){
+    case 'catalogue_submission_received':case 'catalogue_submission_resubmitted':return notice.catalogueSubmissionId?'admin_submission':'none';
+    case 'catalogue_submission_changes_requested':case 'catalogue_submission_approved':case 'catalogue_submission_declined':return notice.catalogueSubmissionId?'member_submission':'none';
+    case 'travel_plan_invitation':return 'plan';
+    case 'community_comment':case 'community_like':return 'post';
+    case 'new_follower':return 'profile';
+    default:return 'none';
+  }
+}
+function notificationPresentation(notice:AppNotification):{icon:string;title:string;hint:string} {
+  switch(notice.notificationType){
+    case 'catalogue_submission_received':return {icon:'✎',title:notice.actorName+' submitted an experience for review.',hint:'Tap to review the suggestion'};
+    case 'catalogue_submission_resubmitted':return {icon:'✎',title:notice.actorName+' revised and resubmitted an experience.',hint:'Tap to review the updated suggestion'};
+    case 'catalogue_submission_changes_requested':return {icon:'✎',title:'A catalogue administrator requested changes to your suggestion.',hint:'Tap to read the feedback'};
+    case 'catalogue_submission_approved':return {icon:'✓',title:'Your experience suggestion was approved.',hint:'Tap to see its catalogue status'};
+    case 'catalogue_submission_declined':return {icon:'✎',title:'A catalogue administrator declined your suggestion.',hint:'Tap to read the feedback'};
+    case 'travel_plan_invitation':return {icon:'✈',title:notice.actorName+' invited you to join “'+(notice.planName||'a Travel Plan')+'”.',hint:'Tap to review your invitation'};
+    case 'community_comment':return {icon:'✦',title:notice.actorName+' commented on your post.',hint:'Tap to view the comment'};
+    case 'community_like':return {icon:'♥',title:notice.actorName+' liked your post.',hint:'Tap to view your post'};
+    case 'new_follower':return {icon:'✦',title:notice.actorName+' started following you.',hint:''};
+    default:return {icon:'✦',title:'An update from Scratch the City.',hint:''};
+  }
+}
+async function loadNotificationSnapshot(client:NonNullable<typeof supabase>,userId:string,limit:number,stillCurrent:()=>boolean):Promise<NotificationSnapshot|null> {
+  if(!stillCurrent())return null;
+  const [notices,unread]=await Promise.all([
+    client.from('notifications').select('id,recipient_id,actor_id,notification_type,plan_name,travel_plan_member_id,post_id,catalogue_submission_id,created_at,read_at',{count:'exact'})
+      .eq('recipient_id',userId).order('created_at',{ascending:false}).order('id',{ascending:false}).limit(limit),
+    client.from('notifications').select('id',{count:'exact',head:true}).eq('recipient_id',userId).is('read_at',null)
+  ]);
+  if(!stillCurrent())return null;
+  if(notices.error)throw notices.error;
+  if(unread.error)throw unread.error;
+  const rows=notices.data||[];
+  if(rows.some((row)=>row.recipient_id!==userId))throw new Error('Could not confirm notification ownership.');
+  const actors=[...new Set(rows.map((row)=>row.actor_id))];
+  const profiles=actors.length?await client.from('profiles').select('id,display_name,username').in('id',actors):{data:[],error:null};
+  if(!stillCurrent())return null;
+  // Private profiles may be hidden. Their absence must not hide a notice.
+  const names=new Map<string,string>((profiles.error?[]:profiles.data||[]).map((p)=>[p.id,p.display_name||p.username||'An explorer'] as [string,string]));
+  const mapped:AppNotification[]=rows.map((row)=>({id:row.id,recipientId:row.recipient_id,actorId:row.actor_id,actorName:names.get(row.actor_id)||'An explorer',
+    createdAt:row.created_at,read:!!row.read_at,notificationType:notificationTypeOf(row.notification_type),planName:row.plan_name||null,
+    travelPlanMemberId:row.travel_plan_member_id||null,postId:row.post_id||null,catalogueSubmissionId:row.catalogue_submission_id||null}));
+  return {userId,rows:mapped,totalCount:notices.count??mapped.length,unreadCount:unread.count??mapped.filter((row)=>!row.read).length};
+}
+async function markNotificationRowsRead(client:NonNullable<typeof supabase>,userId:string,noticeId?:string):Promise<void>{
+  let query=client.from('notifications').update({read_at:new Date().toISOString()}).eq('recipient_id',userId).is('read_at',null);
+  if(noticeId)query=query.eq('id',noticeId);
+  const result=await query;
+  if(result.error)throw result.error;
+}
+function prioritizeSubmission<T extends {id:string}>(rows:T[],focusId:string|null):T[] {
+  if(!focusId)return rows;
+  const target=rows.find((row)=>row.id===focusId);
+  return target?[target,...rows.filter((row)=>row.id!==focusId)]:rows;
+}
 type SubmissionStatus='pending'|'under_review'|'changes_requested'|'approved'|'declined'|'withdrawn';
 type AdminSubmissionRow={id:string;submitter_id:string;city_id:string;proposed_title:string;submission_type:'suggestion'|'full_submission';
   proposed_description:string|null;proposed_category:string|null;proposed_image_url:string|null;proposed_address:string|null;
@@ -685,8 +754,17 @@ export default function App() {
   const [communityBusyId, setCommunityBusyId] = useState<string | null>(null);
   const [followerCount, setFollowerCount] = useState(0);
   const [followingCount, setFollowingCount] = useState(0);
-  const [notifications, setNotifications] = useState<{ id: string; actorId: string; actorName: string; createdAt: string; read: boolean; notificationType: 'new_follower' | 'travel_plan_invitation' | 'community_comment' | 'community_like'; planName: string | null; travelPlanMemberId: string | null; postId: string | null }[]>([]);
-  const [notificationScreen, setNotificationScreen] = useState(false);
+  const [notificationData,setNotificationData]=useState<NotificationSnapshot|null>(null);
+  const [notificationScreen,setNotificationScreen]=useState(false);
+  const notificationScreenRef=useRef(notificationScreen);
+  notificationScreenRef.current=notificationScreen;
+  const [notificationLimit,setNotificationLimit]=useState(20);
+  const [notificationRefresh,setNotificationRefresh]=useState(0);
+  const [notificationLoading,setNotificationLoading]=useState(false);
+  const notificationRequestVersion=useRef(0);
+  const notificationPendingRef=useRef<NotificationOperation|null>(null);
+  const [notificationPending,setNotificationPending]=useState<NotificationOperation|null>(null);
+  const [submissionNotificationFocus,setSubmissionNotificationFocus]=useState<SubmissionNotificationFocus|null>(null);
   const [showAccountMenu, setShowAccountMenu] = useState(false);
   const [adminRole,setAdminRole]=useState<AdminRole|null>(null);
   const [adminRoleRefresh,setAdminRoleRefresh]=useState(0);
@@ -724,7 +802,6 @@ export default function App() {
   const [suggestionPending,setSuggestionPending]=useState<{userId:string}|null>(null);
   const [settingsScreen, setSettingsScreen] = useState(false);
   const [notificationError, setNotificationError] = useState('');
-  const [markingAllNotificationsRead, setMarkingAllNotificationsRead] = useState(false);
   const [messagesScreen, setMessagesScreen] = useState(false);
   const [conversations, setConversations] = useState<DirectConversation[]>([]);
   const [messagesLoading, setMessagesLoading] = useState(false);
@@ -848,16 +925,23 @@ export default function App() {
   const currentUserId = session?.user.id ?? null;
   const currentUserIdRef = useRef(currentUserId);
   currentUserIdRef.current = currentUserId;
+  const visibleNotificationData=notificationData?.userId===currentUserId?notificationData:null;
+  const notifications=visibleNotificationData?.rows??[];
+  const hasUnreadNotifications=(visibleNotificationData?.unreadCount??0)>0;
   const catalogueAdminAllowed=!!currentUserId&&!!adminRole&&adminRole.userId===currentUserId&&adminRole.allowed===true;
   const adminScreenActive=!!currentUserId&&adminScreenOwner===currentUserId;
   const submissionScreenActive=!!currentUserId&&submissionScreenOwner===currentUserId;
   useEffect(()=>{
+    notificationRequestVersion.current++;
+    notificationPendingRef.current=null;setNotificationPending(null);setNotificationData(null);setNotificationError('');
+    setNotificationLimit(20);setFollowerCount(0);setFollowingCount(0);setNotificationLoading(false);setNotificationScreen(false);setSubmissionNotificationFocus(null);
     setAdminScreenOwner(null);setAdminDashboard(null);setAdminDashboardError('');setAdminDashboardLoading(false);
     setAdminView('experiences');setAdminFilter('all');setAdminCityFilter('');setAdminSearch('');
     setAdminDraftEditor(null);setAdminDraftError('');setAdminDraftFeedback('');
     setAdminEditorialReview(null);setAdminEditorialError('');
     setAdminSubmissionReview(null);setAdminSubmissionError('');setAdminSubmissionLinkSearch('');setAdminSubmissionFilter('all');
     suggestionVisitRef.current++;
+    setSubmissionNotificationFocus(null);
     setSubmissionScreenOwner(null);setMemberSubmissionData(null);setMemberSubmissionLoading(false);setMemberSubmissionLoadError('');
     setSuggestionEditor(null);setSuggestionError('');setSuggestionFeedback('');setSuggestionCitySearch('');
   },[currentUserId]);
@@ -1958,11 +2042,12 @@ export default function App() {
     setSuggestionEditor(null);setSuggestionError('');setSuggestionFeedback('');setSuggestionCitySearch('');
   }
 
-  function openSubmissionScreen(cityId?:string) {
+  function openSubmissionScreen(cityId?:string,focusId?:string) {
     if(!currentUserId||currentUserIdRef.current!==currentUserId||suggestionPendingRef.current)return;
     closeSubmissionScreen();
     setShowAccountMenu(false);setAdminScreenOwner(null);setMessagesScreen(false);setNotificationScreen(false);setSettingsScreen(false);
     setMemberSubmissionLoading(true);setSubmissionScreenOwner(currentUserId);
+    if(focusId)setSubmissionNotificationFocus({userId:currentUserId,submissionId:focusId,scope:'member'});
     if(cityId)setSuggestionEditor({userId:currentUserId,original:null,values:{cityId,title:'',description:'',websiteUrl:''}});
     setMemberSubmissionRefresh((value)=>value+1);
     setCatalogueRefresh((value)=>value+1);
@@ -2043,6 +2128,7 @@ export default function App() {
     const data=memberSubmissionData?.userId===currentUserId?memberSubmissionData:null;
     const editor=suggestionEditor?.userId===currentUserId?suggestionEditor:null;
     const busy=suggestionPending?.userId===currentUserId;
+    const focusId=submissionNotificationFocus?.userId===currentUserId&&submissionNotificationFocus.scope==='member'?submissionNotificationFocus.submissionId:null;
     return <View style={s.listPage}>
       <TouchableOpacity accessibilityRole="button" disabled={busy} style={s.backLink} onPress={()=>{
         if(editor){setSuggestionEditor(null);setSuggestionError('');setSuggestionCitySearch('');}
@@ -2057,11 +2143,13 @@ export default function App() {
             <TouchableOpacity accessibilityRole="button" disabled={!!suggestionPending} style={[s.cta,!!suggestionPending&&s.disabled]} onPress={()=>openSuggestionEditor()}><Text style={s.ctaText}>＋ Suggest an experience</Text></TouchableOpacity>
             <TouchableOpacity accessibilityRole="button" style={{padding:8,alignSelf:'center'}} onPress={()=>{setMemberSubmissionLoading(true);setMemberSubmissionRefresh((value)=>value+1);setCatalogueRefresh((value)=>value+1);}}><Text style={s.seeAll}>Refresh</Text></TouchableOpacity>
           </View>
+          {focusId&&!data.rows.some((row)=>row.id===focusId)&&<Text style={s.sub}>This submission is no longer available.</Text>}
           {data.rows.length===0?<View style={s.profileEmptyCard}><Text style={s.profileCopy}>You haven't submitted any experiences yet.</Text></View>:
-            data.rows.map((row)=>{
+            prioritizeSubmission(data.rows,focusId).map((row)=>{
               const city=data.cities.find((entry)=>entry.id===row.city_id);
               const published=row.status==='approved'?publishedActivities.find((a)=>a.id===row.resulting_activity_id):undefined;
-              return <View key={row.id} style={s.adminRecord}>
+              return <View key={row.id} style={[s.adminRecord,row.id===focusId&&s.notificationTargetCard]}>
+                {row.id===focusId&&<Text style={s.adminStatus}>From notification</Text>}
                 <Text style={s.activityTitle}>{row.proposed_title}</Text><Text style={s.sub}>{city?city.name+' · '+city.country:'Unknown city'} · {new Date(row.created_at).toLocaleDateString()}</Text>
                 <View style={s.myListChipRow}><Text style={s.adminStatus}>{submissionStatusLabels[row.status]}</Text></View>
                 {!!row.proposed_description&&<Text style={s.profileCopy}>{row.proposed_description}</Text>}
@@ -2081,14 +2169,15 @@ export default function App() {
     </View>;
   }
 
-  function openCatalogueAdmin() {
-    if(!catalogueAdminAllowed||!currentUserId)return;
+  function openCatalogueAdmin(focusId?:string,verifiedUserId?:string) {
+    if(!currentUserId||currentUserIdRef.current!==currentUserId||(!catalogueAdminAllowed&&verifiedUserId!==currentUserId)||adminDraftPendingRef.current)return;
     closeSubmissionScreen();
     setShowAccountMenu(false);setMessagesScreen(false);setNotificationScreen(false);setSettingsScreen(false);
     setAdminDashboard(null);setAdminDashboardLoading(true);setAdminDashboardError('');
     setAdminDraftEditor(null);setAdminDraftError('');setAdminDraftFeedback('');
     setAdminEditorialReview(null);setAdminEditorialError('');
     setAdminSubmissionReview(null);setAdminSubmissionError('');setAdminSubmissionLinkSearch('');
+    if(focusId){setSubmissionNotificationFocus({userId:currentUserId,submissionId:focusId,scope:'admin'});setAdminView('submissions');setAdminSubmissionFilter('all');setAdminCityFilter('');setAdminSearch('');}
     setAdminScreenOwner(currentUserId);setAdminDashboardRefresh((value)=>value+1);
   }
 
@@ -2369,9 +2458,10 @@ export default function App() {
     const activities=data.activities.filter((row)=>(!adminCityFilter||row.city_id===adminCityFilter)&&(adminFilter==='all'||row.publication_status===adminFilter)&&matches(row.title+' '+cityLabel(row.city_id)))
       .sort((a,b)=>cityLabel(a.city_id).localeCompare(cityLabel(b.city_id))||a.title.localeCompare(b.title));
     const collections=data.collections.filter((row)=>(adminFilter==='all'||row.publication_status===adminFilter)&&matches(row.title));
-    const submissions=data.submissions.filter((row)=>(!adminCityFilter||row.city_id===adminCityFilter)&&matches(row.proposed_title+' '+cityLabel(row.city_id))
+    const focusId=submissionNotificationFocus?.userId===currentUserId&&submissionNotificationFocus.scope==='admin'?submissionNotificationFocus.submissionId:null;
+    const submissions=prioritizeSubmission(data.submissions.filter((row)=>(!adminCityFilter||row.city_id===adminCityFilter)&&matches(row.proposed_title+' '+cityLabel(row.city_id))
       &&(adminSubmissionFilter==='all'||(adminSubmissionFilter==='awaiting'?isAwaitingSubmissionReview(row):row.status===adminSubmissionFilter)))
-      .sort((a,b)=>Number(isAwaitingSubmissionReview(b))-Number(isAwaitingSubmissionReview(a))||b.created_at.localeCompare(a.created_at));
+      .sort((a,b)=>Number(isAwaitingSubmissionReview(b))-Number(isAwaitingSubmissionReview(a))||b.created_at.localeCompare(a.created_at)),focusId);
     return <>
       <View style={s.adminStats}>
         {([['Published',counts.published],['Official city items',counts.official],['Verified',counts.verified],['Drafts',counts.draft],['Archived',counts.archived],['Awaiting review',counts.pending]] as [string,number][]).map(([label,count])=>
@@ -2396,6 +2486,7 @@ export default function App() {
           <TouchableOpacity key={filter} accessibilityRole="button" accessibilityState={{selected:adminSubmissionFilter===filter}} onPress={()=>setAdminSubmissionFilter(filter)}
             style={[s.myListChip,adminSubmissionFilter===filter&&s.myListChipActive]}><Text style={[s.myListChipText,adminSubmissionFilter===filter&&s.myListChipTextActive]}>{label}</Text></TouchableOpacity>)}
       </View>}
+      {adminView==='submissions'&&focusId&&!data.submissions.some((row)=>row.id===focusId)&&<Text style={s.sub}>This submission is no longer available.</Text>}
       {!!adminDraftFeedback&&<Text style={s.cityStatusText} accessibilityRole="alert">{adminDraftFeedback}</Text>}
       {adminView==='experiences' ? <View style={{marginVertical:8,gap:8}}>
         <TouchableOpacity accessibilityRole="button" style={[s.cta,!!adminDraftPending&&s.disabled]} disabled={!!adminDraftPending} onPress={()=>openCatalogueDraft()}><Text style={s.ctaText}>＋ Create experience draft</Text></TouchableOpacity>
@@ -2418,7 +2509,8 @@ export default function App() {
       </View>)) : (submissions.length===0?<View style={s.adminRecord}><Text style={s.activityTitle}>No matching submissions</Text><Text style={s.sub}>Member suggestions will appear here when submitted.</Text></View>:
         submissions.map((row)=>{
           const linked=data.activities.find((a)=>a.id===row.resulting_activity_id);
-          return <View key={row.id} style={s.adminRecord}>
+          return <View key={row.id} style={[s.adminRecord,row.id===focusId&&s.notificationTargetCard]}>
+            {row.id===focusId&&<Text style={s.adminStatus}>From notification</Text>}
             <Text style={s.activityTitle}>{row.proposed_title}</Text><Text style={s.sub}>{cityLabel(row.city_id)} · {new Date(row.created_at).toLocaleDateString()}</Text>
             <View style={s.myListChipRow}><Text style={s.adminStatus}>{submissionStatusLabels[row.status]}</Text><Text style={s.adminStatus}>{row.submission_type==='suggestion'?'Member suggestion':'Full submission'}</Text></View>
             {!!row.proposed_description&&<Text style={s.profileCopy}>{row.proposed_description}</Text>}
@@ -3299,32 +3391,53 @@ export default function App() {
   }, [tab, currentUserId, savedListRefresh]);
 
   useEffect(() => {
-    if (!session?.user || !supabase) return;
-    let active = true;
-    async function loadSocialSummary() {
-      setNotificationError('');
-      const [followers, following, notices] = await Promise.all([
-        supabase!.from('profile_follows').select('follower_id', { count: 'exact', head: true }).eq('followed_id', session!.user.id),
-        supabase!.from('profile_follows').select('followed_id', { count: 'exact', head: true }).eq('follower_id', session!.user.id),
-        supabase!.from('notifications').select('id, actor_id, notification_type, plan_name, travel_plan_member_id, post_id, created_at, read_at').eq('recipient_id', session!.user.id).order('created_at', { ascending: false }).limit(20),
-      ]);
-      if (followers.error) throw followers.error;
-      if (following.error) throw following.error;
-      if (notices.error) throw notices.error;
-      const actorIds = [...new Set((notices.data || []).map((n) => n.actor_id))];
-      const actorProfiles = actorIds.length ? await supabase!.from('profiles').select('id, display_name, username').in('id', actorIds) : { data: [], error: null };
-      if (actorProfiles.error) throw actorProfiles.error;
-      const names = new Map((actorProfiles.data || []).map((p) => [p.id, p.display_name || p.username || 'An explorer']));
-      if (!active) return;
-      setFollowerCount(followers.count || 0);
-      setFollowingCount(following.count || 0);
-      setNotifications((notices.data || []).map((n) => ({ id: n.id, actorId: n.actor_id, actorName: names.get(n.actor_id) || 'An explorer', createdAt: n.created_at, read: !!n.read_at, notificationType: n.notification_type as 'new_follower' | 'travel_plan_invitation' | 'community_comment' | 'community_like', planName: n.plan_name || null, travelPlanMemberId: n.travel_plan_member_id || null, postId: n.post_id || null })));
+    if (!currentUserId || !supabase) return;
+    const userId=currentUserId,client=supabase;
+    let active=true,loading=false;
+    async function refreshSocialSummary(){
+      if(loading)return;
+      loading=true;
+      try{
+        const [followers,following]=await Promise.all([
+          client.from('profile_follows').select('follower_id',{count:'exact',head:true}).eq('followed_id',userId),
+          client.from('profile_follows').select('followed_id',{count:'exact',head:true}).eq('follower_id',userId)
+        ]);
+        if(active&&currentUserIdRef.current===userId){
+          if(!followers.error)setFollowerCount(followers.count??0);
+          if(!following.error)setFollowingCount(following.count??0);
+        }
+      }catch{/* Keep the last successful social counts. */}
+      finally{loading=false;}
     }
-    const refreshSocialSummary = () => loadSocialSummary().catch((error) => { if (active) setNotificationError(error instanceof Error ? error.message : 'Could not load social updates.'); });
-    refreshSocialSummary();
-    const refreshId = setInterval(refreshSocialSummary, 15000);
-    return () => { active = false; clearInterval(refreshId); };
-  }, [tab, session]);
+    void refreshSocialSummary();
+    const timer=setInterval(refreshSocialSummary,15000);
+    return()=>{active=false;clearInterval(timer);};
+  },[tab,currentUserId]);
+
+  useEffect(()=>{
+    if(!currentUserId||!supabase)return;
+    const userId=currentUserId,client=supabase;
+    let active=true,loading=false;
+    async function refreshNotifications(){
+      if(loading||notificationPendingRef.current?.userId===userId)return;
+      loading=true;
+      const version=++notificationRequestVersion.current;
+      const stillCurrent=()=>active&&currentUserIdRef.current===userId&&notificationRequestVersion.current===version;
+      setNotificationLoading(true);
+      try{
+        const snapshot=await loadNotificationSnapshot(client,userId,notificationLimit,stillCurrent);
+        if(snapshot&&stillCurrent())setNotificationData(snapshot);
+      }catch(error){
+        if(stillCurrent())setNotificationError(error instanceof Error?error.message:'Could not load notifications. Please refresh.');
+      }finally{
+        loading=false;
+        if(stillCurrent())setNotificationLoading(false);
+      }
+    }
+    void refreshNotifications();
+    const timer=setInterval(refreshNotifications,15000);
+    return()=>{active=false;clearInterval(timer);};
+  },[currentUserId,notificationRefresh,notificationLimit]);
 
   async function loadConversations() {
     if (!supabase || !session?.user) return;
@@ -3427,25 +3540,82 @@ export default function App() {
     finally { setSendingMessage(false); }
   }
 
-  async function markNotificationsRead() {
-    if (!supabase || !session?.user || markingAllNotificationsRead) return;
-    if (!notifications.some((notification) => !notification.read)) return;
-    setMarkingAllNotificationsRead(true);
-    setNotificationError('');
-    try {
-      const now = new Date().toISOString();
-      const { error } = await supabase
-        .from('notifications')
-        .update({ read_at: now })
-        .eq('recipient_id', session.user.id)
-        .is('read_at', null);
-      if (error) throw error;
-      setNotifications((current) => current.map((notification) => ({ ...notification, read: true })));
-    } catch (error) {
-      setNotificationError(error instanceof Error ? error.message : 'Could not mark notifications as read.');
-    } finally {
-      setMarkingAllNotificationsRead(false);
-    }
+  function beginNotificationOperation(kind:NotificationOperation['kind'],noticeId?:string):NotificationOperation|null{
+    if(!currentUserId||currentUserIdRef.current!==currentUserId||notificationPendingRef.current)return null;
+    const operation={userId:currentUserId,kind,noticeId};
+    notificationPendingRef.current=operation;setNotificationPending(operation);notificationRequestVersion.current++;
+    setNotificationError('');setNotificationLoading(false);
+    return operation;
+  }
+
+  function notificationOperationCurrent(operation:NotificationOperation):boolean{
+    return currentUserIdRef.current===operation.userId&&notificationPendingRef.current===operation;
+  }
+
+  function finishNotificationOperation(operation:NotificationOperation){
+    if(notificationPendingRef.current!==operation)return;
+    notificationPendingRef.current=null;setNotificationPending(null);
+    if(currentUserIdRef.current===operation.userId)setNotificationRefresh((value)=>value+1);
+  }
+
+  async function markNotificationsRead(){
+    if(!supabase||!hasUnreadNotifications)return;
+    const operation=beginNotificationOperation('all');
+    if(!operation)return;
+    const client=supabase;
+    try{
+      await markNotificationRowsRead(client,operation.userId);
+      if(notificationOperationCurrent(operation))setNotificationData((current)=>current?.userId===operation.userId?{...current,rows:current.rows.map((row)=>({...row,read:true})),unreadCount:0}:current);
+    }catch(error){
+      if(notificationOperationCurrent(operation))setNotificationError(error instanceof Error?error.message:'Could not mark notifications as read.');
+    }finally{finishNotificationOperation(operation);}
+  }
+
+  async function openNotification(notice:AppNotification){
+    if(!supabase||notice.recipientId!==currentUserId||visibleNotificationData?.userId!==currentUserId||!notificationScreenRef.current)return;
+    const operation=beginNotificationOperation('open',notice.id);
+    if(!operation)return;
+    const client=supabase,userId=operation.userId,destination=notificationDestination(notice);
+    const stillOpen=()=>notificationOperationCurrent(operation)&&notificationScreenRef.current;
+    try{
+      if(destination==='admin_submission'){
+        const allowed=await checkCatalogueAdmin(client);
+        if(!stillOpen())return;
+        setAdminRole({userId,allowed});
+        if(!allowed)throw new Error('Catalogue administrator access is required to view this submission.');
+      }
+      if(!stillOpen())return;
+      if(!notice.read){
+        await markNotificationRowsRead(client,userId,notice.id);
+        if(!notificationOperationCurrent(operation))return;
+        setNotificationData((current)=>{
+          if(current?.userId!==userId)return current;
+          const wasUnread=current.rows.some((row)=>row.id===notice.id&&!row.read);
+          return {...current,rows:current.rows.map((row)=>row.id===notice.id?{...row,read:true}:row),unreadCount:Math.max(0,current.unreadCount-(wasUnread?1:0))};
+        });
+      }
+      if(!stillOpen())return;
+      if(destination==='admin_submission'&&notice.catalogueSubmissionId){
+        openCatalogueAdmin(notice.catalogueSubmissionId,userId);
+      }else if(destination==='member_submission'&&notice.catalogueSubmissionId){
+        openSubmissionScreen(undefined,notice.catalogueSubmissionId);
+      }else if(destination==='plan'){
+        setNotificationScreen(false);setMessagesScreen(false);setViewedProfileId(null);setViewedProfile(null);
+        setActiveTravelPlan(null);setMyListSection('plans');setFocusedPlanInvitationId(notice.travelPlanMemberId);setTravelPlanRefresh((value)=>value+1);setTab('My Lists');
+      }else if(destination==='post'){
+        setNotificationScreen(false);setMessagesScreen(false);setViewedProfileId(null);setViewedProfile(null);setSettingsScreen(false);setScreen('home');setTab('Profile');
+        if(notice.postId){
+          setCommunityTargetPostId(notice.postId);
+          if(notice.notificationType==='community_comment'){setExpandedCommentsPostId(notice.postId);void loadCommunityComments(notice.postId);}
+        }
+      }else if(destination==='profile'){
+        setNotificationScreen(false);setViewedProfileId(notice.actorId);setViewedProfile(null);setTab('Community');
+      }else{
+        setNotificationError('This update no longer has a destination.');
+      }
+    }catch(error){
+      if(notificationOperationCurrent(operation))setNotificationError(error instanceof Error?error.message:'Could not open this notification.');
+    }finally{finishNotificationOperation(operation);}
   }
 
   useEffect(() => {
@@ -4460,13 +4630,13 @@ export default function App() {
             <Text style={s.kicker}>YOUR NEXT STORY STARTS HERE</Text>
           </View>
           <View style={{flexDirection:'row',alignItems:'center',gap:12}}>
-            <TouchableOpacity style={s.notificationBell} onPress={() => { closeSubmissionScreen();setAdminScreenOwner(null); setMessagesScreen(true); setActiveConversation(null); loadConversations(); }}>
+            <TouchableOpacity style={s.notificationBell} onPress={() => { closeSubmissionScreen();setAdminScreenOwner(null); setNotificationScreen(false);setSettingsScreen(false);setShowAccountMenu(false);setMessagesScreen(true); setActiveConversation(null); loadConversations(); }}>
               <Text style={s.notificationBellText}>✉</Text>
               {conversations.some((item)=>item.unread>0) && <View style={s.notificationDot} />}
             </TouchableOpacity>
-            <TouchableOpacity style={s.notificationBell} onPress={() => {closeSubmissionScreen();setAdminScreenOwner(null);setNotificationScreen(true);}}>
+            <TouchableOpacity style={s.notificationBell} onPress={() => {closeSubmissionScreen();setAdminScreenOwner(null);setMessagesScreen(false);setSettingsScreen(false);setShowAccountMenu(false);setNotificationError('');setNotificationScreen(true);setNotificationRefresh((value)=>value+1);}}>
               <Text style={s.notificationBellText}>🔔</Text>
-              {notifications.some((n) => !n.read) && <View style={s.notificationDot} />}
+              {hasUnreadNotifications && <View style={s.notificationDot} />}
             </TouchableOpacity>
             <TouchableOpacity
               style={s.headerProfileButton}
@@ -4490,7 +4660,7 @@ export default function App() {
             <TouchableOpacity onPress={() => { closeSubmissionScreen();setShowAccountMenu(false); setAdminScreenOwner(null); setMessagesScreen(false); setNotificationScreen(false); setSettingsScreen(false); setViewedProfileId(null); setViewedProfile(null); setScreen('home'); setTab('Profile'); }} style={{padding:11,borderRadius:9}}><Text style={{fontSize:12,fontWeight:'800',color:'#263B35'}}>Profile</Text></TouchableOpacity>
             <TouchableOpacity onPress={() => { closeSubmissionScreen();setShowAccountMenu(false); setAdminScreenOwner(null); setMessagesScreen(false); setNotificationScreen(false); setSettingsScreen(true); }} style={{padding:11,borderRadius:9}}><Text style={{fontSize:12,fontWeight:'800',color:'#263B35'}}>Settings</Text></TouchableOpacity>
             <TouchableOpacity accessibilityRole="button" onPress={()=>openSubmissionScreen()} style={{padding:11,borderRadius:9}}><Text style={{fontSize:12,fontWeight:'800',color:'#263B35'}}>My submissions</Text></TouchableOpacity>
-            {catalogueAdminAllowed && <TouchableOpacity accessibilityRole="button" onPress={openCatalogueAdmin} style={{padding:11,borderRadius:9,backgroundColor:'#EDF3EE'}}><Text style={{fontSize:12,fontWeight:'800',color:'#263B35'}}>Catalogue admin</Text></TouchableOpacity>}
+            {catalogueAdminAllowed && <TouchableOpacity accessibilityRole="button" onPress={()=>openCatalogueAdmin()} style={{padding:11,borderRadius:9,backgroundColor:'#EDF3EE'}}><Text style={{fontSize:12,fontWeight:'800',color:'#263B35'}}>Catalogue admin</Text></TouchableOpacity>}
             <View style={{height:1,backgroundColor:'#F0EDE7',marginVertical:4}} />
             <TouchableOpacity onPress={() => { closeSubmissionScreen();setShowAccountMenu(false); setAdminScreenOwner(null); void signOut(); }} style={{padding:11,borderRadius:9}}><Text style={{fontSize:12,fontWeight:'800',color:'#A45F48'}}>Sign out</Text></TouchableOpacity>
           </View>
@@ -4528,35 +4698,26 @@ export default function App() {
               {messagesLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading conversations…</Text></View> : conversations.length===0 ? <View style={s.profileEmptyCard}><Text style={s.profileEmptyIcon}>✉</Text><Text style={s.profileEmptyTitle}>No conversations yet</Text><Text style={s.profileCopy}>Visit an explorer's public profile and tap Message to start chatting.</Text></View> : conversations.map((item)=><TouchableOpacity key={item.id} style={s.activity} onPress={()=>openConversation(item.peerId,item.peerName)}><View style={s.activityIcon}><Text style={{fontSize:24}}>✉</Text></View><View style={{flex:1,paddingHorizontal:12}}><Text style={s.activityTitle}>{item.peerName}</Text><Text style={s.sub} numberOfLines={1}>{item.lastMessage}</Text></View>{item.unread>0&&<View style={s.messageUnread}><Text style={s.messageUnreadText}>{item.unread}</Text></View>}<Text style={s.plus}>›</Text></TouchableOpacity>)}
             </>}
           </View> : notificationScreen ? <View style={s.listPage}>
-            <TouchableOpacity onPress={() => setNotificationScreen(false)} style={s.backLink}><Text style={s.backText}>← Back</Text></TouchableOpacity>
-            <View style={{flexDirection:'row',alignItems:'center',justifyContent:'space-between'}}>
-              <View><Text style={s.sectionTitle}>Notifications</Text><Text style={s.sub}>Updates from your Scratch the City community.</Text></View>
-              {notifications.some((n) => !n.read) && <TouchableOpacity disabled={markingAllNotificationsRead} onPress={markNotificationsRead}><Text style={s.seeAll}>{markingAllNotificationsRead ? 'Marking…' : 'Mark all as read'}</Text></TouchableOpacity>}
+            <TouchableOpacity onPress={()=>setNotificationScreen(false)} style={s.backLink}><Text style={s.backText}>← Back</Text></TouchableOpacity>
+            <Text style={s.sectionTitle}>Notifications</Text>
+            <Text style={s.sub}>Updates from your Scratch the City community.</Text>
+            <View style={{flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:12,marginVertical:10}}>
+              <TouchableOpacity accessibilityRole="button" disabled={!!notificationPending||notificationLoading} onPress={()=>{setNotificationError('');setNotificationRefresh((value)=>value+1);}}><Text style={s.seeAll}>{notificationLoading?'Refreshing…':'Refresh'}</Text></TouchableOpacity>
+              {hasUnreadNotifications&&<TouchableOpacity accessibilityRole="button" disabled={!!notificationPending} onPress={()=>void markNotificationsRead()}><Text style={s.seeAll}>{notificationPending?.kind==='all'?'Marking…':'Mark all as read'}</Text></TouchableOpacity>}
             </View>
-            {!!notificationError && <Text style={s.catalogueError}>{notificationError}</Text>}
-            {notifications.length === 0 ? <View style={s.profileEmptyCard}><Text style={s.profileEmptyIcon}>✦</Text><Text style={s.profileEmptyTitle}>You're all caught up</Text><Text style={s.profileCopy}>When someone follows you, invites you to a Travel Plan, comments on or likes your post, you'll see it here.</Text></View> : notifications.map((notice) => <TouchableOpacity key={notice.id} style={[s.notificationRow, !notice.read && s.notificationUnread]} onPress={async () => {
-              if (!notice.read && supabase) {
-                const result = await supabase.from('notifications').update({ read_at: new Date().toISOString() }).eq('id', notice.id);
-                if (!result.error) setNotifications((current) => current.map((item) => item.id === notice.id ? { ...item, read: true } : item));
-              }
-              if (notice.notificationType === 'travel_plan_invitation') {
-                setNotificationScreen(false); setMessagesScreen(false); setViewedProfileId(null); setViewedProfile(null);
-                setActiveTravelPlan(null); setMyListSection('plans'); setFocusedPlanInvitationId(notice.travelPlanMemberId); setTravelPlanRefresh((value) => value + 1); setTab('My Lists');
-              } else if (notice.notificationType === 'community_comment' || notice.notificationType === 'community_like') {
-                setNotificationScreen(false); setMessagesScreen(false); setViewedProfileId(null); setViewedProfile(null); setSettingsScreen(false); setScreen('home'); setTab('Profile');
-                if (notice.postId) {
-                  setCommunityTargetPostId(notice.postId);
-                  if (notice.notificationType === 'community_comment') { setExpandedCommentsPostId(notice.postId); void loadCommunityComments(notice.postId); }
-                }
-              } else {
-                setNotificationScreen(false); setViewedProfileId(notice.actorId); setViewedProfile(null); setTab('Community');
-              }
-            }}>
-              <View style={s.notificationIcon}><Text style={{fontSize:20}}>{notice.notificationType === 'travel_plan_invitation' ? '✈' : notice.notificationType === 'community_like' ? '♥' : '✦'}</Text></View>
-              <View style={{flex:1}}><Text style={s.activityTitle}>{notice.notificationType === 'travel_plan_invitation' ? `${notice.actorName} invited you to join “${notice.planName || 'a Travel Plan'}”.` : notice.notificationType === 'community_comment' ? `${notice.actorName} commented on your post.` : notice.notificationType === 'community_like' ? `${notice.actorName} liked your post.` : `${notice.actorName} started following you.`}</Text><Text style={s.profileEmail}>{notice.notificationType === 'travel_plan_invitation' ? 'Tap to review your invitation · ' : notice.notificationType === 'community_comment' ? 'Tap to view the comment · ' : notice.notificationType === 'community_like' ? 'Tap to view your post · ' : ''}{new Date(notice.createdAt).toLocaleString()}</Text></View>
-              {!notice.read && <View style={s.notificationUnreadDot} />}
-              <Text style={s.plus}>›</Text>
-            </TouchableOpacity>)}
+            {!!notificationError&&<Text style={s.catalogueError} accessibilityRole="alert">{notificationError}</Text>}
+            {notificationLoading&&!visibleNotificationData?<View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F"/><Text style={s.sub}>Loading notifications…</Text></View>:
+              !visibleNotificationData?null:notifications.length===0?<View style={s.profileEmptyCard}><Text style={s.profileEmptyIcon}>✦</Text><Text style={s.profileEmptyTitle}>You're all caught up</Text><Text style={s.profileCopy}>Community updates and catalogue submission decisions will appear here.</Text></View>:
+              notifications.map((notice)=>{
+                const presentation=notificationPresentation(notice);
+                return <TouchableOpacity key={notice.id} accessibilityRole="button" style={[s.notificationRow,!notice.read&&s.notificationUnread]} disabled={!!notificationPending} onPress={()=>void openNotification(notice)}>
+                  <View style={s.notificationIcon}><Text style={{fontSize:20}}>{presentation.icon}</Text></View>
+                  <View style={{flex:1}}><Text style={s.activityTitle}>{presentation.title}</Text><Text style={s.profileEmail}>{presentation.hint?presentation.hint+' · ':''}{new Date(notice.createdAt).toLocaleString()}</Text></View>
+                  {!notice.read&&<View style={s.notificationUnreadDot}/>}
+                  <Text style={s.plus}>›</Text>
+                </TouchableOpacity>;
+              })}
+            {visibleNotificationData&&notifications.length<visibleNotificationData.totalCount&&<TouchableOpacity accessibilityRole="button" disabled={!!notificationPending||notificationLoading} style={s.secondaryButton} onPress={()=>setNotificationLimit((value)=>value+20)}><Text style={s.secondaryButtonText}>Load older notifications</Text></TouchableOpacity>}
           </View> : tab === 'Community' && viewedProfileId ? <View style={s.profilePage}>
             <TouchableOpacity onPress={() => { setViewedProfileId(null); setViewedProfile(null); setViewedProfileMemories([]); setViewedProfileError(''); }} style={s.backLink}><Text style={s.backText}>← Back to Community</Text></TouchableOpacity>
             {viewedProfileLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading explorer profile…</Text></View> : viewedProfileError ? <Text style={s.catalogueError}>{viewedProfileError}</Text> : viewedProfile ? <>
@@ -5576,7 +5737,7 @@ export default function App() {
         </View>}
         <View style={s.tabs}>
           {([['Explore','⌕'],['My Lists','♡'],['Community','◎'],['Profile','◯']] as [Tab,string][]).map(([name,icon]) =>
-            <TouchableOpacity key={name} style={s.tab} onPress={() => { closeSubmissionScreen();setAdminScreenOwner(null); if (name === 'Profile') { setMessagesScreen(false); setActiveConversation(null); setDirectMessages([]); setNotificationScreen(false); setViewedProfileId(null); setViewedProfile(null); setViewedProfileMemories([]); setConnectionListType(null); setScreen('home'); } setTab(name); }}>
+            <TouchableOpacity key={name} style={s.tab} onPress={() => { closeSubmissionScreen();setAdminScreenOwner(null); if (name === 'Profile') { setMessagesScreen(false); setActiveConversation(null); setDirectMessages([]); setNotificationScreen(false); setViewedProfileId(null); setViewedProfile(null); setViewedProfileMemories([]); setConnectionListType(null); setScreen('home'); } setNotificationScreen(false);setTab(name); }}>
               <Text style={[s.tabIcon, tab === name && s.active]}>{icon}</Text>
               <Text style={[s.tabLabel, tab === name && s.active]}>{name}</Text>
             </TouchableOpacity>
@@ -5593,6 +5754,7 @@ const s = StyleSheet.create({
   adminStat:{flexGrow:1,minWidth:100,backgroundColor:'#FFF',borderRadius:12,borderWidth:1,borderColor:'#EEEAE3',padding:12},
   adminStatNumber:{fontSize:22,fontWeight:'800',color:'#174B65'},
   adminRecord:{backgroundColor:'#FFF',borderRadius:14,borderWidth:1,borderColor:'#EEEAE3',padding:13,marginTop:10,gap:6},
+  notificationTargetCard:{borderColor:'#4D91A5',borderWidth:2,backgroundColor:'#F7FBF9'},
   adminStatus:{color:'#42584D',backgroundColor:'#E6EFE8',borderRadius:8,paddingHorizontal:8,paddingVertical:5,fontSize:9,fontWeight:'800'},
   questCard:{borderTopWidth:1,borderTopColor:'#EAE5DB',paddingVertical:14,gap:7},
   questHeader:{flexDirection:'row',alignItems:'center',gap:12},
