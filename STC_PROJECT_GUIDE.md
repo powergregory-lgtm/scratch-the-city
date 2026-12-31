@@ -238,6 +238,10 @@ Foundation review and rollout status (preflight items below are historical; outs
 
 Milestones may be subdivided to reduce risk; do not treat the proposed implementation order as rigid if dependencies require a different sequence. Multi-experience posts, additional seasonal/limited-time editorial tools, larger packages/tours, sponsorship, explorer recognition and push notifications are later opportunities.
 
+### Future milestone — catalogue-wide ratings and community reviews
+
+The founder asked whether a completion rating is reflected across Explore and the wider catalogue, with average, count and a review page. Inspected current App.tsx: ratings are stored on completions with journal data, displayed in Memories and optionally copied into a Community completion story; the current app does not show a canonical aggregate or experience review page. Preserve this existing personal rating/journal behavior. Proposed later milestone: published experiences have a canonical average and count of explicitly opted-in public ratings, consistent wherever the activity ID appears; unrated experiences show no fabricated score. One rating per member per experience, eligible only after a recorded completion, editable without double-counting; no assumption that a self-recorded completion is externally verified. Optional deliberately public review text/photos separate from private journal data, helpfulness/recent sorting, moderation/reporting and legitimate negative review protection. Keep private ratings/journals private by default; no automatic public backfill from old memories and no broad access to raw completions. Decide consent, eligibility after return-to-list and review visibility/removal, moderation and aggregate access before implementation. No schema/app change made. Defer until safe published-experience editing and remaining catalogue administration foundation are complete, before final experience card/visual polish where practical.
+
 ## 8. Testing and maintenance practice
 
 For each significant change:
