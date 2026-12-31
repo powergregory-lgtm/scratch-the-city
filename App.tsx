@@ -6,6 +6,8 @@ import { supabase } from './lib/supabase';
 import { ExperienceReviews, ReviewModerationQueue } from './components/ExperienceReviews';
 import { OFF_GRID_PAGE_SIZE, newCityDiscovery, cityDiscoveryFor, offGridCityItems, offGridCountsByCity, offGridCategories, offGridMatches } from './lib/offGridDiscovery';
 import type { CityDiscoveryState } from './lib/offGridDiscovery';
+import { PROPOSAL_CATEGORIES, emptyProposal, proposalPayload, findProposalMatches, proposalTitleKey } from './lib/experienceProposals';
+import type { ProposalValues } from './lib/experienceProposals';
 
 type Tab = 'Explore' | 'My Lists' | 'Community' | 'Profile';
 type Explorer = { id: string; username: string | null; display_name: string | null; bio: string | null; avatar_path: string | null; followers: number; following: boolean; avatarUrl?: string | null };
@@ -63,7 +65,7 @@ const editorialActionDescriptions:Record<AdminEditorialAction,string>={
   add_official:'This published experience will count toward the current official city list and future city completion. Previously earned city achievements are retained.',
   remove_official:'This removes the experience from the current official city checklist, but it stays published. Existing saves, memories and earned city achievements are retained. Re-adding requires verification.'
 };
-const catalogueDraftCategories=['Adventure','Culture','Food & Drink','Iconic View','Neighbourhood','Outdoors'];
+const catalogueDraftCategories=[...PROPOSAL_CATEGORIES];
 type AdminDraftValues={cityId:string;title:string;description:string;category:string;estimatedMinutes:string;address:string;websiteUrl:string};
 type AdminDraftEditor={userId:string;original:AdminActivityRow|null;values:AdminDraftValues};
 type AdminDraftPayload={city_id:string;title:string;description:string|null;category:string|null;estimated_minutes:number|null;address:string|null;website_url:string|null};
@@ -186,7 +188,7 @@ type AdminSubmissionRow={id:string;submitter_id:string;city_id:string;proposed_t
 const submissionFields='id,submitter_id,city_id,proposed_title,submission_type,proposed_description,proposed_category,proposed_image_url,proposed_address,proposed_website_url,proposed_estimated_minutes,status,created_at,updated_at,reviewer_id,reviewed_at,review_notes,resulting_activity_id';
 const submissionStatusLabels:Record<SubmissionStatus,string>={pending:'Awaiting review',under_review:'Under review',changes_requested:'Changes requested',approved:'Approved',declined:'Declined',withdrawn:'Withdrawn'};
 type MemberSubmissionData={userId:string;cities:CityIdentity[];rows:AdminSubmissionRow[]};
-type SuggestionValues={cityId:string;title:string;description:string;websiteUrl:string};
+type SuggestionValues=ProposalValues;
 type SuggestionEditor={userId:string;original:AdminSubmissionRow|null;values:SuggestionValues};
 type SubmissionReviewAction='request_changes'|'decline'|'approve_draft'|'approve_existing';
 type SubmissionReview={userId:string;row:AdminSubmissionRow;action:SubmissionReviewAction|null;notes:string;existingId:string};
@@ -357,28 +359,17 @@ async function loadMemberSubmissions(client:NonNullable<typeof supabase>,userId:
   return {userId,cities,rows};
 }
 
-function suggestionPayload(values:SuggestionValues,cities:CityIdentity[]) {
-  if(!cities.some((city)=>city.id===values.cityId))throw new Error('Choose an existing catalogue city.');
-  const title=values.title.trim().replace(/\s+/g,' '),description=values.description.trim(),website=values.websiteUrl.trim();
-  if(!title||title.length>160)throw new Error('Enter an experience title of 1–160 characters.');
-  if(description.length>4000||website.length>1000)throw new Error('The description or website is too long.');
-  if(website){
-    try{const url=new URL(website);if(!['http:','https:'].includes(url.protocol)||!url.hostname||url.username||url.password||/\s/.test(website))throw new Error();}
-    catch{throw new Error('Enter a valid http:// or https:// website, or leave it blank.');}
-  }
-  return {p_city_id:values.cityId,p_title:title,p_description:description||null,p_website_url:website||null};
-}
-
 async function saveMemberSuggestion(client:NonNullable<typeof supabase>,editor:SuggestionEditor,cities:CityIdentity[],stillCurrent:()=>boolean):Promise<AdminSubmissionRow> {
   if(!stillCurrent()||(editor.original&&!canEditSuggestion(editor.original,editor.userId)))throw new Error('This suggestion can no longer be edited. Refresh your submissions.');
-  const payload=suggestionPayload(editor.values,cities);
-  const result=await client.rpc('save_catalogue_suggestion',{...payload,p_submission_id:editor.original?.id??null,
+  const payload=proposalPayload(editor.values,cities);
+  const result=await client.rpc('save_catalogue_experience_proposal',{...payload,p_submission_id:editor.original?.id??null,
     p_expected_updated_at:editor.original?.updated_at??null});
   if(result.error)throw result.error;
   const row=result.data?.submission as AdminSubmissionRow|null|undefined;
   if(result.data?.success!==true||!row||typeof row.id!=='string'||row.submitter_id!==editor.userId||
     (editor.original&&row.id!==editor.original.id)||row.city_id!==payload.p_city_id||row.proposed_title!==payload.p_title||
     row.proposed_description!==payload.p_description||row.proposed_website_url!==payload.p_website_url||
+    row.proposed_category!==payload.p_category||row.proposed_address!==payload.p_address||row.proposed_estimated_minutes!==payload.p_estimated_minutes||
     row.submission_type!=='suggestion'||row.status!=='pending'||row.resulting_activity_id!==null||
     row.reviewer_id!==null||row.reviewed_at!==null||row.review_notes!==null||!row.updated_at)
     throw new Error('Submission was not confirmed. Refresh your submissions before trying again.');
@@ -516,7 +507,7 @@ function activityAvailability(activity:Activity,row:AdminActivityRow):Activity {
 }
 
 function catalogueTitleKey(title:string):string {
-  return title.normalize('NFKC').trim().replace(/\s+/g,' ').toLowerCase();
+  return proposalTitleKey(title);
 }
 
 function isEditableCollectionDraft(row:AdminCollectionRow):boolean {
@@ -2808,7 +2799,7 @@ export default function App() {
     setShowAccountMenu(false);setAdminScreenOwner(null);setMessagesScreen(false);setNotificationScreen(false);setSettingsScreen(false);
     setMemberSubmissionLoading(true);setSubmissionScreenOwner(currentUserId);
     if(focusId)setSubmissionNotificationFocus({userId:currentUserId,submissionId:focusId,scope:'member'});
-    if(cityId)setSuggestionEditor({userId:currentUserId,original:null,values:{cityId,title:'',description:'',websiteUrl:''}});
+    if(cityId)setSuggestionEditor({userId:currentUserId,original:null,values:emptyProposal(cityId)});
     setMemberSubmissionRefresh((value)=>value+1);
     setCatalogueRefresh((value)=>value+1);
   }
@@ -2818,7 +2809,8 @@ export default function App() {
       (row&&!canEditSuggestion(row,currentUserId)))return;
     setSuggestionError('');setSuggestionFeedback('');setSuggestionCitySearch('');
     setSuggestionEditor({userId:currentUserId,original:row??null,values:{
-      cityId:row?.city_id??'',title:row?.proposed_title??'',description:row?.proposed_description??'',websiteUrl:row?.proposed_website_url??''
+      cityId:row?.city_id??'',title:row?.proposed_title??'',description:row?.proposed_description??'',websiteUrl:row?.proposed_website_url??'',
+      category:row?.proposed_category??'',address:row?.proposed_address??'',estimatedMinutes:row?.proposed_estimated_minutes==null?'':String(row.proposed_estimated_minutes)
     }});
   }
 
@@ -2851,9 +2843,10 @@ export default function App() {
     const disabled=!!suggestionPending,busy=suggestionPending?.userId===currentUserId;
     const query=suggestionCitySearch.trim().toLowerCase();
     const matches=data.cities.filter((city)=>(city.name+' '+city.country).toLowerCase().includes(query));
+    const possibleMatches=!catalogueLoading&&!catalogueError?findProposalMatches(values,publishedActivities,'public'):[];
     return <View style={s.adminRecord}>
       <Text style={s.sectionTitle}>{editor.original?'Revise suggestion':'Suggest an experience'}</Text>
-      <Text style={s.sub}>Suggest a real experience in an existing city. Your suggestion and review feedback are visible only to you and catalogue administrators. Submission does not publish it.</Text>
+      <Text style={s.sub}>Suggest a real experience in an existing city. Add as much detail as you like, or just a title and city. Your submission and review feedback stay private to you and catalogue administrators until a separate publication decision.</Text>
       {!!editor.original?.review_notes&&<View style={s.questComposer}><Text style={s.activityTitle}>Administrator feedback</Text><Text style={s.profileCopy}>{editor.original.review_notes}</Text></View>}
       <Text style={s.memoryFieldLabel}>City (required)</Text>
       <Text style={s.activityTitle}>{selected?selected.name+' · '+selected.country:'Choose a city'}</Text>
@@ -2868,12 +2861,37 @@ export default function App() {
       <Text style={s.memoryFieldLabel}>Experience title (required)</Text>
       <TextInput style={s.input} value={values.title} maxLength={160} editable={!disabled} accessibilityLabel="Suggested experience title"
         placeholder="What should fellow explorers try?" onChangeText={(value)=>editSuggestionField('title',value)}/>
-      <Text style={s.memoryFieldLabel}>Description and location details</Text>
+      <Text style={s.memoryFieldLabel}>Description (optional)</Text>
       <TextInput style={[s.input,s.storyInput]} value={values.description} maxLength={4000} multiline editable={!disabled} accessibilityLabel="Suggestion description"
-        placeholder="What makes it worth visiting? Include useful details or an address." onChangeText={(value)=>editSuggestionField('description',value)}/>
+        placeholder="What makes this experience worth discovering?" onChangeText={(value)=>editSuggestionField('description',value)}/>
       <Text style={s.memoryFieldLabel}>Official website (optional)</Text>
       <TextInput style={s.input} value={values.websiteUrl} maxLength={1000} autoCapitalize="none" autoCorrect={false} keyboardType="url"
         editable={!disabled} accessibilityLabel="Suggestion website" placeholder="https://" onChangeText={(value)=>editSuggestionField('websiteUrl',value)}/>
+      <Text style={s.memoryFieldLabel}>Category (optional)</Text>
+      <View style={s.myListChipRow}>
+        {['',...catalogueDraftCategories].map((category)=><TouchableOpacity key={category||'none'} accessibilityRole="button"
+          accessibilityState={{selected:values.category===category,disabled}} disabled={disabled}
+          style={[s.myListChip,values.category===category&&s.myListChipActive]} onPress={()=>editSuggestionField('category',category)}>
+          <Text style={[s.myListChipText,values.category===category&&s.myListChipTextActive]}>{category||'Not specified'}</Text>
+        </TouchableOpacity>)}
+      </View>
+      {!!values.category&&!catalogueDraftCategories.includes(values.category)&&<Text style={s.sub}>Previous category: {values.category}. Choose a current category or Not specified.</Text>}
+      <Text style={s.memoryFieldLabel}>Address (optional)</Text>
+      <TextInput style={s.input} value={values.address} maxLength={240} editable={!disabled} accessibilityLabel="Suggested experience address"
+        placeholder="Street address or meeting point" onChangeText={(value)=>editSuggestionField('address',value)}/>
+      <Text style={s.memoryFieldLabel}>Estimated duration in minutes (optional)</Text>
+      <TextInput style={s.input} value={values.estimatedMinutes} maxLength={5} keyboardType="number-pad" editable={!disabled}
+        accessibilityLabel="Suggested experience duration in minutes" placeholder="e.g. 90" onChangeText={(value)=>editSuggestionField('estimatedMinutes',value)}/>
+      {!!selected&&!!values.title.trim()&&(catalogueLoading||catalogueError?<Text style={s.sub}>Published match suggestions are {catalogueLoading?'loading':'temporarily unavailable'}. The administrator will still review your submission for duplicates.</Text>:
+        possibleMatches.length>0&&<View style={s.questComposer}>
+          <Text style={s.activityTitle}>Already in the catalogue?</Text>
+          {possibleMatches.slice(0,6).map(({candidate,reasons})=><View key={candidate.id}>
+            <Text style={s.activityTitle}>{candidate.title}</Text>
+            <Text style={s.sub}>{reasons.join(' · ')}</Text>
+          </View>)}
+          {possibleMatches.length>6&&<Text style={s.sub}>{possibleMatches.length-6} more possible matches.</Text>}
+          <Text style={s.sub}>If this is the same experience, consider saving the existing one instead. Different experiences at the same location are welcome; your submission will still be reviewed.</Text>
+        </View>)}
       {!!suggestionError&&<Text style={s.catalogueError} accessibilityRole="alert">{suggestionError}</Text>}
       <TouchableOpacity accessibilityRole="button" accessibilityState={{disabled:disabled||!selected||!values.title.trim(),busy}}
         style={[s.cta,(disabled||!selected||!values.title.trim())&&s.disabled]} disabled={disabled||!selected||!values.title.trim()} onPress={()=>void confirmSuggestion()}>
@@ -2913,6 +2931,9 @@ export default function App() {
                 <Text style={s.activityTitle}>{row.proposed_title}</Text><Text style={s.sub}>{city?city.name+' · '+city.country:'Unknown city'} · {new Date(row.created_at).toLocaleDateString()}</Text>
                 <View style={s.myListChipRow}><Text style={s.adminStatus}>{submissionStatusLabels[row.status]}</Text></View>
                 {!!row.proposed_description&&<Text style={s.profileCopy}>{row.proposed_description}</Text>}
+                {!!row.proposed_category&&<Text style={s.sub}>Category: {row.proposed_category}</Text>}
+                {!!row.proposed_address&&<Text style={s.sub}>Address: {row.proposed_address}</Text>}
+                {row.proposed_estimated_minutes!==null&&<Text style={s.sub}>Duration: {row.proposed_estimated_minutes} minutes</Text>}
                 {!!row.proposed_website_url&&<Text style={s.sub}>Website: {row.proposed_website_url}</Text>}
                 {!!row.review_notes&&<View style={s.questComposer}><Text style={s.activityTitle}>Administrator feedback</Text><Text style={s.profileCopy}>{row.review_notes}</Text></View>}
                 {row.status==='approved'&&<Text style={s.sub}>{published?'The linked experience is published.':'Accepted into the catalogue workflow. Verification and publication are separate editorial decisions.'}</Text>}
@@ -3863,6 +3884,9 @@ export default function App() {
     const row=review.row,city=data.cities.find((entry)=>entry.id===row.city_id);
     const busy=adminDraftPending?.userId===currentUserId,disabled=!!adminDraftPending||!catalogueAdminAllowed;
     const duplicates=matchingSubmissionActivities(row,data.activities);
+    const possibleMatches=findProposalMatches({cityId:row.city_id,title:row.proposed_title,address:row.proposed_address,websiteUrl:row.proposed_website_url},
+      data.activities.map((activity)=>({...activity,cityId:activity.city_id,publicationStatus:activity.publication_status,websiteUrl:activity.website_url})),
+      'editorial').filter(({candidate})=>!duplicates.some((duplicate)=>duplicate.id===candidate.id));
     const linkable=linkableSubmissionActivities(row,data.activities);
     const selected=linkable.find((a)=>a.id===review.existingId);
     const search=adminSubmissionLinkSearch.trim().toLowerCase();
@@ -3885,6 +3909,19 @@ export default function App() {
         <Text style={s.activityTitle}>Matching titles in this city</Text>
         {duplicates.map((a)=><Text key={a.id} style={s.profileCopy}>{a.title} · {a.publication_status}</Text>)}
         <Text style={s.sub}>Do not create a second draft. Link an existing draft or published experience, or request changes.</Text>
+      </View>}
+      {possibleMatches.length>0&&<View style={s.questComposer}>
+        <Text style={s.activityTitle}>Other possible matches in this city</Text>
+        {possibleMatches.slice(0,8).map(({candidate,reasons})=><View key={candidate.id}>
+          <Text style={s.activityTitle}>{candidate.title} · {candidate.publication_status}</Text>
+          <Text style={s.sub}>{reasons.join(' · ')}</Text>
+          {candidate.publication_status!=='archived'&&<TouchableOpacity accessibilityRole="button" disabled={disabled}
+            style={[s.questButton,disabled&&s.disabled]} onPress={()=>{editSubmissionReview({action:'approve_existing',existingId:candidate.id});setAdminSubmissionLinkSearch('');}}>
+            <Text style={s.questButtonText}>Select existing experience</Text>
+          </TouchableOpacity>}
+        </View>)}
+        {possibleMatches.length>8&&<Text style={s.sub}>{possibleMatches.length-8} more possible matches. Use the existing-experience search to review further.</Text>}
+        <Text style={s.sub}>These are advisory matches, not confirmed duplicates. Different activities can share a name, address or website. Review the details before approving a new draft or linking an existing item.</Text>
       </View>}
       <Text style={s.memoryFieldLabel}>Decision</Text>
       <View style={s.myListChipRow}>
@@ -4043,6 +4080,9 @@ export default function App() {
             <Text style={s.activityTitle}>{row.proposed_title}</Text><Text style={s.sub}>{cityLabel(row.city_id)} · {new Date(row.created_at).toLocaleDateString()}</Text>
             <View style={s.myListChipRow}><Text style={s.adminStatus}>{submissionStatusLabels[row.status]}</Text><Text style={s.adminStatus}>{row.submission_type==='suggestion'?'Member suggestion':'Full submission'}</Text></View>
             {!!row.proposed_description&&<Text style={s.profileCopy}>{row.proposed_description}</Text>}
+            {!!row.proposed_category&&<Text style={s.sub}>Category: {row.proposed_category}</Text>}
+            {!!row.proposed_address&&<Text style={s.sub}>Address: {row.proposed_address}</Text>}
+            {row.proposed_estimated_minutes!==null&&<Text style={s.sub}>Duration: {row.proposed_estimated_minutes} minutes</Text>}
             {!!row.proposed_website_url&&<Text style={s.sub}>Website: {row.proposed_website_url}</Text>}
             {!!row.review_notes&&<Text style={s.profileCopy}>Feedback: {row.review_notes}</Text>}
             {linked&&<Text style={s.sub}>Linked experience: {linked.title} · {linked.publication_status}</Text>}
