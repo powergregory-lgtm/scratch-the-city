@@ -65,7 +65,28 @@ type AdminDraftValues={cityId:string;title:string;description:string;category:st
 type AdminDraftEditor={userId:string;original:AdminActivityRow|null;values:AdminDraftValues};
 type AdminDraftPayload={city_id:string;title:string;description:string|null;category:string|null;estimated_minutes:number|null;address:string|null;website_url:string|null};
 type AdminCollectionRow={id:string;title:string;publication_status:'draft'|'published'|'archived';verification_status:'unverified'|'verified'|'rejected'};
-type AdminSubmissionRow={id:string;city_id:string;proposed_title:string;submission_type:'suggestion'|'full_submission';status:'pending'|'under_review'|'approved'|'declined'|'withdrawn';created_at:string};
+type SubmissionStatus='pending'|'under_review'|'changes_requested'|'approved'|'declined'|'withdrawn';
+type AdminSubmissionRow={id:string;submitter_id:string;city_id:string;proposed_title:string;submission_type:'suggestion'|'full_submission';
+  proposed_description:string|null;proposed_category:string|null;proposed_image_url:string|null;proposed_address:string|null;
+  proposed_website_url:string|null;proposed_estimated_minutes:number|null;status:SubmissionStatus;created_at:string;updated_at:string;
+  reviewer_id:string|null;reviewed_at:string|null;review_notes:string|null;resulting_activity_id:string|null};
+const submissionFields='id,submitter_id,city_id,proposed_title,submission_type,proposed_description,proposed_category,proposed_image_url,proposed_address,proposed_website_url,proposed_estimated_minutes,status,created_at,updated_at,reviewer_id,reviewed_at,review_notes,resulting_activity_id';
+const submissionStatusLabels:Record<SubmissionStatus,string>={pending:'Awaiting review',under_review:'Under review',changes_requested:'Changes requested',approved:'Approved',declined:'Declined',withdrawn:'Withdrawn'};
+type MemberSubmissionData={userId:string;cities:CityIdentity[];rows:AdminSubmissionRow[]};
+type SuggestionValues={cityId:string;title:string;description:string;websiteUrl:string};
+type SuggestionEditor={userId:string;original:AdminSubmissionRow|null;values:SuggestionValues};
+type SubmissionReviewAction='request_changes'|'decline'|'approve_draft'|'approve_existing';
+type SubmissionReview={userId:string;row:AdminSubmissionRow;action:SubmissionReviewAction|null;notes:string;existingId:string};
+type SubmissionFilter='all'|'awaiting'|'changes_requested'|'approved'|'declined';
+const submissionReviewLabels:Record<SubmissionReviewAction,string>={
+  request_changes:'Request changes',decline:'Decline',approve_draft:'Approve as private draft',approve_existing:'Link existing experience'
+};
+const submissionReviewDescriptions:Record<SubmissionReviewAction,string>={
+  request_changes:'The member can revise the suggestion and send it back for review. No catalogue experience is created.',
+  decline:'The member can read your reason. Nothing is added to the catalogue.',
+  approve_draft:'Creates one private, unverified experience draft outside the official city list. You must separately verify and publish it.',
+  approve_existing:'Approves this suggestion by linking the existing experience. Its content, publication, verification and official-list membership stay unchanged.'
+};
 type AdminDashboard={userId:string;cities:CityIdentity[];activities:AdminActivityRow[];collections:AdminCollectionRow[];submissions:AdminSubmissionRow[]};
 type AdminRole={userId:string;allowed:boolean};
 type AdminView='experiences'|'collections'|'submissions';
@@ -134,11 +155,92 @@ async function loadAdminDashboard(client:NonNullable<typeof supabase>,userId:str
     readCataloguePages<AdminCollectionRow>((from,to)=>client.from('catalogue_collections')
       .select('id,title,publication_status,verification_status').order('title').order('id').range(from,to)),
     readCataloguePages<AdminSubmissionRow>((from,to)=>client.from('catalogue_submissions')
-      .select('id,city_id,proposed_title,submission_type,status,created_at').order('created_at',{ascending:false}).order('id').range(from,to)),
+      .select(submissionFields).order('created_at',{ascending:false}).order('id').range(from,to)),
   ]);
   // Recheck before returning private editorial data if the role changed during loading.
   if(!stillCurrent()||!await checkCatalogueAdmin(client)||!stillCurrent())return null;
   return {userId,cities,activities,collections,submissions};
+}
+
+function isAwaitingSubmissionReview(row:AdminSubmissionRow):boolean {
+  return row.status==='pending'||row.status==='under_review';
+}
+
+function canEditSuggestion(row:AdminSubmissionRow,userId:string):boolean {
+  return row.submitter_id===userId&&row.submission_type==='suggestion'&&(row.status==='pending'||row.status==='changes_requested');
+}
+
+async function loadMemberSubmissions(client:NonNullable<typeof supabase>,userId:string,stillCurrent:()=>boolean):Promise<MemberSubmissionData|null> {
+  if(!stillCurrent())return null;
+  const [cities,rows]=await Promise.all([
+    readCataloguePages<CityIdentity>((from,to)=>client.from('cities').select('id,name,country,slug').order('name').order('id').range(from,to)),
+    // Even an administrator's personal history must not contain other members' submissions.
+    readCataloguePages<AdminSubmissionRow>((from,to)=>client.from('catalogue_submissions').select(submissionFields)
+      .eq('submitter_id',userId).order('created_at',{ascending:false}).order('id').range(from,to))
+  ]);
+  if(!stillCurrent())return null;
+  if(rows.some((row)=>row.submitter_id!==userId))throw new Error('Could not verify the ownership of your submissions.');
+  return {userId,cities,rows};
+}
+
+function suggestionPayload(values:SuggestionValues,cities:CityIdentity[]) {
+  if(!cities.some((city)=>city.id===values.cityId))throw new Error('Choose an existing catalogue city.');
+  const title=values.title.trim().replace(/\s+/g,' '),description=values.description.trim(),website=values.websiteUrl.trim();
+  if(!title||title.length>160)throw new Error('Enter an experience title of 1–160 characters.');
+  if(description.length>4000||website.length>1000)throw new Error('The description or website is too long.');
+  if(website){
+    try{const url=new URL(website);if(!['http:','https:'].includes(url.protocol)||!url.hostname||url.username||url.password||/\s/.test(website))throw new Error();}
+    catch{throw new Error('Enter a valid http:// or https:// website, or leave it blank.');}
+  }
+  return {p_city_id:values.cityId,p_title:title,p_description:description||null,p_website_url:website||null};
+}
+
+async function saveMemberSuggestion(client:NonNullable<typeof supabase>,editor:SuggestionEditor,cities:CityIdentity[],stillCurrent:()=>boolean):Promise<AdminSubmissionRow> {
+  if(!stillCurrent()||(editor.original&&!canEditSuggestion(editor.original,editor.userId)))throw new Error('This suggestion can no longer be edited. Refresh your submissions.');
+  const payload=suggestionPayload(editor.values,cities);
+  const result=await client.rpc('save_catalogue_suggestion',{...payload,p_submission_id:editor.original?.id??null,
+    p_expected_updated_at:editor.original?.updated_at??null});
+  if(result.error)throw result.error;
+  const row=result.data?.submission as AdminSubmissionRow|null|undefined;
+  if(result.data?.success!==true||!row||typeof row.id!=='string'||row.submitter_id!==editor.userId||
+    (editor.original&&row.id!==editor.original.id)||row.city_id!==payload.p_city_id||row.proposed_title!==payload.p_title||
+    row.proposed_description!==payload.p_description||row.proposed_website_url!==payload.p_website_url||
+    row.submission_type!=='suggestion'||row.status!=='pending'||row.resulting_activity_id!==null||
+    row.reviewer_id!==null||row.reviewed_at!==null||row.review_notes!==null||!row.updated_at)
+    throw new Error('Submission was not confirmed. Refresh your submissions before trying again.');
+  return row;
+}
+
+function matchingSubmissionActivities(row:AdminSubmissionRow,activities:AdminActivityRow[]):AdminActivityRow[] {
+  return activities.filter((a)=>a.city_id===row.city_id&&catalogueTitleKey(a.title)===catalogueTitleKey(row.proposed_title));
+}
+
+function linkableSubmissionActivities(row:AdminSubmissionRow,activities:AdminActivityRow[]):AdminActivityRow[] {
+  return activities.filter((a)=>a.city_id===row.city_id&&(a.publication_status==='draft'||a.publication_status==='published'))
+    .sort((a,b)=>Number(catalogueTitleKey(b.title)===catalogueTitleKey(row.proposed_title))-Number(catalogueTitleKey(a.title)===catalogueTitleKey(row.proposed_title))||a.title.localeCompare(b.title));
+}
+
+async function reviewMemberSubmission(client:NonNullable<typeof supabase>,review:SubmissionReview,activities:AdminActivityRow[],stillCurrent:()=>boolean):Promise<AdminSubmissionRow> {
+  const action=review.action,row=review.row;
+  if(!stillCurrent()||!action||row.submitter_id===review.userId||!isAwaitingSubmissionReview(row))throw new Error('This submission is no longer available for review.');
+  const notes=review.notes.trim()||null;
+  if((action==='request_changes'||action==='decline')&&!notes)throw new Error('Explain your decision to the member.');
+  if(notes&&notes.length>4000)throw new Error('Review notes must be at most 4000 characters.');
+  const target=action==='approve_existing'?linkableSubmissionActivities(row,activities).find((a)=>a.id===review.existingId):undefined;
+  if(action==='approve_existing'&&!target)throw new Error('Choose an existing draft or published experience in the same city.');
+  if(action==='approve_draft'&&matchingSubmissionActivities(row,activities).length)throw new Error('A matching title already exists. Review or link the existing experience instead.');
+  const result=await client.rpc('review_catalogue_submission',{p_submission_id:row.id,p_expected_updated_at:row.updated_at,
+    p_action:action,p_review_notes:notes,p_existing_activity_id:target?.id??null,p_expected_activity_title:target?.title??null});
+  if(result.error)throw result.error;
+  const next=result.data?.submission as AdminSubmissionRow|null|undefined;
+  const expectedStatus=action==='request_changes'?'changes_requested':action==='decline'?'declined':'approved';
+  if(result.data?.success!==true||!next||next.id!==row.id||next.submitter_id!==row.submitter_id||next.city_id!==row.city_id||
+    next.status!==expectedStatus||next.reviewer_id!==review.userId||!next.reviewed_at||!next.updated_at||next.review_notes!==notes||
+    (action==='approve_existing'&&next.resulting_activity_id!==target?.id)||
+    (action==='approve_draft'&&typeof next.resulting_activity_id!=='string')||
+    (expectedStatus!=='approved'&&next.resulting_activity_id!==null))
+    throw new Error('Review was not confirmed. Refresh the queue before retrying.');
+  return next;
 }
 
 function isEditableCatalogueDraft(row:AdminActivityRow):boolean {
@@ -204,9 +306,9 @@ function catalogueTitleKey(title:string):string {
 function validateCatalogueDraft(values:AdminDraftValues,cities:CityIdentity[]):AdminDraftPayload {
   if(!cities.some((city)=>city.id===values.cityId))throw new Error('Choose an existing catalogue city.');
   const title=values.title.trim().replace(/\s+/g,' ');
-  if(!title||title.length>120)throw new Error('Enter an experience title of 1–120 characters.');
+  if(!title||title.length>160)throw new Error('Enter an experience title of 1–160 characters.');
   const description=values.description.trim(),address=values.address.trim(),websiteUrl=values.websiteUrl.trim();
-  if(description.length>2000||address.length>240||websiteUrl.length>500)throw new Error('One of the optional fields is too long.');
+  if(description.length>4000||address.length>240||websiteUrl.length>1000)throw new Error('One of the optional fields is too long.');
   if(values.category&&!catalogueDraftCategories.includes(values.category))throw new Error('Choose an existing catalogue category.');
   const duration=values.estimatedMinutes.trim();
   const minutes=duration?Number(duration):null;
@@ -604,6 +706,22 @@ export default function App() {
   const [adminDraftFeedback,setAdminDraftFeedback]=useState('');
   const [adminEditorialReview,setAdminEditorialReview]=useState<AdminEditorialReview|null>(null);
   const [adminEditorialError,setAdminEditorialError]=useState('');
+  const [adminSubmissionReview,setAdminSubmissionReview]=useState<SubmissionReview|null>(null);
+  const [adminSubmissionError,setAdminSubmissionError]=useState('');
+  const [adminSubmissionLinkSearch,setAdminSubmissionLinkSearch]=useState('');
+  const [adminSubmissionFilter,setAdminSubmissionFilter]=useState<SubmissionFilter>('all');
+  const [submissionScreenOwner,setSubmissionScreenOwner]=useState<string|null>(null);
+  const [memberSubmissionData,setMemberSubmissionData]=useState<MemberSubmissionData|null>(null);
+  const [memberSubmissionLoading,setMemberSubmissionLoading]=useState(false);
+  const [memberSubmissionLoadError,setMemberSubmissionLoadError]=useState('');
+  const [memberSubmissionRefresh,setMemberSubmissionRefresh]=useState(0);
+  const [suggestionEditor,setSuggestionEditor]=useState<SuggestionEditor|null>(null);
+  const [suggestionError,setSuggestionError]=useState('');
+  const [suggestionFeedback,setSuggestionFeedback]=useState('');
+  const [suggestionCitySearch,setSuggestionCitySearch]=useState('');
+  const suggestionVisitRef=useRef(0);
+  const suggestionPendingRef=useRef<{userId:string}|null>(null);
+  const [suggestionPending,setSuggestionPending]=useState<{userId:string}|null>(null);
   const [settingsScreen, setSettingsScreen] = useState(false);
   const [notificationError, setNotificationError] = useState('');
   const [markingAllNotificationsRead, setMarkingAllNotificationsRead] = useState(false);
@@ -732,11 +850,16 @@ export default function App() {
   currentUserIdRef.current = currentUserId;
   const catalogueAdminAllowed=!!currentUserId&&!!adminRole&&adminRole.userId===currentUserId&&adminRole.allowed===true;
   const adminScreenActive=!!currentUserId&&adminScreenOwner===currentUserId;
+  const submissionScreenActive=!!currentUserId&&submissionScreenOwner===currentUserId;
   useEffect(()=>{
     setAdminScreenOwner(null);setAdminDashboard(null);setAdminDashboardError('');setAdminDashboardLoading(false);
     setAdminView('experiences');setAdminFilter('all');setAdminCityFilter('');setAdminSearch('');
     setAdminDraftEditor(null);setAdminDraftError('');setAdminDraftFeedback('');
     setAdminEditorialReview(null);setAdminEditorialError('');
+    setAdminSubmissionReview(null);setAdminSubmissionError('');setAdminSubmissionLinkSearch('');setAdminSubmissionFilter('all');
+    suggestionVisitRef.current++;
+    setSubmissionScreenOwner(null);setMemberSubmissionData(null);setMemberSubmissionLoading(false);setMemberSubmissionLoadError('');
+    setSuggestionEditor(null);setSuggestionError('');setSuggestionFeedback('');setSuggestionCitySearch('');
   },[currentUserId]);
   useEffect(()=>{
     setAdminRole(null);
@@ -763,6 +886,18 @@ export default function App() {
     }).finally(()=>{if(active&&currentUserIdRef.current===userId)setAdminDashboardLoading(false);});
     return()=>{active=false;};
   },[adminScreenActive,currentUserId,adminDashboardRefresh]);
+  useEffect(()=>{
+    if(!submissionScreenActive||!currentUserId||!supabase)return;
+    const userId=currentUserId,client=supabase,visit=suggestionVisitRef.current;let active=true;
+    const stillCurrent=()=>active&&currentUserIdRef.current===userId&&suggestionVisitRef.current===visit;
+    setMemberSubmissionData(null);setMemberSubmissionLoading(true);setMemberSubmissionLoadError('');
+    loadMemberSubmissions(client,userId,stillCurrent).then((data)=>{
+      if(stillCurrent()&&data)setMemberSubmissionData(data);
+    }).catch((error)=>{
+      if(stillCurrent())setMemberSubmissionLoadError(error&&typeof error==='object'&&'message' in error&&typeof error.message==='string'?error.message:'Could not load your submissions.');
+    }).finally(()=>{if(stillCurrent())setMemberSubmissionLoading(false);});
+    return()=>{active=false;};
+  },[submissionScreenActive,currentUserId,memberSubmissionRefresh]);
   const generalCommunityPhoto = newCommunityPostPhoto?.ownerId === currentUserId ? newCommunityPostPhoto?.asset ?? null : null;
   const savedListReady = currentUserId !== null && savedListOwner === currentUserId;
   const savedActivityIds = useMemo(() => new Set(savedListReady ? savedActivities.map((activity) => activity.id) : []), [savedActivities, savedListReady]);
@@ -1817,12 +1952,143 @@ export default function App() {
     </View>;
   }
 
+  function closeSubmissionScreen() {
+    suggestionVisitRef.current++;
+    setSubmissionScreenOwner(null);setMemberSubmissionData(null);setMemberSubmissionLoading(false);setMemberSubmissionLoadError('');
+    setSuggestionEditor(null);setSuggestionError('');setSuggestionFeedback('');setSuggestionCitySearch('');
+  }
+
+  function openSubmissionScreen(cityId?:string) {
+    if(!currentUserId||currentUserIdRef.current!==currentUserId||suggestionPendingRef.current)return;
+    closeSubmissionScreen();
+    setShowAccountMenu(false);setAdminScreenOwner(null);setMessagesScreen(false);setNotificationScreen(false);setSettingsScreen(false);
+    setMemberSubmissionLoading(true);setSubmissionScreenOwner(currentUserId);
+    if(cityId)setSuggestionEditor({userId:currentUserId,original:null,values:{cityId,title:'',description:'',websiteUrl:''}});
+    setMemberSubmissionRefresh((value)=>value+1);
+    setCatalogueRefresh((value)=>value+1);
+  }
+
+  function openSuggestionEditor(row?:AdminSubmissionRow) {
+    if(!currentUserId||memberSubmissionData?.userId!==currentUserId||suggestionPendingRef.current||
+      (row&&!canEditSuggestion(row,currentUserId)))return;
+    setSuggestionError('');setSuggestionFeedback('');setSuggestionCitySearch('');
+    setSuggestionEditor({userId:currentUserId,original:row??null,values:{
+      cityId:row?.city_id??'',title:row?.proposed_title??'',description:row?.proposed_description??'',websiteUrl:row?.proposed_website_url??''
+    }});
+  }
+
+  function editSuggestionField<K extends keyof SuggestionValues>(field:K,value:SuggestionValues[K]) {
+    if(suggestionPendingRef.current)return;
+    setSuggestionEditor((current)=>current&&current.userId===currentUserId?{...current,values:{...current.values,[field]:value}}:current);
+    setSuggestionError('');
+  }
+
+  async function confirmSuggestion() {
+    const userId=currentUserId,client=supabase,editor=suggestionEditor,data=memberSubmissionData;
+    if(!userId||!client||!submissionScreenActive||currentUserIdRef.current!==userId||!editor||editor.userId!==userId||data?.userId!==userId||suggestionPendingRef.current)return;
+    const visit=suggestionVisitRef.current,operation={userId};suggestionPendingRef.current=operation;setSuggestionPending(operation);
+    const stillCurrent=()=>currentUserIdRef.current===userId&&suggestionVisitRef.current===visit;
+    setSuggestionError('');setSuggestionFeedback('');
+    try{
+      await saveMemberSuggestion(client,editor,data.cities,stillCurrent);
+      if(!stillCurrent())return;
+      setSuggestionEditor(null);setSuggestionCitySearch('');setSuggestionFeedback(editor.original?'Updated and sent for review.':'Suggestion sent for review.');
+      setMemberSubmissionLoading(true);setMemberSubmissionRefresh((value)=>value+1);
+    }catch(error){
+      if(stillCurrent())setSuggestionError(error&&typeof error==='object'&&'message' in error&&typeof error.message==='string'?error.message:'Could not send the suggestion.');
+    }finally{
+      if(suggestionPendingRef.current===operation){suggestionPendingRef.current=null;setSuggestionPending(null);}
+    }
+  }
+
+  function renderSuggestionEditor(editor:SuggestionEditor,data:MemberSubmissionData) {
+    const values=editor.values,selected=data.cities.find((city)=>city.id===values.cityId);
+    const disabled=!!suggestionPending,busy=suggestionPending?.userId===currentUserId;
+    const query=suggestionCitySearch.trim().toLowerCase();
+    const matches=data.cities.filter((city)=>(city.name+' '+city.country).toLowerCase().includes(query));
+    return <View style={s.adminRecord}>
+      <Text style={s.sectionTitle}>{editor.original?'Revise suggestion':'Suggest an experience'}</Text>
+      <Text style={s.sub}>Suggest a real experience in an existing city. Your suggestion and review feedback are visible only to you and catalogue administrators. Submission does not publish it.</Text>
+      {!!editor.original?.review_notes&&<View style={s.questComposer}><Text style={s.activityTitle}>Administrator feedback</Text><Text style={s.profileCopy}>{editor.original.review_notes}</Text></View>}
+      <Text style={s.memoryFieldLabel}>City (required)</Text>
+      <Text style={s.activityTitle}>{selected?selected.name+' · '+selected.country:'Choose a city'}</Text>
+      <TextInput style={s.input} value={suggestionCitySearch} editable={!disabled} onChangeText={setSuggestionCitySearch} placeholder="Search cities or countries" accessibilityLabel="Search cities for suggestion"/>
+      <View style={s.myListChipRow}>
+        {matches.slice(0,40).map((city)=><TouchableOpacity key={city.id} accessibilityRole="button" accessibilityState={{selected:values.cityId===city.id,disabled}}
+          disabled={disabled} onPress={()=>editSuggestionField('cityId',city.id)} style={[s.myListChip,values.cityId===city.id&&s.myListChipActive]}>
+          <Text style={[s.myListChipText,values.cityId===city.id&&s.myListChipTextActive]}>{city.name} · {city.country}</Text></TouchableOpacity>)}
+      </View>
+      {matches.length===0&&<Text style={s.sub}>No matching catalogue cities.</Text>}
+      {matches.length>40&&<Text style={s.sub}>Refine your search to see more cities.</Text>}
+      <Text style={s.memoryFieldLabel}>Experience title (required)</Text>
+      <TextInput style={s.input} value={values.title} maxLength={160} editable={!disabled} accessibilityLabel="Suggested experience title"
+        placeholder="What should fellow explorers try?" onChangeText={(value)=>editSuggestionField('title',value)}/>
+      <Text style={s.memoryFieldLabel}>Description and location details</Text>
+      <TextInput style={[s.input,s.storyInput]} value={values.description} maxLength={4000} multiline editable={!disabled} accessibilityLabel="Suggestion description"
+        placeholder="What makes it worth visiting? Include useful details or an address." onChangeText={(value)=>editSuggestionField('description',value)}/>
+      <Text style={s.memoryFieldLabel}>Official website (optional)</Text>
+      <TextInput style={s.input} value={values.websiteUrl} maxLength={1000} autoCapitalize="none" autoCorrect={false} keyboardType="url"
+        editable={!disabled} accessibilityLabel="Suggestion website" placeholder="https://" onChangeText={(value)=>editSuggestionField('websiteUrl',value)}/>
+      {!!suggestionError&&<Text style={s.catalogueError} accessibilityRole="alert">{suggestionError}</Text>}
+      <TouchableOpacity accessibilityRole="button" accessibilityState={{disabled:disabled||!selected||!values.title.trim(),busy}}
+        style={[s.cta,(disabled||!selected||!values.title.trim())&&s.disabled]} disabled={disabled||!selected||!values.title.trim()} onPress={()=>void confirmSuggestion()}>
+        <Text style={s.ctaText}>{busy?'Sending…':editor.original?'Send updated suggestion':'Submit for review'}</Text></TouchableOpacity>
+      <TouchableOpacity accessibilityRole="button" disabled={busy} style={[s.secondaryButton,busy&&s.disabled]}
+        onPress={()=>{setSuggestionEditor(null);setSuggestionError('');setSuggestionCitySearch('');setMemberSubmissionRefresh((value)=>value+1);}}>
+        <Text style={s.secondaryButtonText}>Cancel and return to submissions</Text></TouchableOpacity>
+    </View>;
+  }
+
+  function renderMemberSubmissions() {
+    const data=memberSubmissionData?.userId===currentUserId?memberSubmissionData:null;
+    const editor=suggestionEditor?.userId===currentUserId?suggestionEditor:null;
+    const busy=suggestionPending?.userId===currentUserId;
+    return <View style={s.listPage}>
+      <TouchableOpacity accessibilityRole="button" disabled={busy} style={s.backLink} onPress={()=>{
+        if(editor){setSuggestionEditor(null);setSuggestionError('');setSuggestionCitySearch('');}
+        else closeSubmissionScreen();
+      }}><Text style={s.backText}>← {editor?'My submissions':'Back'}</Text></TouchableOpacity>
+      <View style={s.adminHero}><Text style={s.cityHeroTitle}>My submissions</Text><Text style={s.sub}>Help Scratch the City discover experiences worth sharing.</Text></View>
+      {!!suggestionFeedback&&<Text style={s.cityStatusText} accessibilityRole="alert">{suggestionFeedback}</Text>}
+      {memberSubmissionLoading?<View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F"/><Text style={s.sub}>Loading your submissions…</Text></View>:
+        memberSubmissionLoadError?<View style={s.adminRecord}><Text style={s.catalogueError} accessibilityRole="alert">{memberSubmissionLoadError}</Text><TouchableOpacity style={s.secondaryButton} accessibilityRole="button" onPress={()=>setMemberSubmissionRefresh((value)=>value+1)}><Text style={s.secondaryButtonText}>Try again</Text></TouchableOpacity></View>:
+        data?(editor?renderSuggestionEditor(editor,data):<>
+          <View style={s.questActions}>
+            <TouchableOpacity accessibilityRole="button" disabled={!!suggestionPending} style={[s.cta,!!suggestionPending&&s.disabled]} onPress={()=>openSuggestionEditor()}><Text style={s.ctaText}>＋ Suggest an experience</Text></TouchableOpacity>
+            <TouchableOpacity accessibilityRole="button" style={{padding:8,alignSelf:'center'}} onPress={()=>{setMemberSubmissionLoading(true);setMemberSubmissionRefresh((value)=>value+1);setCatalogueRefresh((value)=>value+1);}}><Text style={s.seeAll}>Refresh</Text></TouchableOpacity>
+          </View>
+          {data.rows.length===0?<View style={s.profileEmptyCard}><Text style={s.profileCopy}>You haven't submitted any experiences yet.</Text></View>:
+            data.rows.map((row)=>{
+              const city=data.cities.find((entry)=>entry.id===row.city_id);
+              const published=row.status==='approved'?publishedActivities.find((a)=>a.id===row.resulting_activity_id):undefined;
+              return <View key={row.id} style={s.adminRecord}>
+                <Text style={s.activityTitle}>{row.proposed_title}</Text><Text style={s.sub}>{city?city.name+' · '+city.country:'Unknown city'} · {new Date(row.created_at).toLocaleDateString()}</Text>
+                <View style={s.myListChipRow}><Text style={s.adminStatus}>{submissionStatusLabels[row.status]}</Text></View>
+                {!!row.proposed_description&&<Text style={s.profileCopy}>{row.proposed_description}</Text>}
+                {!!row.proposed_website_url&&<Text style={s.sub}>Website: {row.proposed_website_url}</Text>}
+                {!!row.review_notes&&<View style={s.questComposer}><Text style={s.activityTitle}>Administrator feedback</Text><Text style={s.profileCopy}>{row.review_notes}</Text></View>}
+                {row.status==='approved'&&<Text style={s.sub}>{published?'The linked experience is published.':'Accepted into the catalogue workflow. Verification and publication are separate editorial decisions.'}</Text>}
+                {published&&<TouchableOpacity accessibilityRole="button" style={s.questButton} onPress={()=>{
+                  closeSubmissionScreen();setViewedProfileId(null);setViewedProfile(null);setActivityCityReturnId(null);setActivityCollectionReturnId(null);
+                  setSelectedActivity(published);setSaveMessage('');setTab('Explore');setScreen('activity');
+                }}><Text style={s.questButtonText}>View published experience →</Text></TouchableOpacity>}
+                {canEditSuggestion(row,data.userId)&&<TouchableOpacity accessibilityRole="button" disabled={!!suggestionPending}
+                  style={[s.questButton,!!suggestionPending&&s.disabled]} onPress={()=>openSuggestionEditor(row)}>
+                  <Text style={s.questButtonText}>{row.status==='changes_requested'?'Revise and resubmit':'Edit suggestion'}</Text></TouchableOpacity>}
+              </View>;
+            })}
+        </>):null}
+    </View>;
+  }
+
   function openCatalogueAdmin() {
     if(!catalogueAdminAllowed||!currentUserId)return;
+    closeSubmissionScreen();
     setShowAccountMenu(false);setMessagesScreen(false);setNotificationScreen(false);setSettingsScreen(false);
     setAdminDashboard(null);setAdminDashboardLoading(true);setAdminDashboardError('');
     setAdminDraftEditor(null);setAdminDraftError('');setAdminDraftFeedback('');
     setAdminEditorialReview(null);setAdminEditorialError('');
+    setAdminSubmissionReview(null);setAdminSubmissionError('');setAdminSubmissionLinkSearch('');
     setAdminScreenOwner(currentUserId);setAdminDashboardRefresh((value)=>value+1);
   }
 
@@ -1872,9 +2138,9 @@ export default function App() {
           style={[s.myListChip,values.cityId===city.id&&s.myListChipActive]}><Text style={[s.myListChipText,values.cityId===city.id&&s.myListChipTextActive]}>{city.name} · {city.country}</Text></TouchableOpacity>)}
       </ScrollView>
       <Text style={s.memoryFieldLabel}>Experience title (required)</Text>
-      <TextInput style={s.input} value={values.title} maxLength={120} editable={!disabled} accessibilityLabel="Experience title" placeholder="What should explorers experience?" onChangeText={(value)=>editCatalogueDraftField('title',value)}/>
+      <TextInput style={s.input} value={values.title} maxLength={160} editable={!disabled} accessibilityLabel="Experience title" placeholder="What should explorers experience?" onChangeText={(value)=>editCatalogueDraftField('title',value)}/>
       <Text style={s.memoryFieldLabel}>Description</Text>
-      <TextInput style={[s.input,s.storyInput]} value={values.description} maxLength={2000} multiline editable={!disabled} accessibilityLabel="Experience description" placeholder="What makes this experience special?" onChangeText={(value)=>editCatalogueDraftField('description',value)}/>
+      <TextInput style={[s.input,s.storyInput]} value={values.description} maxLength={4000} multiline editable={!disabled} accessibilityLabel="Experience description" placeholder="What makes this experience special?" onChangeText={(value)=>editCatalogueDraftField('description',value)}/>
       <Text style={s.memoryFieldLabel}>Category</Text>
       <View style={s.myListChipRow}>
         {['',...catalogueDraftCategories].map((category)=><TouchableOpacity key={category||'none'} accessibilityRole="button" accessibilityState={{selected:values.category===category,disabled}}
@@ -1887,7 +2153,7 @@ export default function App() {
       <Text style={s.memoryFieldLabel}>Address</Text>
       <TextInput style={s.input} value={values.address} maxLength={240} editable={!disabled} accessibilityLabel="Experience address" placeholder="Optional" onChangeText={(value)=>editCatalogueDraftField('address',value)}/>
       <Text style={s.memoryFieldLabel}>Official website URL</Text>
-      <TextInput style={s.input} value={values.websiteUrl} maxLength={500} autoCapitalize="none" autoCorrect={false} keyboardType="url" editable={!disabled} accessibilityLabel="Official website URL" placeholder="https:// (optional)" onChangeText={(value)=>editCatalogueDraftField('websiteUrl',value)}/>
+      <TextInput style={s.input} value={values.websiteUrl} maxLength={1000} autoCapitalize="none" autoCorrect={false} keyboardType="url" editable={!disabled} accessibilityLabel="Official website URL" placeholder="https:// (optional)" onChangeText={(value)=>editCatalogueDraftField('websiteUrl',value)}/>
       {!!adminDraftError&&<Text style={s.catalogueError} accessibilityRole="alert">{adminDraftError}</Text>}
       <TouchableOpacity accessibilityRole="button" accessibilityState={{disabled:disabled||!values.cityId||!values.title.trim(),busy}}
         style={[s.cta,(disabled||!values.cityId||!values.title.trim())&&s.disabled]} disabled={disabled||!values.cityId||!values.title.trim()}
@@ -1965,22 +2231,133 @@ export default function App() {
     </View>;
   }
 
+  function openSubmissionReview(row:AdminSubmissionRow) {
+    if(!catalogueAdminAllowed||!currentUserId||currentUserIdRef.current!==currentUserId||adminDashboard?.userId!==currentUserId||
+      adminDraftPendingRef.current||row.submitter_id===currentUserId||!isAwaitingSubmissionReview(row))return;
+    setAdminDraftFeedback('');setAdminDraftEditor(null);setAdminEditorialReview(null);
+    setAdminSubmissionError('');setAdminSubmissionLinkSearch('');
+    setAdminSubmissionReview({userId:currentUserId,row,action:null,notes:'',existingId:''});
+  }
+
+  function editSubmissionReview(changes:Partial<Pick<SubmissionReview,'action'|'notes'|'existingId'>>) {
+    if(adminDraftPendingRef.current)return;
+    setAdminSubmissionReview((current)=>current&&current.userId===currentUserId?{...current,...changes}:current);
+    setAdminSubmissionError('');
+  }
+
+  async function confirmSubmissionReview() {
+    const userId=currentUserId,client=supabase,review=adminSubmissionReview,data=adminDashboard;
+    if(!userId||!client||!catalogueAdminAllowed||currentUserIdRef.current!==userId||data?.userId!==userId||
+      !review||review.userId!==userId||adminDraftPendingRef.current)return;
+    const operation={userId};adminDraftPendingRef.current=operation;setAdminDraftPending(operation);
+    setAdminSubmissionError('');setAdminDraftFeedback('');
+    try{
+      const row=await reviewMemberSubmission(client,review,data.activities,()=>currentUserIdRef.current===userId);
+      if(currentUserIdRef.current!==userId)return;
+      setAdminSubmissionReview(null);setAdminSubmissionLinkSearch('');
+      if(review.action==='approve_draft'){
+        setAdminDraftFeedback('Submission approved. The new experience is a private, unverified draft. Verify it before publishing.');
+        setAdminView('experiences');setAdminFilter('draft');setAdminCityFilter(row.city_id);setAdminSearch('');
+      }else{
+        setAdminDraftFeedback(review.action==='approve_existing'?'Submission approved and linked to the existing experience. Its catalogue status is unchanged.':
+          review.action==='request_changes'?'Changes requested. The member can revise and resubmit.':'Submission declined. The member can see your reason.');
+        setAdminView('submissions');setAdminSubmissionFilter('all');setAdminCityFilter('');setAdminSearch('');
+      }
+      setAdminDashboardLoading(true);setAdminDashboardRefresh((value)=>value+1);
+    }catch(error){
+      if(currentUserIdRef.current===userId)setAdminSubmissionError(error&&typeof error==='object'&&'message' in error&&typeof error.message==='string'?error.message:'Could not confirm the submission review.');
+    }finally{
+      if(adminDraftPendingRef.current===operation){adminDraftPendingRef.current=null;setAdminDraftPending(null);}
+    }
+  }
+
+  function renderAdminSubmissionReview(review:SubmissionReview,data:AdminDashboard) {
+    const row=review.row,city=data.cities.find((entry)=>entry.id===row.city_id);
+    const busy=adminDraftPending?.userId===currentUserId,disabled=!!adminDraftPending||!catalogueAdminAllowed;
+    const duplicates=matchingSubmissionActivities(row,data.activities);
+    const linkable=linkableSubmissionActivities(row,data.activities);
+    const selected=linkable.find((a)=>a.id===review.existingId);
+    const search=adminSubmissionLinkSearch.trim().toLowerCase();
+    const candidates=linkable.filter((a)=>a.title.toLowerCase().includes(search));
+    const needsNotes=review.action==='decline'||review.action==='request_changes';
+    const cannotConfirm=disabled||!review.action||(needsNotes&&!review.notes.trim())||
+      (review.action==='approve_existing'&&!selected)||(review.action==='approve_draft'&&duplicates.length>0);
+    return <View style={s.adminRecord}>
+      <Text style={s.sectionTitle}>Review submission</Text>
+      <Text style={s.activityTitle}>{row.proposed_title}</Text>
+      <Text style={s.sub}>{city?city.name+' · '+city.country:'Unknown city'} · {new Date(row.created_at).toLocaleDateString()}</Text>
+      <View style={s.myListChipRow}><Text style={s.adminStatus}>{submissionStatusLabels[row.status]}</Text><Text style={s.adminStatus}>{row.submission_type==='suggestion'?'Member suggestion':'Full submission'}</Text></View>
+      <Text style={s.profileCopy}>{row.proposed_description||'No description provided.'}</Text>
+      {!!row.proposed_category&&<Text style={s.sub}>Category: {row.proposed_category}</Text>}
+      {!!row.proposed_address&&<Text style={s.sub}>Address: {row.proposed_address}</Text>}
+      {!!row.proposed_website_url&&<Text style={s.sub}>Website: {row.proposed_website_url}</Text>}
+      {!!row.proposed_image_url&&<Text style={s.sub}>Image URL: {row.proposed_image_url}</Text>}
+      {row.proposed_estimated_minutes!==null&&<Text style={s.sub}>Duration: {row.proposed_estimated_minutes} minutes</Text>}
+      {duplicates.length>0&&<View style={s.questComposer}>
+        <Text style={s.activityTitle}>Matching titles in this city</Text>
+        {duplicates.map((a)=><Text key={a.id} style={s.profileCopy}>{a.title} · {a.publication_status}</Text>)}
+        <Text style={s.sub}>Do not create a second draft. Link an existing draft or published experience, or request changes.</Text>
+      </View>}
+      <Text style={s.memoryFieldLabel}>Decision</Text>
+      <View style={s.myListChipRow}>
+        {(['approve_draft','approve_existing','request_changes','decline'] as SubmissionReviewAction[]).map((action)=>{
+          const unavailable=disabled||(action==='approve_draft'&&duplicates.length>0)||(action==='approve_existing'&&linkable.length===0);
+          return <TouchableOpacity key={action} accessibilityRole="button" accessibilityState={{disabled:unavailable,selected:review.action===action}}
+            disabled={unavailable} style={[s.myListChip,review.action===action&&s.myListChipActive,unavailable&&s.disabled]}
+            onPress={()=>{editSubmissionReview({action,existingId:''});setAdminSubmissionLinkSearch('');}}>
+            <Text style={[s.myListChipText,review.action===action&&s.myListChipTextActive]}>{submissionReviewLabels[action]}</Text>
+          </TouchableOpacity>;
+        })}
+      </View>
+      {review.action==='approve_existing'&&<View style={s.questComposer}>
+        <Text style={s.activityTitle}>Choose an existing experience in {city?.name??'this city'}</Text>
+        <Text style={s.sub}>{selected?'Selected: '+selected.title+' · '+selected.publication_status:'Select the canonical experience this suggestion refers to.'}</Text>
+        <TextInput style={s.input} value={adminSubmissionLinkSearch} onChangeText={setAdminSubmissionLinkSearch} editable={!disabled} placeholder="Search experiences" accessibilityLabel="Search existing experiences"/>
+        {candidates.slice(0,40).map((a)=><TouchableOpacity key={a.id} accessibilityRole="button" accessibilityState={{selected:review.existingId===a.id,disabled}}
+          disabled={disabled} style={[s.questButton,review.existingId===a.id&&s.myListChipActive]} onPress={()=>editSubmissionReview({existingId:a.id})}>
+          <Text style={[s.questButtonText,review.existingId===a.id&&s.myListChipTextActive]}>{a.title} · {a.publication_status}</Text>
+        </TouchableOpacity>)}
+        {candidates.length===0&&<Text style={s.sub}>No matching draft or published experience.</Text>}
+        {candidates.length>40&&<Text style={s.sub}>Refine the search to see more results.</Text>}
+      </View>}
+      {review.action&&<>
+        <Text style={s.memoryFieldLabel}>Feedback to member {needsNotes?'(required)':'(optional)'}</Text>
+        <TextInput style={[s.input,s.storyInput]} value={review.notes} maxLength={4000} multiline editable={!disabled} accessibilityLabel="Review feedback"
+          placeholder={needsNotes?'Explain your decision or what needs to change.':'Add a note for the member.'} onChangeText={(notes)=>editSubmissionReview({notes})}/>
+        <View style={s.questComposer}><Text style={s.activityTitle}>Before you confirm</Text><Text style={s.profileCopy}>{submissionReviewDescriptions[review.action]}</Text></View>
+      </>}
+      {!!adminSubmissionError&&<View>
+        <Text style={s.catalogueError} accessibilityRole="alert">{adminSubmissionError}</Text>
+        <TouchableOpacity accessibilityRole="button" disabled={busy} style={{paddingVertical:8,alignSelf:'flex-start'}} onPress={()=>{
+          setAdminSubmissionReview(null);setAdminSubmissionError('');setAdminSubmissionLinkSearch('');setAdminDashboardLoading(true);setAdminDashboardRefresh((value)=>value+1);
+        }}><Text style={s.seeAll}>Refresh queue and review again</Text></TouchableOpacity>
+      </View>}
+      <TouchableOpacity accessibilityRole="button" accessibilityState={{disabled:cannotConfirm,busy}} disabled={cannotConfirm}
+        style={[s.cta,cannotConfirm&&s.disabled]} onPress={()=>void confirmSubmissionReview()}>
+        <Text style={s.ctaText}>{busy?'Confirming…':'Confirm decision'}</Text></TouchableOpacity>
+      <TouchableOpacity accessibilityRole="button" disabled={busy} style={[s.secondaryButton,busy&&s.disabled]}
+        onPress={()=>{setAdminSubmissionReview(null);setAdminSubmissionError('');setAdminSubmissionLinkSearch('');}}>
+        <Text style={s.secondaryButtonText}>Cancel</Text></TouchableOpacity>
+    </View>;
+  }
+
   function renderCatalogueAdmin() {
     const data=adminDashboard&&adminDashboard.userId===currentUserId?adminDashboard:null;
     const editor=adminDraftEditor?.userId===currentUserId?adminDraftEditor:null;
     const review=adminEditorialReview?.userId===currentUserId?adminEditorialReview:null;
+    const submissionReview=adminSubmissionReview?.userId===currentUserId?adminSubmissionReview:null;
     return <View style={s.listPage}>
-      <TouchableOpacity accessibilityRole="button" disabled={adminDraftPending?.userId===currentUserId} onPress={()=>{if(review){setAdminEditorialReview(null);setAdminEditorialError('');}else if(editor){setAdminDraftEditor(null);setAdminDraftError('');}else{setAdminScreenOwner(null);setAdminDashboard(null);}}} style={s.backLink}><Text style={s.backText}>← Back</Text></TouchableOpacity>
+      <TouchableOpacity accessibilityRole="button" disabled={adminDraftPending?.userId===currentUserId} onPress={()=>{if(submissionReview){setAdminSubmissionReview(null);setAdminSubmissionError('');setAdminSubmissionLinkSearch('');}else if(review){setAdminEditorialReview(null);setAdminEditorialError('');}else if(editor){setAdminDraftEditor(null);setAdminDraftError('');}else{setAdminScreenOwner(null);setAdminDashboard(null);}}} style={s.backLink}><Text style={s.backText}>← Back</Text></TouchableOpacity>
       <View style={s.adminHero}>
         <Text style={s.tag}>STC ADMINISTRATION</Text>
         <Text style={s.cityHeroTitle}>Catalogue management</Text>
         <Text style={s.sub}>Review the official city lists, published catalogue, collections and submission queue.</Text>
       </View>
-      {!editor && !review && <TouchableOpacity accessibilityRole="button" style={{alignSelf:'flex-end',paddingVertical:10}} onPress={()=>setAdminDashboardRefresh((value)=>value+1)}
+      {!editor && !review && !submissionReview && <TouchableOpacity accessibilityRole="button" style={{alignSelf:'flex-end',paddingVertical:10}} onPress={()=>setAdminDashboardRefresh((value)=>value+1)}
         disabled={adminDashboardLoading}><Text style={s.seeAll}>{adminDashboardLoading?'Refreshing…':'Refresh catalogue'}</Text></TouchableOpacity>}
       {adminDashboardLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F"/><Text style={s.sub}>Checking administrator access and loading the catalogue…</Text></View> :
         !!adminDashboardError ? <Text style={s.catalogueError} accessibilityRole="alert">{adminDashboardError}</Text> :
-        data&&catalogueAdminAllowed ? (review?renderEditorialReview(review,data):editor?renderCatalogueDraftEditor(editor,data):renderAdminDashboard(data)) : <Text style={s.sub}>Catalogue administrator access is required.</Text>}
+        data&&catalogueAdminAllowed ? (submissionReview?renderAdminSubmissionReview(submissionReview,data):review?renderEditorialReview(review,data):editor?renderCatalogueDraftEditor(editor,data):renderAdminDashboard(data)) : <Text style={s.sub}>Catalogue administrator access is required.</Text>}
     </View>;
   }
 
@@ -1992,7 +2369,9 @@ export default function App() {
     const activities=data.activities.filter((row)=>(!adminCityFilter||row.city_id===adminCityFilter)&&(adminFilter==='all'||row.publication_status===adminFilter)&&matches(row.title+' '+cityLabel(row.city_id)))
       .sort((a,b)=>cityLabel(a.city_id).localeCompare(cityLabel(b.city_id))||a.title.localeCompare(b.title));
     const collections=data.collections.filter((row)=>(adminFilter==='all'||row.publication_status===adminFilter)&&matches(row.title));
-    const submissions=data.submissions.filter((row)=>(!adminCityFilter||row.city_id===adminCityFilter)&&matches(row.proposed_title+' '+cityLabel(row.city_id)));
+    const submissions=data.submissions.filter((row)=>(!adminCityFilter||row.city_id===adminCityFilter)&&matches(row.proposed_title+' '+cityLabel(row.city_id))
+      &&(adminSubmissionFilter==='all'||(adminSubmissionFilter==='awaiting'?isAwaitingSubmissionReview(row):row.status===adminSubmissionFilter)))
+      .sort((a,b)=>Number(isAwaitingSubmissionReview(b))-Number(isAwaitingSubmissionReview(a))||b.created_at.localeCompare(a.created_at));
     return <>
       <View style={s.adminStats}>
         {([['Published',counts.published],['Official city items',counts.official],['Verified',counts.verified],['Drafts',counts.draft],['Archived',counts.archived],['Awaiting review',counts.pending]] as [string,number][]).map(([label,count])=>
@@ -2001,7 +2380,7 @@ export default function App() {
       <View style={s.myListChipRow}>
         {([['experiences',`Experiences (${data.activities.length})`],['collections',`Collections (${data.collections.length})`],['submissions',`Submissions (${data.submissions.length})`]] as [AdminView,string][]).map(([view,label])=>
           <TouchableOpacity key={view} accessibilityRole="button" accessibilityState={{selected:adminView===view}} style={[s.myListChip,adminView===view&&s.myListChipActive]}
-            onPress={()=>{setAdminView(view);setAdminFilter('all');setAdminCityFilter('');setAdminSearch('');}}><Text style={[s.myListChipText,adminView===view&&s.myListChipTextActive]}>{label}</Text></TouchableOpacity>)}
+            onPress={()=>{setAdminView(view);setAdminFilter('all');setAdminCityFilter('');setAdminSearch('');setAdminSubmissionFilter('all');setAdminDraftFeedback('');}}><Text style={[s.myListChipText,adminView===view&&s.myListChipTextActive]}>{label}</Text></TouchableOpacity>)}
       </View>
       <TextInput style={[s.input,{marginTop:12}]} value={adminSearch} onChangeText={setAdminSearch} placeholder={adminView==='collections'?'Search collections':'Search by title or city'} accessibilityLabel="Search catalogue"/>
       {adminView!=='collections' && <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{gap:7,paddingVertical:10}}>
@@ -2012,11 +2391,16 @@ export default function App() {
         {(['all','published','draft','archived'] as const).map((status)=><TouchableOpacity key={status} accessibilityRole="button" accessibilityState={{selected:adminFilter===status}}
           onPress={()=>setAdminFilter(status)} style={[s.myListChip,adminFilter===status&&s.myListChipActive]}><Text style={[s.myListChipText,adminFilter===status&&s.myListChipTextActive]}>{status==='all'?'All statuses':status[0].toUpperCase()+status.slice(1)}</Text></TouchableOpacity>)}
       </View>}
-      {!!adminDraftFeedback&&<Text style={s.cityStatusText}>{adminDraftFeedback}</Text>}
+      {adminView==='submissions'&&<View style={[s.myListChipRow,{marginVertical:10}]}>
+        {([['all','All submissions'],['awaiting','Awaiting review'],['changes_requested','Changes requested'],['approved','Approved'],['declined','Declined']] as [SubmissionFilter,string][]).map(([filter,label])=>
+          <TouchableOpacity key={filter} accessibilityRole="button" accessibilityState={{selected:adminSubmissionFilter===filter}} onPress={()=>setAdminSubmissionFilter(filter)}
+            style={[s.myListChip,adminSubmissionFilter===filter&&s.myListChipActive]}><Text style={[s.myListChipText,adminSubmissionFilter===filter&&s.myListChipTextActive]}>{label}</Text></TouchableOpacity>)}
+      </View>}
+      {!!adminDraftFeedback&&<Text style={s.cityStatusText} accessibilityRole="alert">{adminDraftFeedback}</Text>}
       {adminView==='experiences' ? <View style={{marginVertical:8,gap:8}}>
         <TouchableOpacity accessibilityRole="button" style={[s.cta,!!adminDraftPending&&s.disabled]} disabled={!!adminDraftPending} onPress={()=>openCatalogueDraft()}><Text style={s.ctaText}>＋ Create experience draft</Text></TouchableOpacity>
         <Text style={s.sub}>Verify a draft before publishing. Official city-list placement is a separate choice.</Text>
-      </View> : <Text style={s.sub}>Read-only review · Approval tools will follow.</Text>}
+      </View> : adminView==='submissions'?<Text style={s.sub}>Review member suggestions. Approval and publication are separate decisions.</Text>:<Text style={s.sub}>Read-only collection review.</Text>}
       {adminView==='experiences' ? (activities.length===0?<Text style={s.sub}>No matching experiences.</Text>:activities.map((row)=><View key={row.id} style={s.adminRecord}>
         <Text style={s.activityTitle}>{row.title}</Text><Text style={s.sub}>{cityLabel(row.city_id)}</Text>
         <View style={s.myListChipRow}><Text style={s.adminStatus}>{row.publication_status.toUpperCase()}</Text><Text style={s.adminStatus}>{row.verification_status.toUpperCase()}</Text>
@@ -2031,11 +2415,20 @@ export default function App() {
         </View>
       </View>)) : adminView==='collections' ? (collections.length===0?<Text style={s.sub}>No matching collections.</Text>:collections.map((row)=><View key={row.id} style={s.adminRecord}>
         <Text style={s.activityTitle}>{row.title}</Text><Text style={s.sub}>{row.publication_status.toUpperCase()} · {row.verification_status.toUpperCase()}</Text>
-      </View>)) : (submissions.length===0?<View style={s.adminRecord}><Text style={s.activityTitle}>No matching submissions</Text><Text style={s.sub}>New member suggestions will appear here when submission tools are introduced.</Text></View>:
-        submissions.map((row)=><View key={row.id} style={s.adminRecord}>
-          <Text style={s.activityTitle}>{row.proposed_title}</Text><Text style={s.sub}>{cityLabel(row.city_id)}</Text>
-          <Text style={s.adminStatus}>{row.status.replace('_',' ').toUpperCase()} · {row.submission_type.replace('_',' ').toUpperCase()}</Text>
-        </View>))}
+      </View>)) : (submissions.length===0?<View style={s.adminRecord}><Text style={s.activityTitle}>No matching submissions</Text><Text style={s.sub}>Member suggestions will appear here when submitted.</Text></View>:
+        submissions.map((row)=>{
+          const linked=data.activities.find((a)=>a.id===row.resulting_activity_id);
+          return <View key={row.id} style={s.adminRecord}>
+            <Text style={s.activityTitle}>{row.proposed_title}</Text><Text style={s.sub}>{cityLabel(row.city_id)} · {new Date(row.created_at).toLocaleDateString()}</Text>
+            <View style={s.myListChipRow}><Text style={s.adminStatus}>{submissionStatusLabels[row.status]}</Text><Text style={s.adminStatus}>{row.submission_type==='suggestion'?'Member suggestion':'Full submission'}</Text></View>
+            {!!row.proposed_description&&<Text style={s.profileCopy}>{row.proposed_description}</Text>}
+            {!!row.proposed_website_url&&<Text style={s.sub}>Website: {row.proposed_website_url}</Text>}
+            {!!row.review_notes&&<Text style={s.profileCopy}>Feedback: {row.review_notes}</Text>}
+            {linked&&<Text style={s.sub}>Linked experience: {linked.title} · {linked.publication_status}</Text>}
+            {isAwaitingSubmissionReview(row)&&(row.submitter_id===data.userId?<Text style={s.sub}>Your own suggestion must be reviewed by another administrator.</Text>:
+              <TouchableOpacity accessibilityRole="button" disabled={!!adminDraftPending} style={[s.questButton,!!adminDraftPending&&s.disabled]} onPress={()=>openSubmissionReview(row)}><Text style={s.questButtonText}>Review submission →</Text></TouchableOpacity>)}
+          </View>;
+        }))}
     </>;
   }
 
@@ -4067,11 +4460,11 @@ export default function App() {
             <Text style={s.kicker}>YOUR NEXT STORY STARTS HERE</Text>
           </View>
           <View style={{flexDirection:'row',alignItems:'center',gap:12}}>
-            <TouchableOpacity style={s.notificationBell} onPress={() => { setAdminScreenOwner(null); setMessagesScreen(true); setActiveConversation(null); loadConversations(); }}>
+            <TouchableOpacity style={s.notificationBell} onPress={() => { closeSubmissionScreen();setAdminScreenOwner(null); setMessagesScreen(true); setActiveConversation(null); loadConversations(); }}>
               <Text style={s.notificationBellText}>✉</Text>
               {conversations.some((item)=>item.unread>0) && <View style={s.notificationDot} />}
             </TouchableOpacity>
-            <TouchableOpacity style={s.notificationBell} onPress={() => {setAdminScreenOwner(null);setNotificationScreen(true);}}>
+            <TouchableOpacity style={s.notificationBell} onPress={() => {closeSubmissionScreen();setAdminScreenOwner(null);setNotificationScreen(true);}}>
               <Text style={s.notificationBellText}>🔔</Text>
               {notifications.some((n) => !n.read) && <View style={s.notificationDot} />}
             </TouchableOpacity>
@@ -4094,15 +4487,16 @@ export default function App() {
           <TouchableOpacity activeOpacity={1} onPress={() => setShowAccountMenu(false)} style={{position:'absolute',top:0,left:0,right:0,bottom:0,zIndex:10}} />
           <View style={{position:'absolute',top:76,right:20,width:190,backgroundColor:'#FFF',borderRadius:15,padding:8,zIndex:11,borderWidth:1,borderColor:'#EAE6DE',shadowColor:'#000',shadowOpacity:0.12,shadowRadius:12,elevation:8}}>
             <Text style={{fontSize:9,fontWeight:'900',letterSpacing:1,color:'#898C85',paddingHorizontal:10,paddingTop:8,paddingBottom:7}}>YOUR ACCOUNT</Text>
-            <TouchableOpacity onPress={() => { setShowAccountMenu(false); setAdminScreenOwner(null); setMessagesScreen(false); setNotificationScreen(false); setSettingsScreen(false); setViewedProfileId(null); setViewedProfile(null); setScreen('home'); setTab('Profile'); }} style={{padding:11,borderRadius:9}}><Text style={{fontSize:12,fontWeight:'800',color:'#263B35'}}>Profile</Text></TouchableOpacity>
-            <TouchableOpacity onPress={() => { setShowAccountMenu(false); setAdminScreenOwner(null); setMessagesScreen(false); setNotificationScreen(false); setSettingsScreen(true); }} style={{padding:11,borderRadius:9}}><Text style={{fontSize:12,fontWeight:'800',color:'#263B35'}}>Settings</Text></TouchableOpacity>
+            <TouchableOpacity onPress={() => { closeSubmissionScreen();setShowAccountMenu(false); setAdminScreenOwner(null); setMessagesScreen(false); setNotificationScreen(false); setSettingsScreen(false); setViewedProfileId(null); setViewedProfile(null); setScreen('home'); setTab('Profile'); }} style={{padding:11,borderRadius:9}}><Text style={{fontSize:12,fontWeight:'800',color:'#263B35'}}>Profile</Text></TouchableOpacity>
+            <TouchableOpacity onPress={() => { closeSubmissionScreen();setShowAccountMenu(false); setAdminScreenOwner(null); setMessagesScreen(false); setNotificationScreen(false); setSettingsScreen(true); }} style={{padding:11,borderRadius:9}}><Text style={{fontSize:12,fontWeight:'800',color:'#263B35'}}>Settings</Text></TouchableOpacity>
+            <TouchableOpacity accessibilityRole="button" onPress={()=>openSubmissionScreen()} style={{padding:11,borderRadius:9}}><Text style={{fontSize:12,fontWeight:'800',color:'#263B35'}}>My submissions</Text></TouchableOpacity>
             {catalogueAdminAllowed && <TouchableOpacity accessibilityRole="button" onPress={openCatalogueAdmin} style={{padding:11,borderRadius:9,backgroundColor:'#EDF3EE'}}><Text style={{fontSize:12,fontWeight:'800',color:'#263B35'}}>Catalogue admin</Text></TouchableOpacity>}
             <View style={{height:1,backgroundColor:'#F0EDE7',marginVertical:4}} />
-            <TouchableOpacity onPress={() => { setShowAccountMenu(false); setAdminScreenOwner(null); void signOut(); }} style={{padding:11,borderRadius:9}}><Text style={{fontSize:12,fontWeight:'800',color:'#A45F48'}}>Sign out</Text></TouchableOpacity>
+            <TouchableOpacity onPress={() => { closeSubmissionScreen();setShowAccountMenu(false); setAdminScreenOwner(null); void signOut(); }} style={{padding:11,borderRadius:9}}><Text style={{fontSize:12,fontWeight:'800',color:'#A45F48'}}>Sign out</Text></TouchableOpacity>
           </View>
         </>}
         <ScrollView contentContainerStyle={s.content} showsVerticalScrollIndicator={false}>
-          {adminScreenActive ? renderCatalogueAdmin() : settingsScreen ? <View style={s.listPage}>
+          {adminScreenActive ? renderCatalogueAdmin() : submissionScreenActive ? renderMemberSubmissions() : settingsScreen ? <View style={s.listPage}>
             <TouchableOpacity onPress={() => setSettingsScreen(false)} style={s.backLink}><Text style={s.backText}>← Back</Text></TouchableOpacity>
             <Text style={s.sectionTitle}>Settings</Text>
             <Text style={s.sub}>Manage your Scratch the City account.</Text>
@@ -4209,6 +4603,11 @@ export default function App() {
               {renderCityActions(selectedCity)}
             </View>
             {renderCityExperienceLists(selectedCity)}
+            <View style={s.adminRecord}>
+              <Text style={s.activityTitle}>Know an experience we're missing?</Text>
+              <TouchableOpacity accessibilityRole="button" style={[s.secondaryButton,!!suggestionPending&&s.disabled]} disabled={!!suggestionPending}
+                onPress={()=>openSubmissionScreen(selectedCity.id)}><Text style={s.secondaryButtonText}>Suggest an experience in {selectedCity.name}</Text></TouchableOpacity>
+            </View>
           </> : screen === 'activity' && selectedActivity ? <>
             {completedActivities.some((item) => item.id === selectedActivity.id) ? <>
               <TouchableOpacity onPress={() => backFromCollectionActivity('profile')} style={s.backLink}><Text style={s.backText}>← Back to {activityCollectionReturnId ? 'collection' : activityCityReturnId ? selectedActivity.cityName : 'Profile'}</Text></TouchableOpacity>
@@ -5177,7 +5576,7 @@ export default function App() {
         </View>}
         <View style={s.tabs}>
           {([['Explore','⌕'],['My Lists','♡'],['Community','◎'],['Profile','◯']] as [Tab,string][]).map(([name,icon]) =>
-            <TouchableOpacity key={name} style={s.tab} onPress={() => { setAdminScreenOwner(null); if (name === 'Profile') { setMessagesScreen(false); setActiveConversation(null); setDirectMessages([]); setNotificationScreen(false); setViewedProfileId(null); setViewedProfile(null); setViewedProfileMemories([]); setConnectionListType(null); setScreen('home'); } setTab(name); }}>
+            <TouchableOpacity key={name} style={s.tab} onPress={() => { closeSubmissionScreen();setAdminScreenOwner(null); if (name === 'Profile') { setMessagesScreen(false); setActiveConversation(null); setDirectMessages([]); setNotificationScreen(false); setViewedProfileId(null); setViewedProfile(null); setViewedProfileMemories([]); setConnectionListType(null); setScreen('home'); } setTab(name); }}>
               <Text style={[s.tabIcon, tab === name && s.active]}>{icon}</Text>
               <Text style={[s.tabLabel, tab === name && s.active]}>{name}</Text>
             </TouchableOpacity>
