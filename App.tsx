@@ -200,7 +200,9 @@ type CatalogueCollection = {
   publicationStatus: 'draft' | 'published' | 'archived' | 'unavailable';
 };
 type SavedCollection = { collection: CatalogueCollection; completedAt: string | null; completedItemCount: number | null };
-type CollectionData = { userId: string; published: CatalogueCollection[]; saved: SavedCollection[]; items: Record<string, Activity[]> };
+type CollectionRevision={collectionId:string;revisionNumber:number;publicationStatus:'published'|'archived';activityIds:string[]|null};
+type CollectionAchievement={collectionId:string;revisionNumber:number;completedAt:string;completedItemCount:number;evidenceStatus:'recorded'|'legacy_count_only';completedActivityIds:string[]|null};
+type CollectionData = { userId: string; published: CatalogueCollection[]; saved: SavedCollection[]; items: Record<string, Activity[]>; revisions:Record<string,CollectionRevision>; achievements:Record<string,CollectionAchievement[]> };
 type CollectionAction = 'toggle' | 'confirm';
 
 function oneRelated<T>(value: T | T[] | null | undefined): T | null {
@@ -822,46 +824,148 @@ function adminCatalogueCounts(data:AdminDashboard) {
     pending:data.submissions.filter((row)=>row.status==='pending'||row.status==='under_review').length};
 }
 
+function validCollectionActivityIds(value:unknown):value is string[] {
+  return Array.isArray(value)&&value.every((id)=>typeof id==='string'&&id.length>0)&&new Set(value).size===value.length;
+}
+
+function parseMemberCollectionRevision(row:unknown):CollectionRevision {
+  if(!isCollectionRecord(row)||typeof row.collection_id!=='string'||!row.collection_id||
+    typeof row.revision_number!=='number'||!Number.isSafeInteger(row.revision_number)||row.revision_number<1||
+    (row.publication_status!=='published'&&row.publication_status!=='archived'))throw new Error('Could not validate the current collection revision.');
+  const ids=row.activity_ids;
+  if(row.publication_status==='published'?(!validCollectionActivityIds(ids)||!ids.length):ids!==null)throw new Error('Could not validate the current collection checklist.');
+  return {collectionId:row.collection_id,revisionNumber:row.revision_number,publicationStatus:row.publication_status,activityIds:ids as string[]|null};
+}
+
+function parseMemberCollectionAchievement(row:unknown,userId:string):CollectionAchievement {
+  if(!isCollectionRecord(row)||row.user_id!==userId||typeof row.collection_id!=='string'||!row.collection_id||
+    typeof row.revision_number!=='number'||!Number.isSafeInteger(row.revision_number)||row.revision_number<1||
+    typeof row.completed_at!=='string'||!Number.isFinite(Date.parse(row.completed_at))||
+    typeof row.completed_item_count!=='number'||!Number.isSafeInteger(row.completed_item_count)||row.completed_item_count<1||
+    (row.evidence_status!=='recorded'&&row.evidence_status!=='legacy_count_only'))throw new Error('Could not validate your collection achievement history.');
+  const ids=row.completed_activity_ids;
+  if(row.evidence_status==='recorded'?(!validCollectionActivityIds(ids)||ids.length!==row.completed_item_count):(ids!==null||row.revision_number!==1))throw new Error('Could not validate your earned collection evidence.');
+  return {collectionId:row.collection_id,revisionNumber:row.revision_number,completedAt:row.completed_at,completedItemCount:row.completed_item_count,
+    evidenceStatus:row.evidence_status,completedActivityIds:ids as string[]|null};
+}
+
+function sameCollectionActivityOrder(a:readonly string[],b:readonly string[]):boolean {
+  return a.length===b.length&&a.every((id,index)=>id===b[index]);
+}
+
+function currentCollectionAchievement(history:readonly CollectionAchievement[],revision?:CollectionRevision):CollectionAchievement|undefined {
+  return revision?history.find((entry)=>entry.collectionId===revision.collectionId&&entry.revisionNumber===revision.revisionNumber):undefined;
+}
+
+function collectionRevisionCanConfirm(revision:CollectionRevision|undefined,items:Activity[],history:readonly CollectionAchievement[],completedIds:ReadonlySet<string>):boolean {
+  return !!revision&&revision.publicationStatus==='published'&&!!revision.activityIds&&
+    sameCollectionActivityOrder(revision.activityIds,items.map((activity)=>activity.id))&&items.every((activity)=>activity.publicationStatus==='published')&&
+    !currentCollectionAchievement(history,revision)&&collectionProgress(items,completedIds).ready;
+}
+
+async function confirmCurrentCollectionRevision(client:NonNullable<typeof supabase>,revision:CollectionRevision):Promise<void> {
+  if(revision.publicationStatus!=='published'||!revision.activityIds?.length)throw new Error('Review the current published collection before confirming it.');
+  const result=await client.rpc('confirm_collection_revision_completion',{p_collection_id:revision.collectionId,p_revision_number:revision.revisionNumber});
+  if(result.error)throw result.error;
+  const value=result.data;
+  if(!isCollectionRecord(value)||value.success!==true||value.revision_number!==revision.revisionNumber||value.evidence_status!=='recorded'||
+    typeof value.completed_at!=='string'||!Number.isFinite(Date.parse(value.completed_at))||value.completed_item_count!==revision.activityIds.length){
+    throw new Error('Could not verify the collection revision achievement. Refresh to check your status.');
+  }
+}
+
 async function loadCollectionData(client: NonNullable<typeof supabase>, userId:string): Promise<CollectionData> {
   const metadata = 'id,title,description,category,publication_status';
-  const [publishedRows,savedRows] = await Promise.all([
+  const [publishedRows,savedRows,achievementRows] = await Promise.all([
     readCataloguePages<any>((from,to) => client.from('catalogue_collections').select(metadata)
       .eq('publication_status','published').order('created_at',{ascending:false}).order('id').range(from,to)),
     readCataloguePages<any>((from,to) => client.from('user_saved_collections')
       .select('collection_id,completed_at,completed_item_count,catalogue_collections(id,title,description,category,publication_status)')
       .eq('user_id',userId).order('saved_at',{ascending:false}).order('collection_id').range(from,to)),
+    readCataloguePages<unknown>((from,to)=>client.from('user_collection_revision_achievements')
+      .select('user_id,collection_id,revision_number,completed_at,completed_item_count,evidence_status,completed_activity_ids')
+      .eq('user_id',userId).order('collection_id').order('revision_number',{ascending:false}).range(from,to)),
   ]);
   const published = publishedRows.map(collectionFromRow);
+  const publishedById=new Map(published.map((collection)=>[collection.id,collection]));
   const saved:SavedCollection[] = savedRows.map((row) => {
     const related = oneRelated<any>(row.catalogue_collections);
     if (related && related.id !== row.collection_id) throw new Error('A saved collection could not be matched.');
-    // A saved collection may have been archived; retain its title/snapshot.
     const collection:CatalogueCollection = related ? collectionFromRow(related) :
       {id:row.collection_id,title:'Unavailable collection',description:null,category:null,publicationStatus:'unavailable'};
-    return {collection,completedAt:row.completed_at ?? null,completedItemCount:row.completed_item_count ?? null};
+    if((collection.publicationStatus==='published')!==publishedById.has(collection.id))throw new Error('A saved collection changed while loading. Refresh to review it.');
+    return {collection:publishedById.get(collection.id)??collection,completedAt:row.completed_at ?? null,completedItemCount:row.completed_item_count ?? null};
   });
+  const achievements:Record<string,CollectionAchievement[]>={};
+  for(const value of achievementRows){
+    const row=parseMemberCollectionAchievement(value,userId);
+    const history=achievements[row.collectionId]??(achievements[row.collectionId]=[]);
+    if(history.some((entry)=>entry.revisionNumber===row.revisionNumber))throw new Error('Duplicate collection achievement returned. Refresh to check your history.');
+    history.push(row);
+  }
+  for(const history of Object.values(achievements))history.sort((left,right)=>right.revisionNumber-left.revisionNumber);
+  // The old saved row retains the first earned record. Ensure a concurrent
+  // confirmation cannot mix that date/count with a stale history response.
+  for(const record of saved){
+    if(record.completedAt!==null){
+      const first=achievements[record.collection.id]?.find((entry)=>Date.parse(entry.completedAt)===Date.parse(record.completedAt!)&&entry.completedItemCount===record.completedItemCount);
+      if(!first)throw new Error('Your earned collection history changed while loading. Refresh to check it.');
+    }
+  }
+
+  const revisions:Record<string,CollectionRevision>={};
+  const visible=new Map<string,CatalogueCollection>();
+  for(const collection of published)visible.set(collection.id,collection);
+  for(const record of saved)if(record.collection.publicationStatus==='archived')visible.set(record.collection.id,record.collection);
+  const revisionIds=[...visible.keys()];
+  // The RPC exposes only current public versions and caller-owned archived
+  // metadata. The underlying editorial revision table stays private.
+  for(let offset=0;offset<revisionIds.length;offset+=40){
+    const batch=revisionIds.slice(offset,offset+40);
+    const result=await client.rpc('read_member_collection_revisions',{p_collection_ids:batch});
+    if(result.error)throw result.error;
+    if(!Array.isArray(result.data))throw new Error('Could not load collection revisions.');
+    for(const value of result.data){
+      const row=parseMemberCollectionRevision(value);
+      if(!batch.includes(row.collectionId)||revisions[row.collectionId]||visible.get(row.collectionId)?.publicationStatus!==row.publicationStatus)throw new Error('A collection revision changed while loading. Refresh to review it.');
+      revisions[row.collectionId]=row;
+    }
+    if(batch.some((id)=>!revisions[id]))throw new Error('A collection revision is unavailable. Refresh to review it.');
+  }
+  for(const revision of Object.values(revisions)){
+    const history=achievements[revision.collectionId]??[];
+    if(history.some((entry)=>entry.revisionNumber>revision.revisionNumber))throw new Error('Your collection revision changed while loading. Refresh to review it.');
+    const earned=currentCollectionAchievement(history,revision);
+    if(earned?.evidenceStatus==='recorded'&&revision.activityIds&&(!earned.completedActivityIds||!sameCollectionActivityOrder(earned.completedActivityIds,revision.activityIds)))throw new Error('The earned checklist does not match its recorded revision. Refresh to review it.');
+  }
   const items:Record<string,Activity[]> = {};
-  const ids = [...new Set(published.map((collection) => collection.id))];
+  const ids = [...publishedById.keys()];
   for (const id of ids) items[id] = [];
-  // Explicitly restrict to published collection and activity IDs even for admins.
+  // Explicitly restrict to published collections and experiences even for admins.
   for (let offset=0;offset<ids.length;offset+=40) {
+    const batch=ids.slice(offset,offset+40);
     const rows = await readCataloguePages<any>((from,to) => client.from('catalogue_collection_activities')
       .select('collection_id,activity_id,position,activities!inner(id,city_id,title,description,category,estimated_minutes,address,website_url,publication_status,cities(name,country))')
-      .in('collection_id',ids.slice(offset,offset+40)).eq('activities.publication_status','published')
+      .in('collection_id',batch).eq('activities.publication_status','published')
       .order('collection_id').order('position').order('activity_id').range(from,to));
     for (const row of rows) {
       const activity = oneRelated<any>(row.activities);
       const city = oneRelated<any>(activity?.cities);
-      if (!items[row.collection_id] || !activity || activity.id !== row.activity_id || !city
-          || activity.publication_status !== 'published') throw new Error('A collection experience could not be loaded.');
-      if (!items[row.collection_id].some((item) => item.id === activity.id)) {
-        items[row.collection_id].push({id:activity.id,cityId:activity.city_id,title:activity.title,
-          description:activity.description,category:activity.category,estimated_minutes:activity.estimated_minutes,address:activity.address??null,websiteUrl:activity.website_url??null,
-          cityName:city.name,country:city.country,publicationStatus:'published'});
-      }
+      const checklist=items[row.collection_id];
+      if (!batch.includes(row.collection_id)||!checklist||!activity||activity.id!==row.activity_id||!city
+          ||activity.publication_status!=='published'||row.position!==checklist.length+1||checklist.some((item)=>item.id===activity.id))throw new Error('A collection checklist changed while loading. Refresh to review it.');
+      checklist.push({id:activity.id,cityId:activity.city_id,title:activity.title,
+        description:activity.description,category:activity.category,estimated_minutes:activity.estimated_minutes,address:activity.address??null,websiteUrl:activity.website_url??null,
+        cityName:city.name,country:city.country,publicationStatus:'published'});
     }
   }
-  return {userId,published,saved,items};
+  // Race-safe read: the actual checklist must have the exact IDs AND order
+  // recorded by the narrow revision RPC, not merely the same count.
+  for(const id of ids){
+    const revision=revisions[id];
+    if(!revision?.activityIds||!sameCollectionActivityOrder(revision.activityIds,items[id].map((item)=>item.id)))throw new Error('A collection checklist changed while loading. Refresh to review it.');
+  }
+  return {userId,published,saved,items,revisions,achievements};
 }
 
 type PersonalQuest = {id:string;user_id:string;title:string;description:string | null;status:'planned' | 'completed';completed_at:string | null;created_at:string;updated_at:string};
@@ -1407,6 +1511,8 @@ export default function App() {
   const publishedCollections = collectionDataReady && collectionData ? collectionData.published : [];
   const savedCollections = collectionDataReady && collectionData ? collectionData.saved : [];
   const collectionItems = collectionDataReady && collectionData ? collectionData.items : {};
+  const collectionRevisions = collectionDataReady && collectionData ? collectionData.revisions : {};
+  const collectionAchievements = collectionDataReady && collectionData ? collectionData.achievements : {};
   const collectionLoadError = collectionError?.userId === currentUserId ? collectionError?.message || '' : '';
   const collectionActionsDisabled = !collectionDataReady || collectionLoading || !!collectionLoadError || !!collectionPending;
   const savedCollectionMap = new Map(savedCollections.map((record) => [record.collection.id,record]));
@@ -1427,6 +1533,7 @@ export default function App() {
     setNewCommunityPostVisibility('public'); setNewCommunityPostPhoto(null); setCommunityComposerError('');
     setLinkedExperienceDraft(null); setLinkedShareMessage(null);
     setCityIdeasFilter('saved'); setCityActionError(null); setCollapsedIdeasSections({});
+    collectionVersion.current++;collectionPendingRef.current=null;setCollectionPending(null);setCollectionData(null);setCollectionLoading(false);setCollectionError(null);
     setCollectionActionError(null); setSelectedCollectionId(null); setActivityCollectionReturnId(null); setActivityCityReturnId(null);
     setCollectionReturnTab('Explore');
     setQuestEditor(null); setQuestShareDraft(null); setQuestDeleteId(null); setQuestFeedback(null);
@@ -1915,6 +2022,7 @@ export default function App() {
     setActivityCityReturnId(null);setActivityCollectionReturnId(null);
     setCollectionReturnTab(from);
     setCollectionActionError(null);
+    collectionVersion.current++;setCollectionLoading(true);setCollectionRefresh((value)=>value+1);
     setTab('Explore');
     setScreen('collection');
   }
@@ -1946,11 +2054,12 @@ export default function App() {
     const client = supabase;
     const saved = savedCollectionMap.get(collection.id);
     const published = publishedCollections.some((entry) => entry.id === collection.id);
+    const revision=collectionRevisions[collection.id],history=collectionAchievements[collection.id]??[];
     if (action === 'confirm') {
-      if (!saved || saved.completedAt || !published || !savedListReady || listsLoading || listsError
-          || completingActivity || !collectionProgress(collectionItems[collection.id] || [],collectionCompletedIds).ready) return;
+      if(!saved||!published||!revision||!savedListReady||listsLoading||listsError||completingActivity||
+        !collectionRevisionCanConfirm(revision,collectionItems[collection.id]||[],history,collectionCompletedIds))return;
     } else {
-      if (saved?.completedAt || (!saved && !published)) return;
+      if (saved&&(saved.completedAt||history.length>0) || (!saved && !published)) return;
     }
     const operation = {userId,collectionId:collection.id,action};
     collectionPendingRef.current = operation;
@@ -1958,13 +2067,9 @@ export default function App() {
     setCollectionActionError(null);
     try {
       if (action === 'confirm') {
-        // The database, not the local progress bar, decides whether the achievement is valid.
-        const result = await client.rpc('confirm_collection_completion',{p_collection_id:collection.id});
-        if (result.error) throw result.error;
-        const achievement = result.data as {success?:boolean;completed_at?:string;completed_item_count?:number} | null;
-        if (!achievement?.success || !achievement.completed_at || !achievement.completed_item_count || achievement.completed_item_count < 1) {
-          throw new Error('Could not verify the collection achievement. Refresh to check your status.');
-        }
+        // Confirm the exact version the member reviewed, not a possibly newer one.
+        if(!revision)throw new Error('Refresh the collection to review its current revision.');
+        await confirmCurrentCollectionRevision(client,revision);
       } else if (saved) {
         // Never delete an earned achievement, even if a different device confirmed it after loading.
         const result = await client.from('user_saved_collections').delete().eq('user_id',userId)
@@ -1977,12 +2082,13 @@ export default function App() {
         if (result.error) throw result.error;
       }
     } catch (error) {
-      if (currentUserIdRef.current === userId) setCollectionActionError({userId,collectionId:collection.id,
+      if (currentUserIdRef.current === userId&&collectionPendingRef.current===operation) setCollectionActionError({userId,collectionId:collection.id,
         message:error && typeof error === 'object' && 'message' in error && typeof error.message === 'string'
           ? error.message : 'Could not update your collection.'});
     } finally {
-      if (collectionPendingRef.current === operation) {collectionPendingRef.current=null;setCollectionPending(null);}
-      if (currentUserIdRef.current === userId) {
+      const activeOperation=collectionPendingRef.current===operation;
+      if(activeOperation){collectionPendingRef.current=null;setCollectionPending(null);}
+      if(activeOperation&&currentUserIdRef.current===userId){
         collectionVersion.current += 1;
         setCollectionLoading(true);
         setCollectionRefresh((value) => value + 1);
@@ -3744,12 +3850,13 @@ export default function App() {
   function renderCollectionBucket(collection:CatalogueCollection) {
     const record = savedCollectionMap.get(collection.id);
     const saved = !!record;
-    const earned = !!record?.completedAt;
+    const history=collectionAchievements[collection.id]??[];
+    const earned = saved&&(!!record?.completedAt||history.length>0);
     const canSave = publishedCollections.some((item) => item.id === collection.id);
     const pending = collectionPending?.userId === currentUserId && collectionPending?.collectionId === collection.id;
     const disabled = collectionActionsDisabled || earned || (!saved && !canSave);
     return <TouchableOpacity accessibilityRole="button"
-      accessibilityLabel={earned ? collection.title + ' completed; kept in My Ideas' : saved ? 'Remove ' + collection.title + ' from My Ideas' : 'Save ' + collection.title + ' to My Ideas'}
+      accessibilityLabel={earned ? collection.title + ' has earned achievements; kept in My Ideas' : saved ? 'Remove ' + collection.title + ' from My Ideas' : 'Save ' + collection.title + ' to My Ideas'}
       accessibilityState={{selected:saved,disabled,busy:pending}}
       onPress={() => void mutateCollection(collection,'toggle')} disabled={disabled}
       style={[s.bucketButton,saved && s.bucketButtonSaved,disabled && !saved && s.bucketButtonDisabled]}>
@@ -3758,23 +3865,40 @@ export default function App() {
   }
 
   function renderCollectionProgress(collection:CatalogueCollection) {
-    const snapshot = savedCollectionMap.get(collection.id);
+    const revision=collectionRevisions[collection.id],history=collectionAchievements[collection.id]??[];
+    const current=currentCollectionAchievement(history,revision);
+    const prior=history.filter((entry)=>entry.revisionNumber!==revision?.revisionNumber);
     const progress = collectionProgress(collectionItems[collection.id] || [],collectionCompletedIds);
-    const canShowProgress = collection.publicationStatus === 'published'
+    const canShowProgress = collection.publicationStatus === 'published'&&!!revision
       && collectionDataReady && !collectionLoading && !collectionLoadError
       && savedListReady && !listsLoading && !listsError;
     return <View style={s.collectionProgress}>
-      {snapshot?.completedAt && <Text style={s.collectionEarned}>✓ Completed! · {snapshot.completedItemCount} experiences when earned</Text>}
+      {!!current&&<Text style={s.collectionEarned}>{current.evidenceStatus==='legacy_count_only'?'✓ Earlier completion retained':'✓ Revision '+current.revisionNumber+' completed!'} · {current.completedItemCount} experiences when earned</Text>}
+      {prior.length>0&&<Text style={s.collectionEarned}>✓ {prior.length} earlier {prior.length===1?'achievement':'achievements'} retained</Text>}
       {collection.publicationStatus !== 'published' ?
-        <Text style={s.sub}>{collection.publicationStatus === 'archived' ? 'Archived collection' : 'Collection currently unavailable'}</Text> :
+        <Text style={s.sub}>{collection.publicationStatus === 'archived' ? 'Archived collection'+(revision?' · Revision '+revision.revisionNumber:'') : 'Collection currently unavailable'}</Text> :
         !canShowProgress ? <Text style={s.sub}>{collectionLoadError || listsError ? 'Progress unavailable. Try again.' : 'Updating your progress…'}</Text> :
         progress.total === 0 ? <Text style={s.sub}>No published experiences yet.</Text> :
         <>
+          <Text style={s.collectionProgressText}>Current checklist · Revision {revision.revisionNumber}</Text>
           <Text style={s.collectionProgressText}>{progress.done} of {progress.total} experiences completed · {progress.percent}%</Text>
           <View style={s.collectionProgressTrack}>
             <View style={[s.collectionProgressFill,{width:(progress.percent + '%') as `${number}%`}]} />
           </View>
         </>}
+    </View>;
+  }
+
+  function renderCollectionAchievementHistory(collection:CatalogueCollection){
+    const history=collectionAchievements[collection.id]??[];
+    if(!history.length)return null;
+    return <View style={{marginTop:18,gap:9}}>
+      <Text style={s.sectionTitle}>Your collection achievements</Text>
+      {history.map((entry)=><View key={entry.revisionNumber} style={s.collectionCard}>
+        <Text style={s.collectionEarned}>{entry.evidenceStatus==='legacy_count_only'?'✓ Completed before revision tracking':'✓ Revision '+entry.revisionNumber+' completed'}</Text>
+        <Text style={s.sub}>{entry.completedItemCount} {entry.completedItemCount===1?'experience':'experiences'} when earned · {new Date(entry.completedAt).toLocaleDateString()}</Text>
+      </View>)}
+      <Text style={s.sub}>Earned achievements are kept even when the checklist changes.</Text>
     </View>;
   }
 
@@ -3827,9 +3951,10 @@ export default function App() {
         !collectionLoadError && <Text style={s.sub}>This collection is no longer available.</Text>}</>;
     const record = savedCollectionMap.get(collection.id);
     const items = collectionItems[collection.id] || [];
-    const progress = collectionProgress(items,collectionCompletedIds);
-    const readyToConfirm = !!record && !record.completedAt && collection.publicationStatus === 'published'
-      && progress.ready && savedListReady && !listsLoading && !listsError && !completingActivity && !collectionActionsDisabled;
+    const revision=collectionRevisions[collection.id],history=collectionAchievements[collection.id]??[];
+    const canConfirmChecklist=collectionRevisionCanConfirm(revision,items,history,collectionCompletedIds);
+    const readyToConfirm = !!record && canConfirmChecklist && collection.publicationStatus==='published'
+      && savedListReady && !listsLoading && !listsError && !completingActivity && !collectionActionsDisabled;
     return <>
       {back}
       <View style={s.cityHero}>
@@ -3837,18 +3962,21 @@ export default function App() {
         {!!collection.description && <Text style={s.cityDescription}>{collection.description}</Text>}
         <Text style={s.sub}>{record ? 'Saved to My Ideas' : 'Save this collection independently of its experiences.'}</Text>
         {renderCollectionProgress(collection)}
-        {!!record?.completedAt && <Text style={s.sub}>Your earned achievement is retained even if the published collection changes.</Text>}
-        {collection.publicationStatus === 'published' && !record?.completedAt && progress.ready && savedListReady && !listsLoading && !listsError && !collectionLoading && !collectionLoadError &&
-          (record ? <TouchableOpacity accessibilityRole="button" accessibilityState={{disabled:!readyToConfirm}} style={[s.cta,s.saveButton,!readyToConfirm && s.disabled]} onPress={() => void mutateCollection(collection,'confirm')} disabled={!readyToConfirm}>
-            <Text style={s.ctaText}>{collectionPending?.action === 'confirm' ? 'Confirming…' : '✓ Confirm collection completion'}</Text>
-          </TouchableOpacity> : <Text style={s.sub}>Save this collection to confirm your achievement.</Text>)}
+        {collection.publicationStatus==='published'&&canConfirmChecklist&&savedListReady&&!listsLoading&&!listsError&&!collectionLoading&&!collectionLoadError&&
+          (record?<TouchableOpacity accessibilityRole="button" accessibilityState={{disabled:!readyToConfirm}} style={[s.cta,s.saveButton,!readyToConfirm&&s.disabled]} onPress={()=>void mutateCollection(collection,'confirm')} disabled={!readyToConfirm}>
+            <Text style={s.ctaText}>{collectionPending?.action==='confirm'?'Confirming…':'✓ Confirm revision '+revision.revisionNumber+' completion'}</Text>
+          </TouchableOpacity>:<Text style={s.sub}>Save this collection to confirm your achievement.</Text>)}
+        <TouchableOpacity accessibilityRole="button" disabled={collectionLoading||!!collectionPending} style={{alignSelf:'flex-end',paddingVertical:8}} onPress={()=>{collectionVersion.current++;setCollectionActionError(null);setCollectionLoading(true);setCollectionRefresh((value)=>value+1);}}>
+          <Text style={s.seeAll}>{collectionLoading?'Refreshing…':'Refresh checklist'}</Text>
+        </TouchableOpacity>
         {renderCollectionActionError(collection)}
       </View>
       {renderCollectionLoadError()}
       {renderSavedListError()}
+      {renderCollectionAchievementHistory(collection)}
       {collection.publicationStatus === 'published' && <>
         <View style={s.heading}><Text style={s.sectionTitle}>Experiences in this collection</Text></View>
-        {collectionLoading && items.length === 0 ? <ActivityIndicator color="#C96E4F" /> :
+        {collectionLoading ? <ActivityIndicator color="#C96E4F" /> : collectionLoadError ? <Text style={s.sub}>Refresh to review the current checklist.</Text> :
           items.map((activity,index) => <View key={activity.id}>
             <View style={s.activity}>
               <TouchableOpacity accessibilityRole="button" accessibilityLabel={'Open ' + activity.title} style={s.activityDetailLink} onPress={() => openCollectionActivity(activity,collection.id)}>
