@@ -135,7 +135,7 @@ select 'Submission withdrawal, dismissal and approval route metadata',
     'constraints',(select coalesce(jsonb_agg(jsonb_build_object('name',conname,'definition',pg_get_constraintdef(oid),'validated',convalidated) order by conname),'[]'::jsonb)
       from pg_constraint where conrelid='public.catalogue_submissions'::regclass and conname in ('catalogue_submissions_approval_action_check','catalogue_submissions_dismissed_at_check')),
     'review_fingerprint',(select md5(pg_get_functiondef(to_regprocedure('public.review_catalogue_submission(uuid,timestamptz,text,text,uuid,text)')))),
-    'review_body_matches_expected_previous',(select md5(prosrc)='2354d42334024477ff2c6d32ae357fca' from pg_proc where oid=to_regprocedure('public.review_catalogue_submission(uuid,timestamptz,text,text,uuid,text)')),
+    'review_body_matches_expected_previous',(select md5(replace(prosrc,chr(13)||chr(10),chr(10)))='2354d42334024477ff2c6d32ae357fca' from pg_proc where oid=to_regprocedure('public.review_catalogue_submission(uuid,timestamptz,text,text,uuid,text)')),
     'approval_routes_recorded',(select count(*) from public.catalogue_submissions s where to_jsonb(s)->>'approval_action' is not null),
     'dismissed_rows',(select count(*) from public.catalogue_submissions s where to_jsonb(s)->>'dismissed_at' is not null),
     'manage_rpc_present',p.oid is not null,'security_definer',p.prosecdef,'volatile',p.provolatile='v',
