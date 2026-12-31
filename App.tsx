@@ -42,6 +42,15 @@ function cityMembershipFromRows(rows: { city_id: string; cities: CityIdentity | 
   return [...result.values()];
 }
 type Activity = { id: string; cityId: string; title: string; description: string | null; category: string | null; estimated_minutes: number | null; cityName: string; country: string; revealedAt?: string | null; rewardPoints?: number; rewardRevealedAt?: string | null; story?: string | null; photoPath?: string | null; photoUrl?: string | null; rating?: number | null; visitedOn?: string | null; sharedWithFollowers?: boolean; publicationStatus?: 'draft' | 'published' | 'archived'; officialCityList?: boolean };
+type AdminActivityRow={id:string;city_id:string;title:string;description:string|null;category:string|null;
+  estimated_minutes:number|null;publication_status:'draft'|'published'|'archived';
+  verification_status:'unverified'|'verified'|'rejected';is_official_city_list:boolean};
+type AdminCollectionRow={id:string;title:string;publication_status:'draft'|'published'|'archived';verification_status:'unverified'|'verified'|'rejected'};
+type AdminSubmissionRow={id:string;city_id:string;proposed_title:string;submission_type:'suggestion'|'full_submission';status:'pending'|'under_review'|'approved'|'declined'|'withdrawn';created_at:string};
+type AdminDashboard={userId:string;cities:CityIdentity[];activities:AdminActivityRow[];collections:AdminCollectionRow[];submissions:AdminSubmissionRow[]};
+type AdminRole={userId:string;allowed:boolean};
+type AdminView='experiences'|'collections'|'submissions';
+type AdminPublicationFilter='all'|'published'|'draft'|'archived';
 type CatalogueCollection = {
   id: string; title: string; description: string | null; category: string | null;
   publicationStatus: 'draft' | 'published' | 'archived' | 'unavailable';
@@ -87,6 +96,40 @@ async function readCataloguePages<T>(read: (from:number,to:number) => PromiseLik
     result.push(...data);
     if (data.length < pageSize) return result;
   }
+}
+
+async function checkCatalogueAdmin(client:NonNullable<typeof supabase>):Promise<boolean> {
+  const result=await client.rpc('is_catalogue_admin');
+  if(result.error)throw result.error;
+  return result.data===true;
+}
+
+// Independent, read-only admin snapshot. Do not load the queue for ordinary members.
+async function loadAdminDashboard(client:NonNullable<typeof supabase>,userId:string,stillCurrent:()=>boolean):Promise<AdminDashboard|null> {
+  if(!await checkCatalogueAdmin(client)||!stillCurrent())return null;
+  const [cities,activities,collections,submissions]=await Promise.all([
+    readCataloguePages<CityIdentity>((from,to)=>client.from('cities').select('id,name,country,slug').order('name').order('id').range(from,to)),
+    readCataloguePages<AdminActivityRow>((from,to)=>client.from('activities')
+      .select('id,city_id,title,description,category,estimated_minutes,publication_status,verification_status,is_official_city_list')
+      .order('id').range(from,to)),
+    readCataloguePages<AdminCollectionRow>((from,to)=>client.from('catalogue_collections')
+      .select('id,title,publication_status,verification_status').order('title').order('id').range(from,to)),
+    readCataloguePages<AdminSubmissionRow>((from,to)=>client.from('catalogue_submissions')
+      .select('id,city_id,proposed_title,submission_type,status,created_at').order('created_at',{ascending:false}).order('id').range(from,to)),
+  ]);
+  // Recheck before returning private editorial data if the role changed during loading.
+  if(!stillCurrent()||!await checkCatalogueAdmin(client)||!stillCurrent())return null;
+  return {userId,cities,activities,collections,submissions};
+}
+
+function adminCatalogueCounts(data:AdminDashboard) {
+  const activities=data.activities;
+  return {published:activities.filter((row)=>row.publication_status==='published').length,
+    official:activities.filter((row)=>row.publication_status==='published'&&row.is_official_city_list).length,
+    verified:activities.filter((row)=>row.verification_status==='verified').length,
+    draft:activities.filter((row)=>row.publication_status==='draft').length,
+    archived:activities.filter((row)=>row.publication_status==='archived').length,
+    pending:data.submissions.filter((row)=>row.status==='pending'||row.status==='under_review').length};
 }
 
 async function loadCollectionData(client: NonNullable<typeof supabase>, userId:string): Promise<CollectionData> {
@@ -411,6 +454,17 @@ export default function App() {
   const [notifications, setNotifications] = useState<{ id: string; actorId: string; actorName: string; createdAt: string; read: boolean; notificationType: 'new_follower' | 'travel_plan_invitation' | 'community_comment' | 'community_like'; planName: string | null; travelPlanMemberId: string | null; postId: string | null }[]>([]);
   const [notificationScreen, setNotificationScreen] = useState(false);
   const [showAccountMenu, setShowAccountMenu] = useState(false);
+  const [adminRole,setAdminRole]=useState<AdminRole|null>(null);
+  const [adminRoleRefresh,setAdminRoleRefresh]=useState(0);
+  const [adminScreenOwner,setAdminScreenOwner]=useState<string|null>(null);
+  const [adminDashboard,setAdminDashboard]=useState<AdminDashboard|null>(null);
+  const [adminDashboardLoading,setAdminDashboardLoading]=useState(false);
+  const [adminDashboardError,setAdminDashboardError]=useState('');
+  const [adminDashboardRefresh,setAdminDashboardRefresh]=useState(0);
+  const [adminView,setAdminView]=useState<AdminView>('experiences');
+  const [adminFilter,setAdminFilter]=useState<AdminPublicationFilter>('all');
+  const [adminCityFilter,setAdminCityFilter]=useState('');
+  const [adminSearch,setAdminSearch]=useState('');
   const [settingsScreen, setSettingsScreen] = useState(false);
   const [notificationError, setNotificationError] = useState('');
   const [markingAllNotificationsRead, setMarkingAllNotificationsRead] = useState(false);
@@ -537,6 +591,37 @@ export default function App() {
   const currentUserId = session?.user.id ?? null;
   const currentUserIdRef = useRef(currentUserId);
   currentUserIdRef.current = currentUserId;
+  const catalogueAdminAllowed=!!currentUserId&&!!adminRole&&adminRole.userId===currentUserId&&adminRole.allowed===true;
+  const adminScreenActive=!!currentUserId&&adminScreenOwner===currentUserId;
+  useEffect(()=>{
+    setAdminScreenOwner(null);setAdminDashboard(null);setAdminDashboardError('');setAdminDashboardLoading(false);
+    setAdminView('experiences');setAdminFilter('all');setAdminCityFilter('');setAdminSearch('');
+  },[currentUserId]);
+  useEffect(()=>{
+    setAdminRole(null);
+    if(!currentUserId||!supabase)return;
+    const userId=currentUserId,client=supabase;
+    let active=true;
+    checkCatalogueAdmin(client).then((allowed)=>{
+      if(active&&currentUserIdRef.current===userId)setAdminRole({userId,allowed});
+    }).catch(()=>{
+      if(active&&currentUserIdRef.current===userId)setAdminRole({userId,allowed:false});
+    });
+    return()=>{active=false;};
+  },[currentUserId,adminRoleRefresh]);
+  useEffect(()=>{
+    if(!adminScreenActive||!currentUserId||!supabase)return;
+    const userId=currentUserId,client=supabase;let active=true;
+    setAdminDashboard(null);setAdminDashboardLoading(true);setAdminDashboardError('');
+    loadAdminDashboard(client,userId,()=>active&&currentUserIdRef.current===userId).then((data)=>{
+      if(!active||currentUserIdRef.current!==userId)return;
+      if(!data){setAdminRole({userId,allowed:false});setAdminDashboardError('Catalogue administrator access is required.');return;}
+      setAdminRole({userId,allowed:true});setAdminDashboard(data);
+    }).catch((error)=>{
+      if(active&&currentUserIdRef.current===userId)setAdminDashboardError(error&&typeof error==='object'&&'message' in error&&typeof error.message==='string'?error.message:'Could not load the catalogue.');
+    }).finally(()=>{if(active&&currentUserIdRef.current===userId)setAdminDashboardLoading(false);});
+    return()=>{active=false;};
+  },[adminScreenActive,currentUserId,adminDashboardRefresh]);
   const generalCommunityPhoto = newCommunityPostPhoto?.ownerId === currentUserId ? newCommunityPostPhoto?.asset ?? null : null;
   const savedListReady = currentUserId !== null && savedListOwner === currentUserId;
   const savedActivityIds = useMemo(() => new Set(savedListReady ? savedActivities.map((activity) => activity.id) : []), [savedActivities, savedListReady]);
@@ -1589,6 +1674,74 @@ export default function App() {
       </>}
       {!!ideasSectionOrderError && <Text style={s.catalogueError}>{ideasSectionOrderError}</Text>}
     </View>;
+  }
+
+  function openCatalogueAdmin() {
+    if(!catalogueAdminAllowed||!currentUserId)return;
+    setShowAccountMenu(false);setMessagesScreen(false);setNotificationScreen(false);setSettingsScreen(false);
+    setAdminDashboard(null);setAdminDashboardLoading(true);setAdminDashboardError('');
+    setAdminScreenOwner(currentUserId);setAdminDashboardRefresh((value)=>value+1);
+  }
+
+  function renderCatalogueAdmin() {
+    const data=adminDashboard&&adminDashboard.userId===currentUserId?adminDashboard:null;
+    return <View style={s.listPage}>
+      <TouchableOpacity accessibilityRole="button" onPress={()=>{setAdminScreenOwner(null);setAdminDashboard(null);}} style={s.backLink}><Text style={s.backText}>← Back</Text></TouchableOpacity>
+      <View style={s.adminHero}>
+        <Text style={s.tag}>STC ADMINISTRATION</Text>
+        <Text style={s.cityHeroTitle}>Catalogue management</Text>
+        <Text style={s.sub}>Review the official city lists, published catalogue, collections and submission queue.</Text>
+      </View>
+      <TouchableOpacity accessibilityRole="button" style={{alignSelf:'flex-end',paddingVertical:10}} onPress={()=>setAdminDashboardRefresh((value)=>value+1)}
+        disabled={adminDashboardLoading}><Text style={s.seeAll}>{adminDashboardLoading?'Refreshing…':'Refresh catalogue'}</Text></TouchableOpacity>
+      {adminDashboardLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F"/><Text style={s.sub}>Checking administrator access and loading the catalogue…</Text></View> :
+        !!adminDashboardError ? <Text style={s.catalogueError} accessibilityRole="alert">{adminDashboardError}</Text> :
+        data&&catalogueAdminAllowed ? renderAdminDashboard(data) : <Text style={s.sub}>Catalogue administrator access is required.</Text>}
+    </View>;
+  }
+
+  function renderAdminDashboard(data:AdminDashboard) {
+    const counts=adminCatalogueCounts(data);
+    const cityMap=new Map(data.cities.map((city)=>[city.id,city]));
+    const cityLabel=(id:string)=>{const city=cityMap.get(id);return city?`${city.name} · ${city.country}`:'Unknown city';};
+    const matches=(value:string)=>value.toLowerCase().includes(adminSearch.trim().toLowerCase());
+    const activities=data.activities.filter((row)=>(!adminCityFilter||row.city_id===adminCityFilter)&&(adminFilter==='all'||row.publication_status===adminFilter)&&matches(row.title+' '+cityLabel(row.city_id)))
+      .sort((a,b)=>cityLabel(a.city_id).localeCompare(cityLabel(b.city_id))||a.title.localeCompare(b.title));
+    const collections=data.collections.filter((row)=>(adminFilter==='all'||row.publication_status===adminFilter)&&matches(row.title));
+    const submissions=data.submissions.filter((row)=>(!adminCityFilter||row.city_id===adminCityFilter)&&matches(row.proposed_title+' '+cityLabel(row.city_id)));
+    return <>
+      <View style={s.adminStats}>
+        {([['Published',counts.published],['Official city items',counts.official],['Verified',counts.verified],['Drafts',counts.draft],['Archived',counts.archived],['Awaiting review',counts.pending]] as [string,number][]).map(([label,count])=>
+          <View key={label} style={s.adminStat}><Text style={s.adminStatNumber}>{count}</Text><Text style={s.sub}>{label}</Text></View>)}
+      </View>
+      <View style={s.myListChipRow}>
+        {([['experiences',`Experiences (${data.activities.length})`],['collections',`Collections (${data.collections.length})`],['submissions',`Submissions (${data.submissions.length})`]] as [AdminView,string][]).map(([view,label])=>
+          <TouchableOpacity key={view} accessibilityRole="button" accessibilityState={{selected:adminView===view}} style={[s.myListChip,adminView===view&&s.myListChipActive]}
+            onPress={()=>{setAdminView(view);setAdminFilter('all');setAdminCityFilter('');setAdminSearch('');}}><Text style={[s.myListChipText,adminView===view&&s.myListChipTextActive]}>{label}</Text></TouchableOpacity>)}
+      </View>
+      <TextInput style={[s.input,{marginTop:12}]} value={adminSearch} onChangeText={setAdminSearch} placeholder={adminView==='collections'?'Search collections':'Search by title or city'} accessibilityLabel="Search catalogue"/>
+      {adminView!=='collections' && <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{gap:7,paddingVertical:10}}>
+        {[{id:'',name:'All cities'},...data.cities].map((city)=><TouchableOpacity key={city.id||'all'} accessibilityRole="button" accessibilityState={{selected:adminCityFilter===city.id}} style={[s.myListChip,adminCityFilter===city.id&&s.myListChipActive]}
+          onPress={()=>setAdminCityFilter(city.id)}><Text style={[s.myListChipText,adminCityFilter===city.id&&s.myListChipTextActive]}>{city.name}</Text></TouchableOpacity>)}
+      </ScrollView>}
+      {adminView!=='submissions' && <View style={[s.myListChipRow,{marginVertical:10}]}>
+        {(['all','published','draft','archived'] as const).map((status)=><TouchableOpacity key={status} accessibilityRole="button" accessibilityState={{selected:adminFilter===status}}
+          onPress={()=>setAdminFilter(status)} style={[s.myListChip,adminFilter===status&&s.myListChipActive]}><Text style={[s.myListChipText,adminFilter===status&&s.myListChipTextActive]}>{status==='all'?'All statuses':status[0].toUpperCase()+status.slice(1)}</Text></TouchableOpacity>)}
+      </View>}
+      <Text style={s.sub}>Read-only review · Editing and approval tools will follow.</Text>
+      {adminView==='experiences' ? (activities.length===0?<Text style={s.sub}>No matching experiences.</Text>:activities.map((row)=><View key={row.id} style={s.adminRecord}>
+        <Text style={s.activityTitle}>{row.title}</Text><Text style={s.sub}>{cityLabel(row.city_id)}</Text>
+        <View style={s.myListChipRow}><Text style={s.adminStatus}>{row.publication_status.toUpperCase()}</Text><Text style={s.adminStatus}>{row.verification_status.toUpperCase()}</Text>
+          <Text style={s.adminStatus}>{row.is_official_city_list?'OFFICIAL CITY LIST':'OUTSIDE OFFICIAL LIST'}</Text></View>
+        {!!row.description&&<Text style={s.sub}>{row.description}</Text>}
+      </View>)) : adminView==='collections' ? (collections.length===0?<Text style={s.sub}>No matching collections.</Text>:collections.map((row)=><View key={row.id} style={s.adminRecord}>
+        <Text style={s.activityTitle}>{row.title}</Text><Text style={s.sub}>{row.publication_status.toUpperCase()} · {row.verification_status.toUpperCase()}</Text>
+      </View>)) : (submissions.length===0?<View style={s.adminRecord}><Text style={s.activityTitle}>No matching submissions</Text><Text style={s.sub}>New member suggestions will appear here when submission tools are introduced.</Text></View>:
+        submissions.map((row)=><View key={row.id} style={s.adminRecord}>
+          <Text style={s.activityTitle}>{row.proposed_title}</Text><Text style={s.sub}>{cityLabel(row.city_id)}</Text>
+          <Text style={s.adminStatus}>{row.status.replace('_',' ').toUpperCase()} · {row.submission_type.replace('_',' ').toUpperCase()}</Text>
+        </View>))}
+    </>;
   }
 
   function renderMyIdeasSections() {
@@ -3619,17 +3772,17 @@ export default function App() {
             <Text style={s.kicker}>YOUR NEXT STORY STARTS HERE</Text>
           </View>
           <View style={{flexDirection:'row',alignItems:'center',gap:12}}>
-            <TouchableOpacity style={s.notificationBell} onPress={() => { setMessagesScreen(true); setActiveConversation(null); loadConversations(); }}>
+            <TouchableOpacity style={s.notificationBell} onPress={() => { setAdminScreenOwner(null); setMessagesScreen(true); setActiveConversation(null); loadConversations(); }}>
               <Text style={s.notificationBellText}>✉</Text>
               {conversations.some((item)=>item.unread>0) && <View style={s.notificationDot} />}
             </TouchableOpacity>
-            <TouchableOpacity style={s.notificationBell} onPress={() => setNotificationScreen(true)}>
+            <TouchableOpacity style={s.notificationBell} onPress={() => {setAdminScreenOwner(null);setNotificationScreen(true);}}>
               <Text style={s.notificationBellText}>🔔</Text>
               {notifications.some((n) => !n.read) && <View style={s.notificationDot} />}
             </TouchableOpacity>
             <TouchableOpacity
               style={s.headerProfileButton}
-              onPress={() => setShowAccountMenu((current) => !current)}
+              onPress={() => {if(!showAccountMenu)setAdminRoleRefresh((value)=>value+1);setShowAccountMenu((current)=>!current);}}
               accessibilityRole="button"
               accessibilityLabel={`Open account menu for ${profileUsername ? '@' + profileUsername : profileName}`}
             >
@@ -3646,14 +3799,15 @@ export default function App() {
           <TouchableOpacity activeOpacity={1} onPress={() => setShowAccountMenu(false)} style={{position:'absolute',top:0,left:0,right:0,bottom:0,zIndex:10}} />
           <View style={{position:'absolute',top:76,right:20,width:190,backgroundColor:'#FFF',borderRadius:15,padding:8,zIndex:11,borderWidth:1,borderColor:'#EAE6DE',shadowColor:'#000',shadowOpacity:0.12,shadowRadius:12,elevation:8}}>
             <Text style={{fontSize:9,fontWeight:'900',letterSpacing:1,color:'#898C85',paddingHorizontal:10,paddingTop:8,paddingBottom:7}}>YOUR ACCOUNT</Text>
-            <TouchableOpacity onPress={() => { setShowAccountMenu(false); setMessagesScreen(false); setNotificationScreen(false); setSettingsScreen(false); setViewedProfileId(null); setViewedProfile(null); setScreen('home'); setTab('Profile'); }} style={{padding:11,borderRadius:9}}><Text style={{fontSize:12,fontWeight:'800',color:'#263B35'}}>Profile</Text></TouchableOpacity>
-            <TouchableOpacity onPress={() => { setShowAccountMenu(false); setMessagesScreen(false); setNotificationScreen(false); setSettingsScreen(true); }} style={{padding:11,borderRadius:9}}><Text style={{fontSize:12,fontWeight:'800',color:'#263B35'}}>Settings</Text></TouchableOpacity>
+            <TouchableOpacity onPress={() => { setShowAccountMenu(false); setAdminScreenOwner(null); setMessagesScreen(false); setNotificationScreen(false); setSettingsScreen(false); setViewedProfileId(null); setViewedProfile(null); setScreen('home'); setTab('Profile'); }} style={{padding:11,borderRadius:9}}><Text style={{fontSize:12,fontWeight:'800',color:'#263B35'}}>Profile</Text></TouchableOpacity>
+            <TouchableOpacity onPress={() => { setShowAccountMenu(false); setAdminScreenOwner(null); setMessagesScreen(false); setNotificationScreen(false); setSettingsScreen(true); }} style={{padding:11,borderRadius:9}}><Text style={{fontSize:12,fontWeight:'800',color:'#263B35'}}>Settings</Text></TouchableOpacity>
+            {catalogueAdminAllowed && <TouchableOpacity accessibilityRole="button" onPress={openCatalogueAdmin} style={{padding:11,borderRadius:9,backgroundColor:'#EDF3EE'}}><Text style={{fontSize:12,fontWeight:'800',color:'#263B35'}}>Catalogue admin</Text></TouchableOpacity>}
             <View style={{height:1,backgroundColor:'#F0EDE7',marginVertical:4}} />
-            <TouchableOpacity onPress={() => { setShowAccountMenu(false); void signOut(); }} style={{padding:11,borderRadius:9}}><Text style={{fontSize:12,fontWeight:'800',color:'#A45F48'}}>Sign out</Text></TouchableOpacity>
+            <TouchableOpacity onPress={() => { setShowAccountMenu(false); setAdminScreenOwner(null); void signOut(); }} style={{padding:11,borderRadius:9}}><Text style={{fontSize:12,fontWeight:'800',color:'#A45F48'}}>Sign out</Text></TouchableOpacity>
           </View>
         </>}
         <ScrollView contentContainerStyle={s.content} showsVerticalScrollIndicator={false}>
-          {settingsScreen ? <View style={s.listPage}>
+          {adminScreenActive ? renderCatalogueAdmin() : settingsScreen ? <View style={s.listPage}>
             <TouchableOpacity onPress={() => setSettingsScreen(false)} style={s.backLink}><Text style={s.backText}>← Back</Text></TouchableOpacity>
             <Text style={s.sectionTitle}>Settings</Text>
             <Text style={s.sub}>Manage your Scratch the City account.</Text>
@@ -4728,7 +4882,7 @@ export default function App() {
         </View>}
         <View style={s.tabs}>
           {([['Explore','⌕'],['My Lists','♡'],['Community','◎'],['Profile','◯']] as [Tab,string][]).map(([name,icon]) =>
-            <TouchableOpacity key={name} style={s.tab} onPress={() => { if (name === 'Profile') { setMessagesScreen(false); setActiveConversation(null); setDirectMessages([]); setNotificationScreen(false); setViewedProfileId(null); setViewedProfile(null); setViewedProfileMemories([]); setConnectionListType(null); setScreen('home'); } setTab(name); }}>
+            <TouchableOpacity key={name} style={s.tab} onPress={() => { setAdminScreenOwner(null); if (name === 'Profile') { setMessagesScreen(false); setActiveConversation(null); setDirectMessages([]); setNotificationScreen(false); setViewedProfileId(null); setViewedProfile(null); setViewedProfileMemories([]); setConnectionListType(null); setScreen('home'); } setTab(name); }}>
               <Text style={[s.tabIcon, tab === name && s.active]}>{icon}</Text>
               <Text style={[s.tabLabel, tab === name && s.active]}>{name}</Text>
             </TouchableOpacity>
@@ -4740,6 +4894,12 @@ export default function App() {
 }
 
 const s = StyleSheet.create({
+  adminHero:{backgroundColor:'#E6EFE8',borderRadius:18,padding:18,gap:8},
+  adminStats:{flexDirection:'row',flexWrap:'wrap',gap:9,marginBottom:15},
+  adminStat:{flexGrow:1,minWidth:100,backgroundColor:'#FFF',borderRadius:12,borderWidth:1,borderColor:'#EEEAE3',padding:12},
+  adminStatNumber:{fontSize:22,fontWeight:'800',color:'#174B65'},
+  adminRecord:{backgroundColor:'#FFF',borderRadius:14,borderWidth:1,borderColor:'#EEEAE3',padding:13,marginTop:10,gap:6},
+  adminStatus:{color:'#42584D',backgroundColor:'#E6EFE8',borderRadius:8,paddingHorizontal:8,paddingVertical:5,fontSize:9,fontWeight:'800'},
   questCard:{borderTopWidth:1,borderTopColor:'#EAE5DB',paddingVertical:14,gap:7},
   questHeader:{flexDirection:'row',alignItems:'center',gap:12},
   questIcon:{width:40,height:40,borderRadius:20,backgroundColor:'#E9F0E8',alignItems:'center',justifyContent:'center'},
