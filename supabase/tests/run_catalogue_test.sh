@@ -57,6 +57,9 @@ PUBLIC_REVIEWS_CHECK="$ROOT/supabase/checks/experience_public_reviews_read_only.
 PROPOSAL_MIGRATION="$ROOT/supabase/migrations/202612310026_structured_experience_proposals.sql"
 PROPOSAL_TESTS="$ROOT/supabase/tests/structured_experience_proposals_regression.sql"
 PROPOSAL_CHECK="$ROOT/supabase/checks/structured_experience_proposals_read_only.sql"
+SUBMISSION_LIFECYCLE_CHECK="$ROOT/supabase/checks/catalogue_submission_lifecycle_read_only.sql"
+SUBMISSION_LIFECYCLE_MIGRATION="$ROOT/supabase/migrations/202612310027_catalogue_submission_lifecycle.sql"
+SUBMISSION_LIFECYCLE_TESTS="$ROOT/supabase/tests/catalogue_submission_lifecycle_regression.sql"
 DB="stc_catalogue_fixture"
 
 if ! command -v docker >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; then
@@ -64,7 +67,7 @@ if ! command -v docker >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; then
   echo "Do not substitute your main Supabase database."
   exit 1
 fi
-for file in "$FIXTURE" "$REWARDS" "$UNDO" "$RETURN" "$MIGRATION" "$TESTS" "$DRAFT" "$PUBLISH" "$CITY_MIGRATION" "$CITY_TESTS" "$ADMIN_BOOTSTRAP" "$DRAFT_EDITOR_TESTS" "$EDITORIAL_MIGRATION" "$EDITORIAL_TESTS" "$SUBMISSION_MIGRATION" "$SUBMISSION_TESTS" "$SUBMISSION_PREFLIGHT" "$NOTIFICATION_FIXTURE" "$NOTIFICATION_MIGRATION" "$NOTIFICATION_TESTS" "$PUBLISHED_EDIT_MIGRATION" "$PUBLISHED_EDIT_TESTS" "$PUBLISHED_EDIT_CHECK" "$LIFECYCLE_MIGRATION" "$LIFECYCLE_TESTS" "$LIFECYCLE_CHECK" "$COLLECTION_DRAFT_MIGRATION" "$COLLECTION_DRAFT_TESTS" "$COLLECTION_DRAFT_CHECK" "$COLLECTION_EDITORIAL_MIGRATION" "$COLLECTION_EDITORIAL_TESTS" "$COLLECTION_EDITORIAL_CHECK" "$COLLECTION_MANAGEMENT_MIGRATION" "$COLLECTION_MANAGEMENT_TESTS" "$COLLECTION_MANAGEMENT_CHECK" "$COLLECTION_REVISION_MIGRATION" "$COLLECTION_REVISION_TESTS" "$COLLECTION_REVISION_CHECK" "$COLLECTION_REVISION_POST" "$COLLECTION_MEMBER_REVISION_MIGRATION" "$COLLECTION_MEMBER_REVISION_TESTS" "$COLLECTION_MEMBER_REVISION_CHECK" "$COLLECTION_REVISION_EDITOR_MIGRATION" "$COLLECTION_REVISION_EDITOR_TESTS" "$COLLECTION_REVISION_EDITOR_CHECK" "$PUBLIC_RATINGS_MIGRATION" "$PUBLIC_RATINGS_TESTS" "$PUBLIC_RATINGS_CHECK" "$PUBLIC_REVIEWS_MIGRATION" "$PUBLIC_REVIEWS_TESTS" "$PUBLIC_REVIEWS_CHECK" "$PROPOSAL_MIGRATION" "$PROPOSAL_TESTS" "$PROPOSAL_CHECK"; do
+for file in "$FIXTURE" "$REWARDS" "$UNDO" "$RETURN" "$MIGRATION" "$TESTS" "$DRAFT" "$PUBLISH" "$CITY_MIGRATION" "$CITY_TESTS" "$ADMIN_BOOTSTRAP" "$DRAFT_EDITOR_TESTS" "$EDITORIAL_MIGRATION" "$EDITORIAL_TESTS" "$SUBMISSION_MIGRATION" "$SUBMISSION_TESTS" "$SUBMISSION_PREFLIGHT" "$NOTIFICATION_FIXTURE" "$NOTIFICATION_MIGRATION" "$NOTIFICATION_TESTS" "$PUBLISHED_EDIT_MIGRATION" "$PUBLISHED_EDIT_TESTS" "$PUBLISHED_EDIT_CHECK" "$LIFECYCLE_MIGRATION" "$LIFECYCLE_TESTS" "$LIFECYCLE_CHECK" "$COLLECTION_DRAFT_MIGRATION" "$COLLECTION_DRAFT_TESTS" "$COLLECTION_DRAFT_CHECK" "$COLLECTION_EDITORIAL_MIGRATION" "$COLLECTION_EDITORIAL_TESTS" "$COLLECTION_EDITORIAL_CHECK" "$COLLECTION_MANAGEMENT_MIGRATION" "$COLLECTION_MANAGEMENT_TESTS" "$COLLECTION_MANAGEMENT_CHECK" "$COLLECTION_REVISION_MIGRATION" "$COLLECTION_REVISION_TESTS" "$COLLECTION_REVISION_CHECK" "$COLLECTION_REVISION_POST" "$COLLECTION_MEMBER_REVISION_MIGRATION" "$COLLECTION_MEMBER_REVISION_TESTS" "$COLLECTION_MEMBER_REVISION_CHECK" "$COLLECTION_REVISION_EDITOR_MIGRATION" "$COLLECTION_REVISION_EDITOR_TESTS" "$COLLECTION_REVISION_EDITOR_CHECK" "$PUBLIC_RATINGS_MIGRATION" "$PUBLIC_RATINGS_TESTS" "$PUBLIC_RATINGS_CHECK" "$PUBLIC_REVIEWS_MIGRATION" "$PUBLIC_REVIEWS_TESTS" "$PUBLIC_REVIEWS_CHECK" "$PROPOSAL_MIGRATION" "$PROPOSAL_TESTS" "$PROPOSAL_CHECK" "$SUBMISSION_LIFECYCLE_CHECK" "$SUBMISSION_LIFECYCLE_MIGRATION" "$SUBMISSION_LIFECYCLE_TESTS"; do
   if [[ ! -f "$file" ]]; then
     echo "Missing test input: $file"
     exit 1
@@ -768,5 +771,29 @@ if [[ "$(printf '%s\n' "$BEFORE_PROPOSALS" | grep -v '^Structured proposal RPC m
   exit 1
 fi
 run_sql "$PROPOSAL_TESTS"
+echo "Applying submission withdrawal and explicit approval routes in the disposable database..."
+submission_lifecycle_snapshot() {
+  docker exec -i "$CID" psql -X -Atq -v ON_ERROR_STOP=1 -U postgres -d "$DB" < "$SUBMISSION_LIFECYCLE_CHECK"
+}
+BEFORE_SUBMISSION_LIFECYCLE="$(submission_lifecycle_snapshot)"
+printf '%s\n' "$BEFORE_SUBMISSION_LIFECYCLE"
+run_sql "$SUBMISSION_LIFECYCLE_MIGRATION"
+AFTER_SUBMISSION_LIFECYCLE="$(submission_lifecycle_snapshot)"
+printf '%s\n' "$AFTER_SUBMISSION_LIFECYCLE"
+if [[ "$(printf '%s\n' "$BEFORE_SUBMISSION_LIFECYCLE" | grep -v '^Submission withdrawal, dismissal and approval route metadata|')" != \
+      "$(printf '%s\n' "$AFTER_SUBMISSION_LIFECYCLE" | grep -v '^Submission withdrawal, dismissal and approval route metadata|')" ]]; then
+  echo "FAIL: submission lifecycle migration changed existing row values or protected permissions." >&2
+  exit 1
+fi
+run_inline <<'SQL'
+do $check$
+begin
+  if exists(select 1 from public.catalogue_submissions where approval_action is not null or dismissed_at is not null) then
+    raise exception 'FAIL: submission lifecycle migration invented a legacy approval route or dismissal';
+  end if;
+end;
+$check$;
+SQL
+run_sql "$SUBMISSION_LIFECYCLE_TESTS"
 echo "PASS: disposable catalogue migration test completed."
 echo "No main database connection was made."
