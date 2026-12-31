@@ -13,6 +13,7 @@ DRAFT="$ROOT/supabase/maintenance/create_first_collection_draft.sql"
 PUBLISH="$ROOT/supabase/maintenance/publish_first_collection.sql"
 CITY_MIGRATION="$ROOT/supabase/migrations/202612300012_official_city_completion.sql"
 CITY_TESTS="$ROOT/supabase/tests/official_city_completion_regression.sql"
+ADMIN_BOOTSTRAP="$ROOT/supabase/maintenance/bootstrap_first_catalogue_admin.sql"
 DB="stc_catalogue_fixture"
 
 if ! command -v docker >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; then
@@ -20,7 +21,7 @@ if ! command -v docker >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; then
   echo "Do not substitute your main Supabase database."
   exit 1
 fi
-for file in "$FIXTURE" "$REWARDS" "$UNDO" "$RETURN" "$MIGRATION" "$TESTS" "$DRAFT" "$PUBLISH" "$CITY_MIGRATION" "$CITY_TESTS"; do
+for file in "$FIXTURE" "$REWARDS" "$UNDO" "$RETURN" "$MIGRATION" "$TESTS" "$DRAFT" "$PUBLISH" "$CITY_MIGRATION" "$CITY_TESTS" "$ADMIN_BOOTSTRAP"; do
   if [[ ! -f "$file" ]]; then
     echo "Missing test input: $file"
     exit 1
@@ -348,5 +349,100 @@ if [[ "$(application_counts)" != "$BEFORE_CITY_COUNTS" ]]; then
   exit 1
 fi
 run_sql "$CITY_TESTS"
+echo "Checking the owner-only first administrator bootstrap in the disposable fixture..."
+run_inline <<'SQL'
+-- TEST ONLY: previous regressions seeded an administrator. Clear the synthetic
+-- role table after those tests to model the live unassigned foundation.
+delete from public.catalogue_admins;
+alter table public.profiles add column username text;
+update public.profiles set username=case id
+  when '00000000-0000-4000-8000-000000000001' then 'fixture-founder'
+  when '00000000-0000-4000-8000-000000000002' then 'fixture-member'
+  else 'fixture-editor' end;
+SQL
+run_admin_bootstrap() {
+  local account_id="$1" username="$2"
+  sed -e "s/v_target_user_id uuid := null;/v_target_user_id uuid := '$account_id';/" \
+      -e "s/v_expected_username text := '';/v_expected_username text := '$username';/" "$ADMIN_BOOTSTRAP" | run_inline
+}
+expect_admin_bootstrap_failure() {
+  local expected="$1"
+  shift
+  local output
+  if output="$("$@" 2>&1)"; then
+    echo "FAIL: administrator bootstrap unexpectedly succeeded." >&2
+    exit 1
+  fi
+  if [[ "$output" != *"$expected"* ]]; then
+    printf '%s\n' "$output" >&2
+    echo "FAIL: unexpected administrator bootstrap error." >&2
+    exit 1
+  fi
+  echo "PASS: administrator bootstrap refused $expected"
+}
+expect_admin_bootstrap_failure "Choose the intended first administrator" run_sql "$ADMIN_BOOTSTRAP"
+expect_admin_bootstrap_failure "The account ID and exact username do not match" run_admin_bootstrap "00000000-0000-4000-8000-000000000001" "fixture-member"
+run_inline <<'SQL'
+do $
+begin
+  if exists(select 1 from public.catalogue_admins) then
+    raise exception 'FAIL: invalid bootstrap created a role';
+  end if;
+end;
+$;
+SQL
+BEFORE_ADMIN_COUNTS="$(application_counts)"
+run_admin_bootstrap "00000000-0000-4000-8000-000000000001" "fixture-founder"
+expect_admin_bootstrap_failure "An administrator already exists" run_admin_bootstrap "00000000-0000-4000-8000-000000000002" "fixture-member"
+if [[ "$(application_counts)" != "$BEFORE_ADMIN_COUNTS" ]]; then
+  echo "FAIL: administrator bootstrap changed pre-existing application counts." >&2
+  exit 1
+fi
+run_inline <<'SQL'
+do $
+begin
+  if (select count(*) from public.catalogue_admins)<>1
+    or not exists(select 1 from public.catalogue_admins where user_id='00000000-0000-4000-8000-000000000001' and created_by is null)
+    then raise exception 'FAIL: wrong first administrator'; end if;
+end;
+$;
+set role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000002',false);
+do $
+begin
+  if public.is_catalogue_admin() or exists(select 1 from public.catalogue_admins) then
+    raise exception 'FAIL: ordinary member has administrator access';
+  end if;
+  begin
+    insert into public.catalogue_admins(user_id) values(auth.uid());
+    raise exception 'FAIL: ordinary member self-granted administrator';
+  exception when insufficient_privilege then null;
+  end;
+end;
+$;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',false);
+do $
+begin
+  if not public.is_catalogue_admin() or (select count(*) from public.catalogue_admins)<>1 then
+    raise exception 'FAIL: approved account lacks administrator access';
+  end if;
+  begin
+    insert into public.catalogue_admins(user_id) values('00000000-0000-4000-8000-000000000003');
+    raise exception 'FAIL: administrator could directly grant another account';
+  exception when insufficient_privilege then null;
+  end;
+end;
+$;
+reset role;
+set role anon;
+select set_config('request.jwt.claim.sub','',false);
+do $
+begin
+  if public.is_catalogue_admin() then raise exception 'FAIL: anonymous administrator access'; end if;
+end;
+$;
+reset role;
+SQL
+echo "PASS: guarded first administrator setup and account authorization"
 echo "PASS: disposable catalogue migration test completed."
 echo "No main database connection was made."
