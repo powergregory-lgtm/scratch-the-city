@@ -500,13 +500,23 @@ echo "Applying published catalogue corrections in the disposable database..."
 BEFORE_EDIT_COUNTS="$(application_counts)"
 BEFORE_EDIT_ROWS="$(notification_snapshot)"
 published_edit_fingerprint() {
-  docker exec -i "$CID" psql -X -Atq -v ON_ERROR_STOP=1 -U postgres -d "$DB" < "$PUBLISHED_EDIT_CHECK" | grep '^Exact aggregate fingerprints|'
+  local output fingerprint
+  output="$(docker exec -i "$CID" psql -X -Atq -v ON_ERROR_STOP=1 -U postgres -d "$DB" < "$PUBLISHED_EDIT_CHECK")" || {
+    echo "FAIL: published correction read-only snapshot query failed." >&2
+    return 1
+  }
+  fingerprint="$(printf '%s\n' "$output" | grep -F 'Exact aggregate fingerprints (unchanged across migration)|')" || {
+    echo "FAIL: published correction fingerprint row not found." >&2
+    return 1
+  }
+  printf '%s\n' "$fingerprint"
 }
 BEFORE_EDIT_FINGERPRINT="$(published_edit_fingerprint)"
 run_sql "$PUBLISHED_EDIT_MIGRATION"
+AFTER_EDIT_FINGERPRINT="$(published_edit_fingerprint)"
 if [[ "$(application_counts)" != "$BEFORE_EDIT_COUNTS" ||
       "$(notification_snapshot)" != "$BEFORE_EDIT_ROWS" ||
-      "$(published_edit_fingerprint)" != "$BEFORE_EDIT_FINGERPRINT" ]]; then
+      "$AFTER_EDIT_FINGERPRINT" != "$BEFORE_EDIT_FINGERPRINT" ]]; then
   echo "FAIL: published corrections migration modified existing application data." >&2
   exit 1
 fi
