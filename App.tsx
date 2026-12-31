@@ -3,6 +3,7 @@ import { ActivityIndicator, Alert, Animated, Image, KeyboardAvoidingView, PanRes
 import * as ImagePicker from 'expo-image-picker';
 import type { Session } from '@supabase/supabase-js';
 import { supabase } from './lib/supabase';
+import { ExperienceReviews, ReviewModerationQueue } from './components/ExperienceReviews';
 
 type Tab = 'Explore' | 'My Lists' | 'Community' | 'Profile';
 type Explorer = { id: string; username: string | null; display_name: string | null; bio: string | null; avatar_path: string | null; followers: number; following: boolean; avatarUrl?: string | null };
@@ -199,7 +200,7 @@ const submissionReviewDescriptions:Record<SubmissionReviewAction,string>={
 };
 type AdminDashboard={userId:string;cities:CityIdentity[];activities:AdminActivityRow[];collections:AdminCollectionRow[];collectionLinks:AdminCollectionLink[];submissions:AdminSubmissionRow[]};
 type AdminRole={userId:string;allowed:boolean};
-type AdminView='experiences'|'collections'|'submissions';
+type AdminView='experiences'|'collections'|'submissions'|'reviews';
 type AdminPublicationFilter='all'|'published'|'draft'|'archived';
 type CatalogueCollection = {
   id: string; title: string; description: string | null; category: string | null;
@@ -3969,10 +3970,11 @@ export default function App() {
           <View key={label} style={s.adminStat}><Text style={s.adminStatNumber}>{count}</Text><Text style={s.sub}>{label}</Text></View>)}
       </View>
       <View style={s.myListChipRow}>
-        {([['experiences',`Experiences (${data.activities.length})`],['collections',`Collections (${data.collections.length})`],['submissions',`Submissions (${data.submissions.length})`]] as [AdminView,string][]).map(([view,label])=>
+        {([['experiences',`Experiences (${data.activities.length})`],['collections',`Collections (${data.collections.length})`],['submissions',`Submissions (${data.submissions.length})`],['reviews','Review moderation']] as [AdminView,string][]).map(([view,label])=>
           <TouchableOpacity key={view} accessibilityRole="button" disabled={!!adminDraftPending} accessibilityState={{selected:adminView===view,disabled:!!adminDraftPending}} style={[s.myListChip,adminView===view&&s.myListChipActive,!!adminDraftPending&&s.disabled]}
             onPress={()=>{setAdminView(view);setAdminFilter('all');setAdminCityFilter('');setAdminSearch('');setAdminSubmissionFilter('all');setAdminDraftFeedback('');setAdminCollectionDraftError('');setAdminCollectionEditorialError('');setAdminCollectionManagementError('');setAdminCollectionRevisionError('');}}><Text style={[s.myListChipText,adminView===view&&s.myListChipTextActive]}>{label}</Text></TouchableOpacity>)}
       </View>
+      {adminView==='reviews'?<ReviewModerationQueue key={data.userId} userId={data.userId} activities={data.activities.map(row=>({id:row.id,title:row.title}))}/>:<>
       <TextInput style={[s.input,{marginTop:12}]} value={adminSearch} onChangeText={setAdminSearch} placeholder={adminView==='collections'?'Search collections':'Search by title or city'} accessibilityLabel="Search catalogue"/>
       {adminView!=='collections' && <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{gap:7,paddingVertical:10}}>
         {[{id:'',name:'All cities'},...data.cities].map((city)=><TouchableOpacity key={city.id||'all'} accessibilityRole="button" accessibilityState={{selected:adminCityFilter===city.id}} style={[s.myListChip,adminCityFilter===city.id&&s.myListChipActive]}
@@ -4043,6 +4045,7 @@ export default function App() {
               <TouchableOpacity accessibilityRole="button" disabled={!!adminDraftPending} style={[s.questButton,!!adminDraftPending&&s.disabled]} onPress={()=>openSubmissionReview(row)}><Text style={s.questButtonText}>Review submission →</Text></TouchableOpacity>)}
           </View>;
         }))}
+      </>}
     </>;
   }
 
@@ -4445,7 +4448,7 @@ export default function App() {
       await writePublicExperienceRating(supabase,scope,rating,stillCurrent);
       if(stillCurrent()){
         setPublicRatingDraft(null);
-        setPublicRatingNotice({...scope,error:false,message:rating===null?'Your public rating was withdrawn.':'Your public rating was saved.'});
+        setPublicRatingNotice({...scope,error:false,message:rating===null?'Your public rating and any written review were withdrawn.':'Your public rating was saved.'});
       }
     }catch{
       if(stillCurrent())setPublicRatingNotice({...scope,error:true,message:'Your public rating could not be confirmed. Refresh to check it before trying again.'});
@@ -4488,12 +4491,24 @@ export default function App() {
           </TouchableOpacity>
         </>}
         {mine!==undefined&&<TouchableOpacity accessibilityRole="button" disabled={busy} style={[s.secondaryButton,busy&&s.disabled]} onPress={()=>void changePublicRating(activity,null)}>
-          <Text style={s.secondaryButtonText}>Withdraw public rating</Text>
+          <Text style={s.secondaryButtonText}>Withdraw public rating and any written review</Text>
         </TouchableOpacity>}
       </>}
       {!!notice&&<Text accessibilityRole="alert" style={notice.error?s.catalogueError:s.successMessage}>{notice.message}</Text>}
-      {ownMemory&&<Text style={s.sub}>Public contributions are optional. Returning this experience to My Ideas also withdraws your public rating.</Text>}
+      {ownMemory&&<Text style={s.sub}>Public contributions are optional. Returning this experience to My Ideas also withdraws your public rating and written review, if any.</Text>}
     </View>;
+  }
+
+  function renderWrittenExperienceReviews(activity:Activity){
+    if(!currentUserId)return null;
+    const ownMemory=savedListReady&&!listsLoading&&!listsError&&savedCompletionIds.includes(activity.id);
+    if(activity.publicationStatus!=='published'&&!ownMemory)return null;
+    const summary=publicRatingSummary(activity);
+    const hidden=activity.publicationStatus!=='published'||allActivities.some(row=>row.id===activity.id&&row.publicationStatus!=='published')||summary?.visible===false;
+    return <ExperienceReviews key={currentUserId+':'+activity.id} userId={currentUserId} activityId={activity.id}
+      visibility={hidden?'hidden':summary?.visible===true?'visible':'unavailable'}
+      ratingReady={!!visiblePublicRatingData} ownRating={ownMemory?visiblePublicRatingData?.mine.get(activity.id)??null:null}
+      externalBusy={publicRatingBusy||completingActivity||publicRatingLoading} onRefreshRatings={refreshPublicRatings}/>;
   }
 
   function renderMemoryPublicRatingConsent(activity:Activity){
@@ -5972,7 +5987,7 @@ export default function App() {
       setSavedListRefresh((value) => value + 1);
       setSavedActivities((current) => current.some((item) => item.id === selectedActivity.id) ? current : [selectedActivity, ...current]);
       setActivityCollectionReturnId(null);setActivityCityReturnId(null);
-      setCompletionMessage('Returned to My Lists. Any public rating contribution was withdrawn. You can complete this experience again whenever you are ready.');
+      setCompletionMessage('Returned to My Lists. Any public rating and written review were withdrawn. You can complete this experience again whenever you are ready.');
       setTab('My Lists');
       setScreen('home');
     } catch (error) {
@@ -6491,6 +6506,7 @@ export default function App() {
             {!!selectedActivity.address&&<Text selectable style={s.sub}>Address: {selectedActivity.address}</Text>}
             {!!selectedActivity.websiteUrl&&<Text selectable style={s.sub}>Official website: {selectedActivity.websiteUrl}</Text>}
             {renderPublicRatingPanel(selectedActivity)}
+            {renderWrittenExperienceReviews(selectedActivity)}
 
             {!!saveMessage && <Text style={(saveMessage === 'Saved to My Lists!' || saveMessage === 'Removed from My Lists.') ? s.successMessage : s.catalogueError}>{saveMessage}</Text>}
             {!!completionMessage && <Text style={completionMessage.startsWith('Experience completed!') || completionMessage.startsWith('Memory saved') || completionMessage.startsWith('Memory revealed!') || completionMessage.startsWith('This experience is already') ? s.successMessage : s.catalogueError}>{completionMessage}</Text>}
