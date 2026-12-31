@@ -13,7 +13,7 @@ begin
     raise exception 'Run as the authorized database owner with submission RLS enabled.';
   end if;
   if not exists(select 1 from pg_proc p where p.oid=to_regprocedure('public.review_catalogue_submission(uuid,timestamptz,text,text,uuid,text)')
-      and p.prosecdef and md5(p.prosrc)='2354d42334024477ff2c6d32ae357fca' and has_function_privilege('authenticated',p.oid,'EXECUTE') and not has_function_privilege('anon',p.oid,'EXECUTE'))
+      and p.prosecdef and md5(replace(p.prosrc,chr(13)||chr(10),chr(10)))='2354d42334024477ff2c6d32ae357fca' and has_function_privilege('authenticated',p.oid,'EXECUTE') and not has_function_privilege('anon',p.oid,'EXECUTE'))
     or to_regprocedure('public.save_catalogue_experience_proposal(uuid,text,text,text,text,text,integer,uuid,timestamptz)') is null
     or not exists(select 1 from pg_trigger where tgrelid='public.catalogue_submissions'::regclass and tgname='catalogue_submission_notify' and tgenabled='O' and not tgisinternal)
     or not exists(select 1 from pg_trigger where tgrelid='public.catalogue_submissions'::regclass and tgname='catalogue_submissions_guard_fields' and tgenabled='O' and not tgisinternal)
