@@ -179,7 +179,7 @@ begin
   v_result:=public.revise_published_catalogue_collection(v_id,v_preview,array[v_a,v_b,v_c],'Add third landmark');
   if v_result->>'success' is distinct from 'true' or v_result->>'revision_number' is distinct from '2'
     or v_result->'snapshot'->'revision'->'activity_ids' is distinct from to_jsonb(array[v_a,v_b,v_c])
-    or (v_result->'snapshot'->'collection'-'updated_at') is distinct from (v_original->'collection'-'updated_at')
+    or ((v_result->'snapshot'->'collection') - 'updated_at'::text) is distinct from ((v_original->'collection') - 'updated_at'::text)
     or not exists(select 1 from public.catalogue_collection_revisions where collection_id=v_id and revision_number=2
       and activity_ids=array[v_a,v_b,v_c] and recorded_by=auth.uid() and source='editorial' and reason='Add third landmark') then
     raise exception 'FAIL: audited published revision or metadata';
