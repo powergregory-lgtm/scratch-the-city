@@ -4,6 +4,8 @@ import * as ImagePicker from 'expo-image-picker';
 import type { Session } from '@supabase/supabase-js';
 import { supabase } from './lib/supabase';
 import { ExperienceReviews, ReviewModerationQueue } from './components/ExperienceReviews';
+import { OFF_GRID_PAGE_SIZE, newCityDiscovery, cityDiscoveryFor, offGridCityItems, offGridCountsByCity, offGridCategories, offGridMatches } from './lib/offGridDiscovery';
+import type { CityDiscoveryState } from './lib/offGridDiscovery';
 
 type Tab = 'Explore' | 'My Lists' | 'Community' | 'Profile';
 type Explorer = { id: string; username: string | null; display_name: string | null; bio: string | null; avatar_path: string | null; followers: number; following: boolean; avatarUrl?: string | null };
@@ -1367,6 +1369,7 @@ export default function App() {
   const [allActivities, setAllActivities] = useState<Activity[]>([]);
   // Keep accessible historical activities for existing plan/list references, but never discover archived or draft items.
   const publishedActivities = useMemo(() => allActivities.filter((activity) => activity.publicationStatus === 'published'), [allActivities]);
+  const offGridCounts=useMemo(()=>offGridCountsByCity(allActivities),[allActivities]);
   const alleyPanResponder = useMemo(() => PanResponder.create({
     onStartShouldSetPanResponder: () => false,
     onMoveShouldSetPanResponderCapture: (_event, gesture) =>
@@ -1573,6 +1576,7 @@ export default function App() {
   const [catalogueRefresh,setCatalogueRefresh] = useState(0);
   const [screen, setScreen] = useState<'home' | 'city' | 'activity' | 'collection'>('home');
   const [selectedCity, setSelectedCity] = useState<City | null>(null);
+  const [cityDiscovery, setCityDiscovery] = useState<CityDiscoveryState|null>(null);
   const [cityReturnTab, setCityReturnTab] = useState<'Explore' | 'My Lists'>('Explore');
   const [cityMembership, setCityMembership] = useState<CityMembership | null>(null);
   const [cityMembershipLoading, setCityMembershipLoading] = useState(false);
@@ -2339,6 +2343,7 @@ export default function App() {
   function openCity(city: CityIdentity, from: 'Explore' | 'My Lists') {
     const canonical = cities.find((item) => item.id === city.id);
     setSelectedCity(canonical || {...city,activityCount:officialCityItems(allActivities,city.id).length});
+    setCityDiscovery(newCityDiscovery(currentUserId,city.id));
     setCatalogueLoading(true);setCatalogueRefresh((value)=>value+1);
     setCityReturnTab(from);
     setSaveMessage('');
@@ -4137,16 +4142,80 @@ export default function App() {
 
   function renderCityExperienceLists(city:CityIdentity) {
     const official=officialCityItems(allActivities,city.id);
-    const other=publishedActivities.filter((activity)=>activity.cityId===city.id && activity.officialCityList!==true);
+    const other=offGridCityItems(allActivities,city.id);
+    const browse=cityDiscoveryFor(cityDiscovery,currentUserId,city.id);
+    const isOffGrid=browse.section==='offGrid';
+    const categories=isOffGrid?offGridCategories(other):[];
+    // If a category disappears after a catalogue refresh, show all categories
+    // rather than keeping a filter that can no longer be selected.
+    const activeCategory=categories.some(category=>category.key===browse.category)?browse.category:null;
+    const matches=isOffGrid?offGridMatches(other,browse.query,activeCategory):[];
+    const visibleMatches=matches.slice(0,browse.limit);
+    const updateBrowse=(changes:Partial<Pick<CityDiscoveryState,'section'|'query'|'category'|'limit'>>)=>{
+      setCityDiscovery(current=>({...cityDiscoveryFor(current,currentUserId,city.id),...changes}));
+    };
+    const tab=(section:CityDiscoveryState['section'],label:string,count:number)=>{
+      const active=browse.section===section;
+      return <TouchableOpacity accessibilityRole="button" accessibilityLabel={label+', '+count+' '+(count===1?'experience':'experiences')}
+        accessibilityState={{selected:active}} style={[s.cityDiscoveryTab,active&&s.cityDiscoveryTabActive]} onPress={()=>updateBrowse({section})}>
+        <Text style={[s.cityDiscoveryTabText,active&&s.cityDiscoveryTabTextActive]}>{label}</Text>
+        <Text style={[s.cityDiscoveryTabCount,active&&s.cityDiscoveryTabTextActive]}>{count} {count===1?'experience':'experiences'}</Text>
+      </TouchableOpacity>;
+    };
+    const clearFilters=()=>updateBrowse({query:'',category:null,limit:OFF_GRID_PAGE_SIZE});
+    const filtered=!!browse.query.trim()||activeCategory!==null;
+    const chooseCategory=(key:string|null)=>updateBrowse({category:key,limit:OFF_GRID_PAGE_SIZE});
+    const categoryChip=(key:string|null,label:string)=>{
+      const active=activeCategory===key;
+      return <TouchableOpacity key={key===null?'all':'category:'+key} accessibilityRole="button" accessibilityState={{selected:active}}
+        style={[s.myListChip,active&&s.myListChipActive]} onPress={()=>chooseCategory(key)}>
+        <Text style={[s.myListChipText,active&&s.myListChipTextActive]}>{label}</Text>
+      </TouchableOpacity>;
+    };
     return <>
       {renderSavedListError()}
       {catalogueLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F"/><Text style={s.sub}>Loading experiences…</Text></View> :
         catalogueError ? <Text style={s.catalogueError}>{catalogueError}</Text> : <>
-          <View style={s.heading}><View><Text style={s.sectionTitle}>Official STC experiences</Text><Text style={s.sub}>Complete these to finish the official city list.</Text></View></View>
-          {official.length===0 ? <Text style={s.sub}>No official experiences in this city yet.</Text> : official.map((activity)=>renderCityExperience(activity,city))}
-          {other.length>0 && <>
-            <View style={s.heading}><View><Text style={s.sectionTitle}>More experiences</Text><Text style={s.sub}>Extra ideas, separate from the official city list.</Text></View></View>
-            {other.map((activity)=>renderCityExperience(activity,city))}
+          <View style={s.cityDiscoveryTabs}>
+            {tab('official','Official STC list',official.length)}
+            {tab('offGrid','Off the Grid',other.length)}
+          </View>
+          {!isOffGrid?<>
+            <Text style={s.cityDiscoveryDescription}>Complete these experiences to finish the official {city.name} list.</Text>
+            {official.length===0 ? <Text style={s.profileCopy}>No official experiences in this city yet.</Text> : official.map((activity)=>renderCityExperience(activity,city))}
+          </>:<>
+            <Text style={s.cityDiscoveryDescription}>Explore more of {city.name}. These experiences are separate from the official city checklist.</Text>
+            {other.length===0?<View style={s.profileEmptyCard}>
+              <Text style={s.activityTitle}>More adventures are on the way</Text>
+              <Text style={s.profileCopy}>There are no published Off the Grid experiences in this city yet.</Text>
+            </View>:<>
+              <View style={s.cityDiscoveryFilters}>
+                <TextInput style={[s.input,{marginTop:0}]} value={browse.query} onChangeText={query=>updateBrowse({query,limit:OFF_GRID_PAGE_SIZE})}
+                  accessibilityLabel={'Search Off the Grid experiences in '+city.name} placeholder="Search experiences, places or keywords" placeholderTextColor="#777B74"
+                  autoCorrect={false} autoCapitalize="none" returnKeyType="search" maxLength={120}/>
+                <View style={s.myListChipRow}>
+                  {categoryChip(null,'All categories')}
+                  {categories.map(category=>categoryChip(category.key,category.label))}
+                </View>
+                <View style={s.cityDiscoveryResults}>
+                  <Text style={s.cityDiscoveryResultText} accessibilityLiveRegion="polite">
+                    {filtered?matches.length+' of '+other.length+' found':other.length+' '+(other.length===1?'experience':'experiences')}
+                    {visibleMatches.length<matches.length?' · Showing '+visibleMatches.length:''}
+                  </Text>
+                  {(!!browse.query||activeCategory!==null)&&<TouchableOpacity accessibilityRole="button" onPress={clearFilters}>
+                    <Text style={s.seeAll}>Clear filters</Text>
+                  </TouchableOpacity>}
+                </View>
+              </View>
+              {matches.length===0?<View style={s.profileEmptyCard}><Text style={s.activityTitle}>No matching experiences</Text>
+                <Text style={s.profileCopy}>Try a different search or category.</Text></View>:
+                visibleMatches.map(activity=>renderCityExperience(activity,city))}
+              {visibleMatches.length<matches.length&&<TouchableOpacity accessibilityRole="button" style={[s.secondaryButton,{marginTop:8,marginBottom:8}]}
+                onPress={()=>setCityDiscovery(current=>{
+                  const latest=cityDiscoveryFor(current,currentUserId,city.id);
+                  return {...latest,limit:latest.limit+OFF_GRID_PAGE_SIZE};
+                })}><Text style={s.secondaryButtonText}>Show more experiences</Text></TouchableOpacity>}
+            </>}
           </>}
         </>}
     </>;
@@ -6257,7 +6326,7 @@ export default function App() {
     if (!supabase) return;
     const { error } = await supabase.auth.signOut();
     if (error) Alert.alert('Could not sign out', error.message);
-    else { setTab('Explore'); setScreen('home'); setSelectedCollectionId(null); setActivityCityReturnId(null); setActivityCollectionReturnId(null); setSelectedActivity(null); setSelectedCity(null); setCityReturnTab('Explore'); setCityActionError(null); setSaveMessage(''); setBucketError(null); setLinkedExperienceDraft(null); setLinkedShareMessage(null); }
+    else { setTab('Explore'); setScreen('home'); setSelectedCollectionId(null); setActivityCityReturnId(null); setActivityCollectionReturnId(null); setSelectedActivity(null); setSelectedCity(null); setCityDiscovery(null); setCityReturnTab('Explore'); setCityActionError(null); setSaveMessage(''); setBucketError(null); setLinkedExperienceDraft(null); setLinkedShareMessage(null); }
   }
 
   if (!authReady) {
@@ -6342,7 +6411,7 @@ export default function App() {
             <TouchableOpacity onPress={() => { closeSubmissionScreen();setShowAccountMenu(false); setAdminScreenOwner(null); void signOut(); }} style={{padding:11,borderRadius:9}}><Text style={{fontSize:12,fontWeight:'800',color:'#A45F48'}}>Sign out</Text></TouchableOpacity>
           </View>
         </>}
-        <ScrollView contentContainerStyle={s.content} showsVerticalScrollIndicator={false}>
+        <ScrollView contentContainerStyle={s.content} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps={tab==='Explore'&&screen==='city'?'handled':undefined}>
           {adminScreenActive ? renderCatalogueAdmin() : submissionScreenActive ? renderMemberSubmissions() : settingsScreen ? <View style={s.listPage}>
             <TouchableOpacity onPress={() => setSettingsScreen(false)} style={s.backLink}><Text style={s.backText}>← Back</Text></TouchableOpacity>
             <Text style={s.sectionTitle}>Settings</Text>
@@ -6661,6 +6730,7 @@ export default function App() {
                     const visual = cityVisuals[city.slug] || { icon: '📍', color: '#EEEAE3' };
                     const visited = visitedCityIds.has(city.id);
                     const earned=cityAchievementMap.has(city.id);
+                    const extraCount=!catalogueLoading&&!catalogueError?offGridCounts.get(city.id)??0:0;
                     return <View key={city.id} style={[s.city,{backgroundColor:visual.color}]}>
                       <TouchableOpacity activeOpacity={0.88} onPress={() => openCity(city,'Explore')} accessibilityRole="button" accessibilityLabel={`Explore ${city.name}`}>
                         <View style={s.cityArtwork}>
@@ -6671,7 +6741,7 @@ export default function App() {
                         <View style={s.cityInfo}>
                           <Text style={s.cityName} numberOfLines={1}>{city.name}</Text>
                           <Text style={s.cityCountry} numberOfLines={1}>{city.country}</Text>
-                          <View style={s.cityMeta}><Text style={s.cityCount}>{city.activityCount} official</Text><Text style={s.cityArrow}>↗</Text></View>
+                          <View style={s.cityMeta}><Text style={[s.cityCount,{flexShrink:1}]}>{city.activityCount} official{extraCount>0?' · '+extraCount+' off-grid':''}</Text><Text style={s.cityArrow}>↗</Text></View>
                         </View>
                       </TouchableOpacity>
                       <View style={s.cityBucketOverlay}>{renderCityBucket(city)}</View>
@@ -7591,6 +7661,16 @@ const s = StyleSheet.create({
   myListCitiesSection:{backgroundColor:'#FFF',padding:13,borderRadius:17,borderWidth:1,borderColor:'#EEEAE3',marginBottom:15},
   myListCityEmpty:{paddingVertical:14,gap:8},
   myListCityRow:{flexDirection:'row',alignItems:'center',paddingVertical:11,borderTopWidth:1,borderTopColor:'#F0EDE7'},
+  cityDiscoveryTabs:{flexDirection:'row',gap:8,marginTop:14,marginBottom:4},
+  cityDiscoveryTab:{flex:1,minWidth:0,borderWidth:1,borderColor:'#D9DAD2',borderRadius:14,paddingHorizontal:12,paddingVertical:13,backgroundColor:'#FFF'},
+  cityDiscoveryTabActive:{backgroundColor:'#174B65',borderColor:'#174B65'},
+  cityDiscoveryTabText:{color:'#27444A',fontSize:15,fontWeight:'800'},
+  cityDiscoveryTabCount:{fontSize:12,color:'#59615D',marginTop:4},
+  cityDiscoveryTabTextActive:{color:'#FFF'},
+  cityDiscoveryDescription:{color:'#526664',fontSize:13,lineHeight:20,marginTop:12,marginBottom:12},
+  cityDiscoveryFilters:{gap:10,marginBottom:12,padding:12,borderRadius:14,backgroundColor:'#F5F7F2',borderWidth:1,borderColor:'#DDE5DE'},
+  cityDiscoveryResults:{flexDirection:'row',flexWrap:'wrap',alignItems:'center',justifyContent:'space-between',gap:8},
+  cityDiscoveryResultText:{color:'#526664',fontSize:12,flexShrink:1},
   cityHero:{backgroundColor:'#F1E8DE',borderRadius:22,padding:22,marginBottom:8},cityHeroIcon:{fontSize:42},cityHeroTitle:{fontSize:32,fontWeight:'800',color:'#282B27',marginTop:8},
   cityDescription:{color:'#686C66',fontSize:13,lineHeight:19,marginTop:12},detailHero:{backgroundColor:'#F1E8DE',borderRadius:22,padding:22,marginBottom:18},
   detailEmoji:{fontSize:52,marginBottom:16},detailTitle:{fontSize:28,lineHeight:34,fontWeight:'800',color:'#282B27',marginTop:8},
