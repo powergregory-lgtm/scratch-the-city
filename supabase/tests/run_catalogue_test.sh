@@ -383,13 +383,13 @@ expect_admin_bootstrap_failure() {
 expect_admin_bootstrap_failure "Choose the intended first administrator" run_sql "$ADMIN_BOOTSTRAP"
 expect_admin_bootstrap_failure "The account ID and exact username do not match" run_admin_bootstrap "00000000-0000-4000-8000-000000000001" "fixture-member"
 run_inline <<'SQL'
-do $
+do $$
 begin
   if exists(select 1 from public.catalogue_admins) then
     raise exception 'FAIL: invalid bootstrap created a role';
   end if;
 end;
-$;
+$$;
 SQL
 BEFORE_ADMIN_COUNTS="$(application_counts)"
 run_admin_bootstrap "00000000-0000-4000-8000-000000000001" "fixture-founder"
@@ -399,16 +399,16 @@ if [[ "$(application_counts)" != "$BEFORE_ADMIN_COUNTS" ]]; then
   exit 1
 fi
 run_inline <<'SQL'
-do $
+do $$
 begin
   if (select count(*) from public.catalogue_admins)<>1
     or not exists(select 1 from public.catalogue_admins where user_id='00000000-0000-4000-8000-000000000001' and created_by is null)
     then raise exception 'FAIL: wrong first administrator'; end if;
 end;
-$;
+$$;
 set role authenticated;
 select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000002',false);
-do $
+do $$
 begin
   if public.is_catalogue_admin() or exists(select 1 from public.catalogue_admins) then
     raise exception 'FAIL: ordinary member has administrator access';
@@ -419,9 +419,9 @@ begin
   exception when insufficient_privilege then null;
   end;
 end;
-$;
+$$;
 select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',false);
-do $
+do $$
 begin
   if not public.is_catalogue_admin() or (select count(*) from public.catalogue_admins)<>1 then
     raise exception 'FAIL: approved account lacks administrator access';
@@ -432,15 +432,15 @@ begin
   exception when insufficient_privilege then null;
   end;
 end;
-$;
+$$;
 reset role;
 set role anon;
 select set_config('request.jwt.claim.sub','',false);
-do $
+do $$
 begin
   if public.is_catalogue_admin() then raise exception 'FAIL: anonymous administrator access'; end if;
 end;
-$;
+$$;
 reset role;
 SQL
 echo "PASS: guarded first administrator setup and account authorization"
