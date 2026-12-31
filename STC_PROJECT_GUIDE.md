@@ -425,6 +425,8 @@ Founder supplied all 20 read-only rows. New review/moderation tables (4) and RPC
 - Exact public rating and display fingerprints (unchanged across migration): {"rpc_fingerprints":[{"name":"read_experience_rating_summaries","fingerprint":"e6c8dd076e85ae5130e249d27592399b"},{"name":"save_public_experience_rating","fingerprint":"61cda41af692875d3e972db29a213a55"}],"public_rating_rows":"abec6af0c7b94504b68912890c87257a","public_rating_count":1,"display_setting_rows":"d751713988987e9331980363e24189ce","display_setting_count":0}
 
 
+**Backup checkpoint:** Founder confirmed completion of the fresh backup/download step and reports 3% remaining in the current usage window. Instructions issued to clear only the temporary Git-ignored Explorer copy, apply exact tested migration `202612310025_experience_public_reviews.sql` once, and rerun `supabase/checks/experience_public_reviews_read_only.sql` (20 rows). Application success and postflight are **not yet confirmed**; resume with verification, not reapplication. Backup is a logical export, not a tested restore or storage backup. Written review UI and administrator moderation interface remain pending.
+
 ### Live preflight findings (30 December 2026)
 
 The founder ran the [read-only preflight](supabase/checks/catalogue_preflight_read_only.sql) on the existing main Supabase project and supplied the output. All nine new foundation tables, five new columns and the listed new catalogue functions are absent; the migration history table was also absent. This confirmed the inspected foundation objects were not deployed at the time of preflight (not proof that every older migration is tracked).
