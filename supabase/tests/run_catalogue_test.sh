@@ -20,6 +20,9 @@ EDITORIAL_TESTS="$ROOT/supabase/tests/catalogue_editorial_workflow_regression.sq
 SUBMISSION_MIGRATION="$ROOT/supabase/migrations/202612300014_catalogue_submission_workflow.sql"
 SUBMISSION_TESTS="$ROOT/supabase/tests/catalogue_submission_workflow_regression.sql"
 SUBMISSION_PREFLIGHT="$ROOT/supabase/checks/catalogue_submission_workflow_read_only.sql"
+NOTIFICATION_FIXTURE="$ROOT/supabase/tests/catalogue_notification_fixture.sql"
+NOTIFICATION_MIGRATION="$ROOT/supabase/migrations/202612300015_catalogue_submission_notifications.sql"
+NOTIFICATION_TESTS="$ROOT/supabase/tests/catalogue_submission_notification_regression.sql"
 DB="stc_catalogue_fixture"
 
 if ! command -v docker >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; then
@@ -27,7 +30,7 @@ if ! command -v docker >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; then
   echo "Do not substitute your main Supabase database."
   exit 1
 fi
-for file in "$FIXTURE" "$REWARDS" "$UNDO" "$RETURN" "$MIGRATION" "$TESTS" "$DRAFT" "$PUBLISH" "$CITY_MIGRATION" "$CITY_TESTS" "$ADMIN_BOOTSTRAP" "$DRAFT_EDITOR_TESTS" "$EDITORIAL_MIGRATION" "$EDITORIAL_TESTS" "$SUBMISSION_MIGRATION" "$SUBMISSION_TESTS" "$SUBMISSION_PREFLIGHT"; do
+for file in "$FIXTURE" "$REWARDS" "$UNDO" "$RETURN" "$MIGRATION" "$TESTS" "$DRAFT" "$PUBLISH" "$CITY_MIGRATION" "$CITY_TESTS" "$ADMIN_BOOTSTRAP" "$DRAFT_EDITOR_TESTS" "$EDITORIAL_MIGRATION" "$EDITORIAL_TESTS" "$SUBMISSION_MIGRATION" "$SUBMISSION_TESTS" "$SUBMISSION_PREFLIGHT" "$NOTIFICATION_FIXTURE" "$NOTIFICATION_MIGRATION" "$NOTIFICATION_TESTS"; do
   if [[ ! -f "$file" ]]; then
     echo "Missing test input: $file"
     exit 1
@@ -470,5 +473,25 @@ if [[ "$(application_counts)" != "$BEFORE_SUBMISSION_COUNTS" ]]; then
 fi
 run_sql "$SUBMISSION_PREFLIGHT"
 run_sql "$SUBMISSION_TESTS"
+echo "Creating synthetic legacy notification schema..."
+run_sql "$NOTIFICATION_FIXTURE"
+notification_snapshot() {
+  docker exec -i "$CID" psql -X -Atq -v ON_ERROR_STOP=1 -U postgres -d "$DB" <<'SQL'
+select jsonb_build_object(
+  'notifications',(select jsonb_agg(to_jsonb(n)-'catalogue_submission_id' order by n.id) from public.notifications n),
+  'submissions',(select jsonb_agg(to_jsonb(s) order by s.id) from public.catalogue_submissions s)
+)::text;
+SQL
+}
+echo "Applying catalogue submission notifications in the disposable database..."
+BEFORE_NOTIFICATION_COUNTS="$(application_counts)"
+BEFORE_NOTIFICATION_ROWS="$(notification_snapshot)"
+run_sql "$NOTIFICATION_MIGRATION"
+if [[ "$(application_counts)" != "$BEFORE_NOTIFICATION_COUNTS" ||
+      "$(notification_snapshot)" != "$BEFORE_NOTIFICATION_ROWS" ]]; then
+  echo "FAIL: notification migration changed pre-existing catalogue or notification data." >&2
+  exit 1
+fi
+run_sql "$NOTIFICATION_TESTS"
 echo "PASS: disposable catalogue migration test completed."
 echo "No main database connection was made."
