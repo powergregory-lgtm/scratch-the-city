@@ -80,7 +80,8 @@ begin
   exception when raise_exception then if sqlerrm<>'Only a published experience outside the official city list can be nominated.' then raise; end if; end;
   end loop;
   begin
-    perform public.save_official_nomination(v_a,E'\\n\\t');
+    -- Use actual whitespace characters, not literal backslash escapes.
+    perform public.save_official_nomination(v_a,chr(10)||chr(9));
     raise exception using errcode='XX000',message='FAIL: blank reason';
   exception when raise_exception then if sqlerrm<>'Explain why the experience deserves official recognition (1–2000 characters).' then raise; end if; end;
   begin
