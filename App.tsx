@@ -44,7 +44,13 @@ function cityMembershipFromRows(rows: { city_id: string; cities: CityIdentity | 
 type Activity = { id: string; cityId: string; title: string; description: string | null; category: string | null; estimated_minutes: number | null; cityName: string; country: string; revealedAt?: string | null; rewardPoints?: number; rewardRevealedAt?: string | null; story?: string | null; photoPath?: string | null; photoUrl?: string | null; rating?: number | null; visitedOn?: string | null; sharedWithFollowers?: boolean; publicationStatus?: 'draft' | 'published' | 'archived'; officialCityList?: boolean };
 type AdminActivityRow={id:string;city_id:string;title:string;description:string|null;category:string|null;
   estimated_minutes:number|null;publication_status:'draft'|'published'|'archived';
-  verification_status:'unverified'|'verified'|'rejected';is_official_city_list:boolean};
+  verification_status:'unverified'|'verified'|'rejected';is_official_city_list:boolean;
+  address:string|null;website_url:string|null;verified_at:string|null;verified_by:string|null};
+const adminActivityFields='id,city_id,title,description,category,estimated_minutes,publication_status,verification_status,is_official_city_list,address,website_url,verified_at,verified_by';
+const catalogueDraftCategories=['Adventure','Culture','Food & Drink','Iconic View','Neighbourhood','Outdoors'];
+type AdminDraftValues={cityId:string;title:string;description:string;category:string;estimatedMinutes:string;address:string;websiteUrl:string};
+type AdminDraftEditor={userId:string;original:AdminActivityRow|null;values:AdminDraftValues};
+type AdminDraftPayload={city_id:string;title:string;description:string|null;category:string|null;estimated_minutes:number|null;address:string|null;website_url:string|null};
 type AdminCollectionRow={id:string;title:string;publication_status:'draft'|'published'|'archived';verification_status:'unverified'|'verified'|'rejected'};
 type AdminSubmissionRow={id:string;city_id:string;proposed_title:string;submission_type:'suggestion'|'full_submission';status:'pending'|'under_review'|'approved'|'declined'|'withdrawn';created_at:string};
 type AdminDashboard={userId:string;cities:CityIdentity[];activities:AdminActivityRow[];collections:AdminCollectionRow[];submissions:AdminSubmissionRow[]};
@@ -110,7 +116,7 @@ async function loadAdminDashboard(client:NonNullable<typeof supabase>,userId:str
   const [cities,activities,collections,submissions]=await Promise.all([
     readCataloguePages<CityIdentity>((from,to)=>client.from('cities').select('id,name,country,slug').order('name').order('id').range(from,to)),
     readCataloguePages<AdminActivityRow>((from,to)=>client.from('activities')
-      .select('id,city_id,title,description,category,estimated_minutes,publication_status,verification_status,is_official_city_list')
+      .select(adminActivityFields)
       .order('id').range(from,to)),
     readCataloguePages<AdminCollectionRow>((from,to)=>client.from('catalogue_collections')
       .select('id,title,publication_status,verification_status').order('title').order('id').range(from,to)),
@@ -120,6 +126,67 @@ async function loadAdminDashboard(client:NonNullable<typeof supabase>,userId:str
   // Recheck before returning private editorial data if the role changed during loading.
   if(!stillCurrent()||!await checkCatalogueAdmin(client)||!stillCurrent())return null;
   return {userId,cities,activities,collections,submissions};
+}
+
+function isEditableCatalogueDraft(row:AdminActivityRow):boolean {
+  return row.publication_status==='draft'&&row.verification_status==='unverified'&&!row.is_official_city_list&&row.verified_at===null&&row.verified_by===null;
+}
+
+function catalogueTitleKey(title:string):string {
+  return title.normalize('NFKC').trim().replace(/\s+/g,' ').toLowerCase();
+}
+
+function validateCatalogueDraft(values:AdminDraftValues,cities:CityIdentity[]):AdminDraftPayload {
+  if(!cities.some((city)=>city.id===values.cityId))throw new Error('Choose an existing catalogue city.');
+  const title=values.title.trim().replace(/\s+/g,' ');
+  if(!title||title.length>120)throw new Error('Enter an experience title of 1–120 characters.');
+  const description=values.description.trim(),address=values.address.trim(),websiteUrl=values.websiteUrl.trim();
+  if(description.length>2000||address.length>240||websiteUrl.length>500)throw new Error('One of the optional fields is too long.');
+  if(values.category&&!catalogueDraftCategories.includes(values.category))throw new Error('Choose an existing catalogue category.');
+  const duration=values.estimatedMinutes.trim();
+  const minutes=duration?Number(duration):null;
+  if(minutes!==null&&(!/^\d+$/.test(duration)||!Number.isSafeInteger(minutes)||minutes<1||minutes>10080))throw new Error('Enter a whole number of minutes from 1 to 10,080, or leave duration blank.');
+  if(websiteUrl){
+    try{const url=new URL(websiteUrl);if(!['https:','http:'].includes(url.protocol)||!url.hostname||url.username||url.password)throw new Error();}
+    catch{throw new Error('Enter a valid http:// or https:// website URL, or leave it blank.');}
+  }
+  return {city_id:values.cityId,title,description:description||null,category:values.category||null,
+    estimated_minutes:minutes,address:address||null,website_url:websiteUrl||null};
+}
+
+// No editorial status changes are permitted through this editor. The server's
+// existing admin RLS is the authorization boundary; the status/old-value filters
+// prevent this UI from overwriting a published or concurrently edited draft.
+async function writeCatalogueDraft(client:NonNullable<typeof supabase>,editor:AdminDraftEditor,cities:CityIdentity[],stillCurrent:()=>boolean):Promise<AdminActivityRow> {
+  const payload=validateCatalogueDraft(editor.values,cities);
+  const original=editor.original;
+  if(original&&!isEditableCatalogueDraft(original))throw new Error('Only private, unverified drafts can be edited here.');
+  if(!stillCurrent()||!await checkCatalogueAdmin(client)||!stillCurrent())throw new Error('Catalogue administrator access is required.');
+  const cityTitles=await readCataloguePages<{id:string;title:string}>((from,to)=>client.from('activities').select('id,title')
+    .eq('city_id',payload.city_id).order('id').range(from,to));
+  if(cityTitles.some((row)=>row.id!==original?.id&&catalogueTitleKey(row.title)===catalogueTitleKey(payload.title))){
+    throw new Error('An experience with this title already exists in that city. Review the existing entry before creating another.');
+  }
+  if(!stillCurrent())throw new Error('Your account changed. Reopen the administrator dashboard.');
+  let result;
+  if(original){
+    let query=client.from('activities').update(payload).eq('id',original.id)
+      .eq('publication_status','draft').eq('verification_status','unverified').eq('is_official_city_list',false)
+      .is('verified_at',null).is('verified_by',null).eq('city_id',original.city_id).eq('title',original.title);
+    // Compare the fields being edited to their original values so a stale editor
+    // cannot silently overwrite somebody else's changes.
+    for(const field of ['description','category','estimated_minutes','address','website_url'] as const){
+      const value=original[field];query=value===null?query.is(field,null):query.eq(field,value);
+    }
+    result=await query.select(adminActivityFields).maybeSingle();
+  }else{
+    result=await client.from('activities').insert({...payload,publication_status:'draft',verification_status:'unverified',
+      is_official_city_list:false,verified_at:null,verified_by:null}).select(adminActivityFields).single();
+  }
+  if(result.error)throw result.error;
+  const row=result.data as AdminActivityRow|null;
+  if(!row||!isEditableCatalogueDraft(row))throw new Error('Draft was not confirmed. Refresh the catalogue before trying again.');
+  return row;
 }
 
 function adminCatalogueCounts(data:AdminDashboard) {
@@ -465,6 +532,11 @@ export default function App() {
   const [adminFilter,setAdminFilter]=useState<AdminPublicationFilter>('all');
   const [adminCityFilter,setAdminCityFilter]=useState('');
   const [adminSearch,setAdminSearch]=useState('');
+  const [adminDraftEditor,setAdminDraftEditor]=useState<AdminDraftEditor|null>(null);
+  const adminDraftPendingRef=useRef<{userId:string}|null>(null);
+  const [adminDraftPending,setAdminDraftPending]=useState<{userId:string}|null>(null);
+  const [adminDraftError,setAdminDraftError]=useState('');
+  const [adminDraftFeedback,setAdminDraftFeedback]=useState('');
   const [settingsScreen, setSettingsScreen] = useState(false);
   const [notificationError, setNotificationError] = useState('');
   const [markingAllNotificationsRead, setMarkingAllNotificationsRead] = useState(false);
@@ -596,6 +668,7 @@ export default function App() {
   useEffect(()=>{
     setAdminScreenOwner(null);setAdminDashboard(null);setAdminDashboardError('');setAdminDashboardLoading(false);
     setAdminView('experiences');setAdminFilter('all');setAdminCityFilter('');setAdminSearch('');
+    setAdminDraftEditor(null);setAdminDraftError('');setAdminDraftFeedback('');
   },[currentUserId]);
   useEffect(()=>{
     setAdminRole(null);
@@ -1680,23 +1753,95 @@ export default function App() {
     if(!catalogueAdminAllowed||!currentUserId)return;
     setShowAccountMenu(false);setMessagesScreen(false);setNotificationScreen(false);setSettingsScreen(false);
     setAdminDashboard(null);setAdminDashboardLoading(true);setAdminDashboardError('');
+    setAdminDraftEditor(null);setAdminDraftError('');setAdminDraftFeedback('');
     setAdminScreenOwner(currentUserId);setAdminDashboardRefresh((value)=>value+1);
+  }
+
+  function openCatalogueDraft(row?:AdminActivityRow) {
+    if(!catalogueAdminAllowed||!currentUserId||adminDashboard?.userId!==currentUserId||adminDraftPendingRef.current||(row&&!isEditableCatalogueDraft(row)))return;
+    setAdminDraftError('');setAdminDraftFeedback('');
+    setAdminDraftEditor({userId:currentUserId,original:row??null,values:{
+      cityId:row?.city_id??adminCityFilter,title:row?.title??'',description:row?.description??'',category:row?.category??'',
+      estimatedMinutes:row?.estimated_minutes==null?'':String(row.estimated_minutes),address:row?.address??'',websiteUrl:row?.website_url??''
+    }});
+  }
+
+  function editCatalogueDraftField<K extends keyof AdminDraftValues>(field:K,value:AdminDraftValues[K]) {
+    if(adminDraftPendingRef.current)return;
+    setAdminDraftEditor((current)=>current&&current.userId===currentUserId?{...current,values:{...current.values,[field]:value}}:current);
+    setAdminDraftError('');
+  }
+
+  async function saveCatalogueDraft() {
+    const editor=adminDraftEditor,data=adminDashboard,userId=currentUserId,client=supabase;
+    if(!client||!userId||!catalogueAdminAllowed||currentUserIdRef.current!==userId||!editor||editor.userId!==userId||!data||data.userId!==userId||adminDraftPendingRef.current)return;
+    const operation={userId};adminDraftPendingRef.current=operation;setAdminDraftPending(operation);setAdminDraftError('');setAdminDraftFeedback('');
+    try{
+      const row=await writeCatalogueDraft(client,editor,data.cities,()=>currentUserIdRef.current===userId);
+      if(currentUserIdRef.current!==userId)return;
+      setAdminDraftEditor(null);setAdminDraftFeedback(editor.original?'Draft updated. It is still private.':'New private draft saved.');
+      setAdminView('experiences');setAdminFilter('draft');setAdminCityFilter(row.city_id);setAdminSearch('');
+      setAdminDashboardLoading(true);setAdminDashboardRefresh((value)=>value+1);
+    }catch(error){
+      if(currentUserIdRef.current===userId)setAdminDraftError(error&&typeof error==='object'&&'message' in error&&typeof error.message==='string'?error.message:'Could not save the draft.');
+    }finally{
+      if(adminDraftPendingRef.current===operation){adminDraftPendingRef.current=null;setAdminDraftPending(null);}
+    }
+  }
+
+  function renderCatalogueDraftEditor(editor:AdminDraftEditor,data:AdminDashboard) {
+    const values=editor.values;
+    const busy=adminDraftPending?.userId===currentUserId;
+    const disabled=busy||!!adminDraftPending||!catalogueAdminAllowed;
+    return <View style={s.adminRecord}>
+      <Text style={s.sectionTitle}>{editor.original?'Edit private draft':'Create experience draft'}</Text>
+      <Text style={s.sub}>Draft · Unverified · Outside official city list. Only catalogue administrators can see it.</Text>
+      <Text style={s.memoryFieldLabel}>City (required)</Text>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{gap:7,paddingVertical:6}}>
+        {data.cities.map((city)=><TouchableOpacity key={city.id} accessibilityRole="button" accessibilityState={{selected:values.cityId===city.id,disabled}}
+          disabled={disabled} onPress={()=>editCatalogueDraftField('cityId',city.id)}
+          style={[s.myListChip,values.cityId===city.id&&s.myListChipActive]}><Text style={[s.myListChipText,values.cityId===city.id&&s.myListChipTextActive]}>{city.name} · {city.country}</Text></TouchableOpacity>)}
+      </ScrollView>
+      <Text style={s.memoryFieldLabel}>Experience title (required)</Text>
+      <TextInput style={s.input} value={values.title} maxLength={120} editable={!disabled} accessibilityLabel="Experience title" placeholder="What should explorers experience?" onChangeText={(value)=>editCatalogueDraftField('title',value)}/>
+      <Text style={s.memoryFieldLabel}>Description</Text>
+      <TextInput style={[s.input,s.storyInput]} value={values.description} maxLength={2000} multiline editable={!disabled} accessibilityLabel="Experience description" placeholder="What makes this experience special?" onChangeText={(value)=>editCatalogueDraftField('description',value)}/>
+      <Text style={s.memoryFieldLabel}>Category</Text>
+      <View style={s.myListChipRow}>
+        {['',...catalogueDraftCategories].map((category)=><TouchableOpacity key={category||'none'} accessibilityRole="button" accessibilityState={{selected:values.category===category,disabled}}
+          disabled={disabled} style={[s.myListChip,values.category===category&&s.myListChipActive]} onPress={()=>editCatalogueDraftField('category',category)}>
+          <Text style={[s.myListChipText,values.category===category&&s.myListChipTextActive]}>{category||'Not selected'}</Text>
+        </TouchableOpacity>)}
+      </View>
+      <Text style={s.memoryFieldLabel}>Estimated duration (minutes)</Text>
+      <TextInput style={s.input} value={values.estimatedMinutes} keyboardType="number-pad" maxLength={5} editable={!disabled} accessibilityLabel="Estimated minutes" placeholder="Optional · e.g. 90" onChangeText={(value)=>editCatalogueDraftField('estimatedMinutes',value)}/>
+      <Text style={s.memoryFieldLabel}>Address</Text>
+      <TextInput style={s.input} value={values.address} maxLength={240} editable={!disabled} accessibilityLabel="Experience address" placeholder="Optional" onChangeText={(value)=>editCatalogueDraftField('address',value)}/>
+      <Text style={s.memoryFieldLabel}>Official website URL</Text>
+      <TextInput style={s.input} value={values.websiteUrl} maxLength={500} autoCapitalize="none" autoCorrect={false} keyboardType="url" editable={!disabled} accessibilityLabel="Official website URL" placeholder="https:// (optional)" onChangeText={(value)=>editCatalogueDraftField('websiteUrl',value)}/>
+      {!!adminDraftError&&<Text style={s.catalogueError} accessibilityRole="alert">{adminDraftError}</Text>}
+      <TouchableOpacity accessibilityRole="button" accessibilityState={{disabled:disabled||!values.cityId||!values.title.trim(),busy}}
+        style={[s.cta,(disabled||!values.cityId||!values.title.trim())&&s.disabled]} disabled={disabled||!values.cityId||!values.title.trim()}
+        onPress={()=>void saveCatalogueDraft()}><Text style={s.ctaText}>{busy?'Saving draft…':'Save private draft'}</Text></TouchableOpacity>
+      <TouchableOpacity accessibilityRole="button" disabled={busy} onPress={()=>{setAdminDraftEditor(null);setAdminDraftError('');}} style={[s.secondaryButton,busy&&s.disabled]}><Text style={s.secondaryButtonText}>Cancel</Text></TouchableOpacity>
+    </View>;
   }
 
   function renderCatalogueAdmin() {
     const data=adminDashboard&&adminDashboard.userId===currentUserId?adminDashboard:null;
+    const editor=adminDraftEditor?.userId===currentUserId?adminDraftEditor:null;
     return <View style={s.listPage}>
-      <TouchableOpacity accessibilityRole="button" onPress={()=>{setAdminScreenOwner(null);setAdminDashboard(null);}} style={s.backLink}><Text style={s.backText}>← Back</Text></TouchableOpacity>
+      <TouchableOpacity accessibilityRole="button" disabled={adminDraftPending?.userId===currentUserId} onPress={()=>{if(editor){setAdminDraftEditor(null);setAdminDraftError('');}else{setAdminScreenOwner(null);setAdminDashboard(null);}}} style={s.backLink}><Text style={s.backText}>← Back</Text></TouchableOpacity>
       <View style={s.adminHero}>
         <Text style={s.tag}>STC ADMINISTRATION</Text>
         <Text style={s.cityHeroTitle}>Catalogue management</Text>
         <Text style={s.sub}>Review the official city lists, published catalogue, collections and submission queue.</Text>
       </View>
-      <TouchableOpacity accessibilityRole="button" style={{alignSelf:'flex-end',paddingVertical:10}} onPress={()=>setAdminDashboardRefresh((value)=>value+1)}
-        disabled={adminDashboardLoading}><Text style={s.seeAll}>{adminDashboardLoading?'Refreshing…':'Refresh catalogue'}</Text></TouchableOpacity>
+      {!editor && <TouchableOpacity accessibilityRole="button" style={{alignSelf:'flex-end',paddingVertical:10}} onPress={()=>setAdminDashboardRefresh((value)=>value+1)}
+        disabled={adminDashboardLoading}><Text style={s.seeAll}>{adminDashboardLoading?'Refreshing…':'Refresh catalogue'}</Text></TouchableOpacity>}
       {adminDashboardLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F"/><Text style={s.sub}>Checking administrator access and loading the catalogue…</Text></View> :
         !!adminDashboardError ? <Text style={s.catalogueError} accessibilityRole="alert">{adminDashboardError}</Text> :
-        data&&catalogueAdminAllowed ? renderAdminDashboard(data) : <Text style={s.sub}>Catalogue administrator access is required.</Text>}
+        data&&catalogueAdminAllowed ? (editor?renderCatalogueDraftEditor(editor,data):renderAdminDashboard(data)) : <Text style={s.sub}>Catalogue administrator access is required.</Text>}
     </View>;
   }
 
@@ -1728,12 +1873,18 @@ export default function App() {
         {(['all','published','draft','archived'] as const).map((status)=><TouchableOpacity key={status} accessibilityRole="button" accessibilityState={{selected:adminFilter===status}}
           onPress={()=>setAdminFilter(status)} style={[s.myListChip,adminFilter===status&&s.myListChipActive]}><Text style={[s.myListChipText,adminFilter===status&&s.myListChipTextActive]}>{status==='all'?'All statuses':status[0].toUpperCase()+status.slice(1)}</Text></TouchableOpacity>)}
       </View>}
-      <Text style={s.sub}>Read-only review · Editing and approval tools will follow.</Text>
+      {!!adminDraftFeedback&&<Text style={s.cityStatusText}>{adminDraftFeedback}</Text>}
+      {adminView==='experiences' ? <View style={{marginVertical:8,gap:8}}>
+        <TouchableOpacity accessibilityRole="button" style={[s.cta,!!adminDraftPending&&s.disabled]} disabled={!!adminDraftPending} onPress={()=>openCatalogueDraft()}><Text style={s.ctaText}>＋ Create experience draft</Text></TouchableOpacity>
+        <Text style={s.sub}>Only private, unverified drafts can be edited. Publishing and verification tools will follow.</Text>
+      </View> : <Text style={s.sub}>Read-only review · Approval tools will follow.</Text>}
       {adminView==='experiences' ? (activities.length===0?<Text style={s.sub}>No matching experiences.</Text>:activities.map((row)=><View key={row.id} style={s.adminRecord}>
         <Text style={s.activityTitle}>{row.title}</Text><Text style={s.sub}>{cityLabel(row.city_id)}</Text>
         <View style={s.myListChipRow}><Text style={s.adminStatus}>{row.publication_status.toUpperCase()}</Text><Text style={s.adminStatus}>{row.verification_status.toUpperCase()}</Text>
           <Text style={s.adminStatus}>{row.is_official_city_list?'OFFICIAL CITY LIST':'OUTSIDE OFFICIAL LIST'}</Text></View>
         {!!row.description&&<Text style={s.sub}>{row.description}</Text>}
+        {isEditableCatalogueDraft(row)&&<TouchableOpacity accessibilityRole="button" style={[s.questButton,{alignSelf:'flex-start'},!!adminDraftPending&&s.disabled]} disabled={!!adminDraftPending}
+          onPress={()=>openCatalogueDraft(row)}><Text style={s.questButtonText}>Edit draft</Text></TouchableOpacity>}
       </View>)) : adminView==='collections' ? (collections.length===0?<Text style={s.sub}>No matching collections.</Text>:collections.map((row)=><View key={row.id} style={s.adminRecord}>
         <Text style={s.activityTitle}>{row.title}</Text><Text style={s.sub}>{row.publication_status.toUpperCase()} · {row.verification_status.toUpperCase()}</Text>
       </View>)) : (submissions.length===0?<View style={s.adminRecord}><Text style={s.activityTitle}>No matching submissions</Text><Text style={s.sub}>New member suggestions will appear here when submission tools are introduced.</Text></View>:
@@ -4031,7 +4182,7 @@ export default function App() {
                 if (nextPick < 0) nextPick = 0;
                 alleyPicks.push(remainingPicks.splice(nextPick, 1)[0]);
               }
-              const visibleActivities = (exploreCategory === 'All' ? publishedActivities : publishedActivities.filter((activity) => activity.category === exploreCategory)).slice(0, 8);
+              const visibleActivities = (exploreCategory === 'All' ? publishedActivities : publishedActivities.filter((activity) => activity.category === exploreCategory || (exploreCategory==='Views'&&activity.category==='Iconic View') || (exploreCategory==='Neighbourhoods'&&activity.category==='Neighbourhood'))).slice(0, 8);
               const activityEmoji = (category: string | null) => category === 'Food & Drink' ? '🍜' : category === 'Culture' ? '🏛️' : category === 'Outdoors' ? '🌿' : category === 'Adventure' ? '🧗' : '🌇';
               const alleyCardWidth = exploreCardWidth;
               return <>
