@@ -4703,7 +4703,7 @@ export default function App() {
             <Text style={s.sub}>Updates from your Scratch the City community.</Text>
             <View style={{flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:12,marginVertical:10}}>
               <TouchableOpacity accessibilityRole="button" disabled={!!notificationPending||notificationLoading} onPress={()=>{setNotificationError('');setNotificationRefresh((value)=>value+1);}}><Text style={s.seeAll}>{notificationLoading?'Refreshing…':'Refresh'}</Text></TouchableOpacity>
-              {hasUnreadNotifications&&<TouchableOpacity accessibilityRole="button" disabled={!!notificationPending} onPress={()=>void markNotificationsRead()}><Text style={s.seeAll}>{notificationPending?.kind==='all'?'Marking…':'Mark all as read'}</Text></TouchableOpacity>}
+              <TouchableOpacity accessibilityRole="button" accessibilityState={{disabled:!hasUnreadNotifications||!!notificationPending}} disabled={!hasUnreadNotifications||!!notificationPending} onPress={()=>void markNotificationsRead()}><Text style={[s.seeAll,(!hasUnreadNotifications||!!notificationPending)&&{opacity:0.5}]}>{notificationPending?.kind==='all'?'Marking…':'Mark all as read'}</Text></TouchableOpacity>
             </View>
             {!!notificationError&&<Text style={s.catalogueError} accessibilityRole="alert">{notificationError}</Text>}
             {notificationLoading&&!visibleNotificationData?<View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F"/><Text style={s.sub}>Loading notifications…</Text></View>:
