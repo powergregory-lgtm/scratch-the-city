@@ -187,6 +187,34 @@ type DirectConversation = { id: string; peerId: string; peerName: string; peerUs
 type DirectMessage = { id: string; sender_id: string; body: string; created_at: string; read_at: string | null };
 type SavedListGrouping = 'continent' | 'country' | 'interest' | 'all';
 type IdeasSection = 'cities' | 'collections' | 'quests' | 'experiences';
+const defaultIdeasSections:IdeasSection[]=['cities','collections','quests','experiences'];
+const ideasSectionLabels:Record<IdeasSection,string>={cities:'Your cities',collections:'Your collections',quests:'Personal side quests',experiences:'Saved experiences'};
+type IdeasSectionOrder={userId:string;sections:IdeasSection[]};
+const ideasSectionOrderKey=(userId:string)=>'stc.my-ideas.section-order.v1.'+userId;
+type IdeasDragItem={kind:'section';userId:string;section:IdeasSection} |
+  {kind:'experience';userId:string;grouping:SavedListGrouping;groupKey:string;activityId:string};
+function parseIdeasSectionOrder(raw:string|null):IdeasSection[] {
+  if(raw===null)return [...defaultIdeasSections];
+  const value:unknown=JSON.parse(raw);
+  if(!Array.isArray(value)||value.length!==defaultIdeasSections.length||new Set(value).size!==value.length||
+    !value.every((section)=>defaultIdeasSections.includes(section as IdeasSection)))throw new Error('Invalid My Ideas section order.');
+  return value as IdeasSection[];
+}
+function moveIdeaItem<T>(items:T[],from:number,to:number):T[]|null {
+  if(from<0||to<0||from>=items.length||to>=items.length||from===to)return null;
+  const next=[...items];const [item]=next.splice(from,1);next.splice(to,0,item);return next;
+}
+function moveIdeasSection(sections:IdeasSection[],source:IdeasSection,target:IdeasSection):IdeasSection[]|null {
+  return moveIdeaItem(sections,sections.indexOf(source),sections.indexOf(target));
+}
+function ideasDragKey(item:IdeasDragItem):string {
+  return item.kind==='section'?'section:'+item.section:JSON.stringify(['experience',item.grouping,item.groupKey,item.activityId]);
+}
+function canDropIdeasItem(source:IdeasDragItem|null,target:IdeasDragItem,currentUserId:string|null):boolean {
+  if(!source||!currentUserId||source.userId!==currentUserId||target.userId!==currentUserId||source.kind!==target.kind||ideasDragKey(source)===ideasDragKey(target))return false;
+  return source.kind==='section'&&target.kind==='section' ||
+    source.kind==='experience'&&target.kind==='experience'&&source.grouping===target.grouping&&source.groupKey===target.groupKey;
+}
 type SavedListGroup = { key: string; label: string; items: Activity[] };
 type SavedIdeaOrder = {userId:string;ids:string[] | null};
 const savedIdeaOrderKey=(userId:string)=>'stc.my-ideas.experience-order.v1.'+userId;
@@ -218,19 +246,23 @@ function groupSavedIdeas(items:Activity[],grouping:SavedListGrouping,ids:string[
     key:label,label,items:ids===null && grouping!=='all'?[...group].sort((a,b)=>a.cityName.localeCompare(b.cityName)||a.title.localeCompare(b.title)):group
   }));
 }
-function moveSavedIdea(items:Activity[],grouping:SavedListGrouping,ids:string[] | null,groupKey:string,activityId:string,direction:-1|1):string[] | null {
+function moveSavedIdeaTo(items:Activity[],grouping:SavedListGrouping,ids:string[] | null,groupKey:string,activityId:string,targetId:string):string[] | null {
   const groups=groupSavedIdeas(items,grouping,ids);
   const group=groups.find((entry)=>entry.key===groupKey);
+  if(!group)return null;
+  const groupIds=group.items.map((item)=>item.id);
+  const moved=moveIdeaItem(groupIds,groupIds.indexOf(activityId),groupIds.indexOf(targetId));
+  if(!moved)return null;
+  // Keep every other group's positions intact while moving the selected item within its group.
+  const order=(ids===null?groups.flatMap((entry)=>entry.items):orderSavedIdeas(items,ids)).map((item)=>item.id);
+  const members=new Set(groupIds);let nextIndex=0;
+  return order.map((id)=>members.has(id)?moved[nextIndex++]:id);
+}
+function moveSavedIdea(items:Activity[],grouping:SavedListGrouping,ids:string[] | null,groupKey:string,activityId:string,direction:-1|1):string[] | null {
+  const group=groupSavedIdeas(items,grouping,ids).find((entry)=>entry.key===groupKey);
   const index=group?.items.findIndex((item)=>item.id===activityId)??-1;
   const target=group?.items[index+direction];
-  if(index<0 || !target)return null;
-  // On the first manual move, keep the currently visible group order as the baseline.
-  // Subsequent changes swap only the selected two canonical IDs in the single custom order.
-  const order=(ids===null?groups.flatMap((entry)=>entry.items):orderSavedIdeas(items,ids)).map((item)=>item.id);
-  const from=order.indexOf(activityId),to=order.indexOf(target.id);
-  if(from<0 || to<0)return null;
-  [order[from],order[to]]=[order[to],order[from]];
-  return order;
+  return index<0||!target?null:moveSavedIdeaTo(items,grouping,ids,groupKey,activityId,target.id);
 }
 type TravelPlan = { id: string; owner_id: string; name: string; destination_name: string; destination_country: string | null; destination_city_id?: string | null; description: string | null; start_date: string | null; end_date: string | null; created_at: string };
 function continentForCountry(country: string) {
@@ -594,8 +626,17 @@ export default function App() {
   const savedIdeaOrderRef=useRef<SavedIdeaOrder|null>(null);
   const [reorderingSavedIdeas,setReorderingSavedIdeas]=useState(false);
   const [savedIdeaOrderError,setSavedIdeaOrderError]=useState('');
+  const [ideasSectionOrder,setIdeasSectionOrder]=useState<IdeasSectionOrder|null>(null);
+  const ideasSectionOrderRef=useRef<IdeasSectionOrder|null>(null);
+  const [customizingIdeaSections,setCustomizingIdeaSections]=useState(false);
+  const [ideasSectionOrderError,setIdeasSectionOrderError]=useState('');
+  const ideasDragRef=useRef<IdeasDragItem|null>(null);
+  const [ideasDragSource,setIdeasDragSource]=useState<string|null>(null);
+  const [ideasDragHover,setIdeasDragHover]=useState<string|null>(null);
   useEffect(()=>{
     setReorderingSavedIdeas(false);setSavedIdeaOrderError('');
+    setCustomizingIdeaSections(false);setIdeasSectionOrderError('');
+    ideasSectionOrderRef.current=null;setIdeasSectionOrder(null);
     savedIdeaOrderRef.current=null;setSavedIdeaOrder(null);
     if(!currentUserId)return;
     let ids:string[]|null=null;
@@ -603,7 +644,17 @@ export default function App() {
     catch{setSavedIdeaOrderError('Could not load the order saved on this device. You can try reordering again.');}
     const record={userId:currentUserId,ids};
     savedIdeaOrderRef.current=record;setSavedIdeaOrder(record);
+    let sections=[...defaultIdeasSections];
+    try{sections=parseIdeasSectionOrder(localStorage.getItem(ideasSectionOrderKey(currentUserId)));}
+    catch{setIdeasSectionOrderError('Could not load your section order. You can customize it again.');}
+    const layout={userId:currentUserId,sections};
+    ideasSectionOrderRef.current=layout;setIdeasSectionOrder(layout);
   },[currentUserId]);
+  useEffect(()=>{
+    ideasDragRef.current=null;setIdeasDragSource(null);setIdeasDragHover(null);
+  },[currentUserId,tab,screen,savedListGrouping,reorderingSavedIdeas,customizingIdeaSections]);
+  const ideasSectionOrderReady=!!currentUserId&&ideasSectionOrder?.userId===currentUserId;
+  const orderedIdeasSections=ideasSectionOrderReady?ideasSectionOrder?.sections??defaultIdeasSections:defaultIdeasSections;
   const savedIdeaOrderReady=!!currentUserId && savedIdeaOrder?.userId===currentUserId;
   const customSavedIdeaIds=savedIdeaOrderReady?savedIdeaOrder?.ids??null:null;
   const savedListGroups=useMemo(()=>groupSavedIdeas(savedActivities,savedListGrouping,customSavedIdeaIds),
@@ -1360,12 +1411,194 @@ export default function App() {
     if(next)saveIdeaOrder(next);
   }
 
+  function saveIdeasSectionOrder(sections:IdeasSection[],reset=false) {
+    const userId=currentUserId;
+    if(!userId||currentUserIdRef.current!==userId||ideasSectionOrderRef.current?.userId!==userId)return;
+    try{
+      const key=ideasSectionOrderKey(userId);
+      if(reset)localStorage.removeItem(key);
+      else localStorage.setItem(key,JSON.stringify(sections));
+      const record={userId,sections};
+      ideasSectionOrderRef.current=record;setIdeasSectionOrder(record);setIdeasSectionOrderError('');
+    }catch{setIdeasSectionOrderError('Could not save your section order on this device. Your layout is unchanged.');}
+  }
+
+  function reorderIdeasSection(source:IdeasSection,target:IdeasSection) {
+    const record=ideasSectionOrderRef.current;
+    if(!customizingIdeaSections||!currentUserId||currentUserIdRef.current!==currentUserId||record?.userId!==currentUserId)return;
+    const next=moveIdeasSection(record.sections,source,target);
+    if(next)saveIdeasSectionOrder(next);
+  }
+
+  function ideasDragEnabled(item:IdeasDragItem) {
+    if(Platform.OS!=='web'||!currentUserId||currentUserIdRef.current!==currentUserId||item.userId!==currentUserId)return false;
+    return item.kind==='section'?customizingIdeaSections&&ideasSectionOrderReady:
+      !customizingIdeaSections&&reorderingSavedIdeas&&savedIdeaOrderReady&&savedListReady&&!listsLoading&&!listsError&&!bucketPendingRef.current&&!completingActivity&&item.grouping===savedListGrouping;
+  }
+
+  function clearIdeasDrag() {
+    ideasDragRef.current=null;setIdeasDragSource(null);setIdeasDragHover(null);
+  }
+
+  function dropIdeasItem(target:IdeasDragItem) {
+    const source=ideasDragRef.current;
+    clearIdeasDrag();
+    if(!source||!ideasDragEnabled(target)||!canDropIdeasItem(source,target,currentUserId))return;
+    if(source.kind==='section'&&target.kind==='section'){reorderIdeasSection(source.section,target.section);return;}
+    if(source.kind==='experience'&&target.kind==='experience'){
+      const record=savedIdeaOrderRef.current;
+      if(!record||record.userId!==currentUserId)return;
+      const next=moveSavedIdeaTo(savedActivities,savedListGrouping,record.ids,target.groupKey,source.activityId,target.activityId);
+      if(next)saveIdeaOrder(next);
+    }
+  }
+
+  function renderIdeasDragHandle(item:IdeasDragItem) {
+    if(!ideasDragEnabled(item))return null;
+    const key=ideasDragKey(item);
+    return React.createElement('div' as any,{
+      draggable:true,title:'Click and drag to reorder','aria-hidden':true,
+      onDragStart:(event:any)=>{
+        if(!ideasDragEnabled(item)){event.preventDefault();return;}
+        event.stopPropagation();
+        event.dataTransfer.setData('application/x-stc-ideas-order','move');
+        event.dataTransfer.effectAllowed='move';
+        ideasDragRef.current=item;setIdeasDragSource(key);setIdeasDragHover(null);
+      },
+      onDragEnd:clearIdeasDrag,
+      style:{cursor:ideasDragSource===key?'grabbing':'grab',userSelect:'none',padding:'10px 7px',color:'#174B65',fontSize:23,lineHeight:1,flexShrink:0}
+    },'⠿');
+  }
+
+  function renderIdeasDropTarget(item:IdeasDragItem,content:React.ReactNode) {
+    const key=ideasDragKey(item);
+    if(!ideasDragEnabled(item))return <React.Fragment key={key}>{content}</React.Fragment>;
+    return React.createElement('div' as any,{
+      key,
+      onDragOver:(event:any)=>{
+        if(!ideasDragEnabled(item)||!canDropIdeasItem(ideasDragRef.current,item,currentUserId))return;
+        event.preventDefault();event.stopPropagation();event.dataTransfer.dropEffect='move';
+        setIdeasDragHover((current)=>current===key?current:key);
+      },
+      onDragLeave:(event:any)=>{
+        if(event.relatedTarget?.nodeType && event.currentTarget.contains(event.relatedTarget))return;
+        setIdeasDragHover((current)=>current===key?null:current);
+      },
+      onDrop:(event:any)=>{
+        if(!ideasDragRef.current)return;
+        event.preventDefault();event.stopPropagation();dropIdeasItem(item);
+      },
+      style:{borderRadius:12,outline:ideasDragHover===key?'2px solid #397454':'none',outlineOffset:-2,
+        opacity:ideasDragSource===key?0.6:1}
+    },content);
+  }
+
   function renderSavedIdeaMoveButton(groupKey:string,activity:Activity,direction:-1|1,disabled:boolean) {
     return <TouchableOpacity style={[s.ideaMoveButton,disabled && s.disabled]} accessibilityRole="button"
       accessibilityLabel={`Move ${activity.title} ${direction===-1?'up':'down'}`} accessibilityState={{disabled}}
       disabled={disabled} onPress={()=>reorderSavedExperience(groupKey,activity.id,direction)}>
       <Text style={s.ideaMoveText}>{direction===-1?'↑':'↓'}</Text>
     </TouchableOpacity>;
+  }
+
+  function renderSavedIdeasExperiences() {
+    return <View style={s.myListCitiesSection}>
+            {renderIdeasSectionHeader('experiences','Saved experiences',savedListReady && !listsError ? savedActivities.length+' saved' : '')}
+            {!collapsedIdeasSections.experiences && <>
+            <View style={s.myListControls}>
+              <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center',gap:8,marginBottom:10}}>
+                <Text style={[s.myListControlTitle,{marginBottom:0,flex:1}]}>ORGANISE YOUR ADVENTURES</Text>
+                <TouchableOpacity accessibilityRole="button" accessibilityState={{selected:reorderingSavedIdeas}} 
+                  style={[s.myListChip,reorderingSavedIdeas && s.myListChipActive,(!reorderingSavedIdeas && (!savedIdeaOrderReady || !savedListReady || listsLoading || !!listsError || savedActivities.length<2)) && s.disabled]}
+                  disabled={!reorderingSavedIdeas && (!savedIdeaOrderReady || !savedListReady || listsLoading || !!listsError || savedActivities.length<2)}
+                  onPress={()=>setReorderingSavedIdeas((value)=>!value)}>
+                  <Text style={[s.myListChipText,reorderingSavedIdeas && s.myListChipTextActive]}>{reorderingSavedIdeas?'Done':'Reorder'}</Text>
+                </TouchableOpacity>
+              </View>
+              <View style={s.myListChipRow}>
+                {([['continent','Continent'],['country','Country'],['interest','Interest'],['all','All items']] as [SavedListGrouping,string][]).map(([value,label]) => <TouchableOpacity key={value} style={[s.myListChip, savedListGrouping === value && s.myListChipActive]} onPress={() => { setSavedListGrouping(value); setExpandedSavedGroups({}); }}><Text style={[s.myListChipText, savedListGrouping === value && s.myListChipTextActive]}>{label}</Text></TouchableOpacity>)}
+                <View style={[s.myListChip, s.myListChipDisabled]}><Text style={s.myListChipDisabledText}>Distance · soon</Text></View>
+              </View>
+              {savedListGrouping !== 'all' && <Text style={s.myListPrivacyNote}>Distance sorting will be available when you choose an optional, private home city. No location tracking required.</Text>}
+              {reorderingSavedIdeas && <>
+                <Text style={s.sub}>{Platform.OS==='web'?'Drag the grip or use the arrows to move experiences within a group.':'Use the arrows to move experiences within a group.'} Choose All items to arrange your whole list. Order is saved on this device.</Text>
+                {customSavedIdeaIds!==null && <TouchableOpacity accessibilityRole="button" style={{alignSelf:'flex-start',paddingVertical:10}}
+                  onPress={()=>saveIdeaOrder(null)}><Text style={s.seeAll}>Reset to default order</Text></TouchableOpacity>}
+              </>}
+              {!!savedIdeaOrderError && <Text style={s.catalogueError}>{savedIdeaOrderError}</Text>}
+            </View>
+            {(!savedListReady && !listsError) || listsLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading your list…</Text></View> : listsError ? <Text style={s.catalogueError}>{listsError}</Text> : savedActivities.length === 0 ? <View style={s.empty}>
+              <Text style={{fontSize:52, marginBottom:16}}>🧳</Text>
+              <Text style={s.emptyText}>No individual experiences saved yet. Explore a city and save an experience.</Text>
+              <TouchableOpacity style={s.cta} onPress={() => { setTab('Explore'); setScreen('home'); }}><Text style={s.ctaText}>Discover experiences  →</Text></TouchableOpacity>
+            </View> : savedListGroups.map((group) => <View key={group.key} style={s.myListGroup}>
+              <TouchableOpacity style={s.myListGroupHeader} accessibilityRole="button" accessibilityState={{expanded:expandedSavedGroups[group.key]!==false}} onPress={() => setExpandedSavedGroups((current) => ({ ...current, [group.key]: current[group.key] === false ? true : false }))}>
+                <View style={{flex:1}}><Text style={s.myListGroupTitle}>{group.label}</Text><Text style={s.myListGroupCount}>{group.items.length} {group.items.length === 1 ? 'experience' : 'experiences'}</Text></View>
+                <Text style={s.myListGroupChevron}>{expandedSavedGroups[group.key] === false ? '+' : '−'}</Text>
+              </TouchableOpacity>
+              {expandedSavedGroups[group.key] !== false && group.items.map((activity,index)=>{
+                const dragItem:IdeasDragItem={kind:'experience',userId:currentUserId??'',grouping:savedListGrouping,groupKey:group.key,activityId:activity.id};
+                return renderIdeasDropTarget(dragItem,<View style={s.myListActivity}>
+                {renderIdeasDragHandle(dragItem)}
+                <TouchableOpacity style={s.activityDetailLink} accessibilityRole="button" onPress={() => { setActivityCityReturnId(null); setActivityCollectionReturnId(null); setSelectedActivity(activity); setSaveMessage('Saved to My Lists!'); setTab('Explore'); setScreen('activity'); }}>
+                  <View style={s.myListActivityIcon}><Text style={{fontSize:22}}>♡</Text></View>
+                  <View style={{flex:1,paddingHorizontal:12}}><Text style={s.tag}>{(activity.category || 'EXPERIENCE').toUpperCase()}</Text><Text style={s.activityTitle}>{activity.title}</Text><Text style={s.sub}>{activity.cityName} · {activity.country}</Text></View>
+                  {!reorderingSavedIdeas && <Text style={s.plus}>›</Text>}
+                </TouchableOpacity>
+                {reorderingSavedIdeas && <View style={{flexDirection:'row',gap:4}}>
+                  {renderSavedIdeaMoveButton(group.key,activity,-1,index===0 || !savedIdeaOrderReady || !!bucketPending || completingActivity)}
+                  {renderSavedIdeaMoveButton(group.key,activity,1,index===group.items.length-1 || !savedIdeaOrderReady || !!bucketPending || completingActivity)}
+                </View>}
+              </View>);
+              })}
+            </View>)}
+            </>}
+            </View>;
+  }
+
+  function renderIdeasSectionCustomization() {
+    const custom=orderedIdeasSections.some((section,index)=>section!==defaultIdeasSections[index]);
+    return <View style={s.ideasLayoutTools}>
+      <View style={{flexDirection:'row',alignItems:'center',justifyContent:customizingIdeaSections?'space-between':'flex-end',gap:8}}>
+        {customizingIdeaSections && <Text style={s.sub}>Arrange your My Ideas sections</Text>}
+        <TouchableOpacity accessibilityRole="button" accessibilityState={{selected:customizingIdeaSections,disabled:!ideasSectionOrderReady}}
+          disabled={!ideasSectionOrderReady} style={[s.myListChip,customizingIdeaSections&&s.myListChipActive,!ideasSectionOrderReady&&s.disabled]}
+          onPress={()=>{clearIdeasDrag();setCustomizingIdeaSections((current)=>!current);setReorderingSavedIdeas(false);}}>
+          <Text style={[s.myListChipText,customizingIdeaSections&&s.myListChipTextActive]}>{customizingIdeaSections?'Done':'Customize sections'}</Text>
+        </TouchableOpacity>
+      </View>
+      {customizingIdeaSections && <>
+        <Text style={s.sub}>{Platform.OS==='web'?'Drag the grips or use the arrows to arrange your sections.':'Use the arrows to arrange your sections.'} Order is saved on this device.</Text>
+        {orderedIdeasSections.map((section,index)=>{
+          const dragItem:IdeasDragItem={kind:'section',section,userId:currentUserId??''};
+          return renderIdeasDropTarget(dragItem,<View style={s.ideasLayoutRow}>
+            {renderIdeasDragHandle(dragItem)}
+            <Text style={[s.activityTitle,{flex:1,minWidth:0}]}>{ideasSectionLabels[section]}</Text>
+            {([-1,1] as const).map((direction)=>{
+              const target=orderedIdeasSections[index+direction];const disabled=!target||!ideasSectionOrderReady;
+              return <TouchableOpacity key={direction} style={[s.ideaMoveButton,disabled&&s.disabled]} accessibilityRole="button"
+                accessibilityLabel={`Move ${ideasSectionLabels[section]} ${direction===-1?'up':'down'}`} accessibilityState={{disabled}}
+                disabled={disabled} onPress={()=>{if(target)reorderIdeasSection(section,target);}}>
+                <Text style={s.ideaMoveText}>{direction===-1?'↑':'↓'}</Text>
+              </TouchableOpacity>;
+            })}
+          </View>);
+        })}
+        {custom&&<TouchableOpacity accessibilityRole="button" style={{alignSelf:'flex-start',paddingVertical:6}}
+          onPress={()=>saveIdeasSectionOrder([...defaultIdeasSections],true)}><Text style={s.seeAll}>Reset section order</Text></TouchableOpacity>}
+      </>}
+      {!!ideasSectionOrderError && <Text style={s.catalogueError}>{ideasSectionOrderError}</Text>}
+    </View>;
+  }
+
+  function renderMyIdeasSections() {
+    return <>
+      {renderIdeasSectionCustomization()}
+      {!customizingIdeaSections && orderedIdeasSections.map((section)=><React.Fragment key={section}>
+        {section==='cities'?renderMyCities():section==='collections'?renderCollectionSection('My Lists'):
+          section==='quests'?renderPersonalQuests('ideas'):renderSavedIdeasExperiences()}
+      </React.Fragment>)}
+    </>;
   }
 
   function renderIdeasSectionHeader(section:IdeasSection,title:string,summary:string) {
@@ -1532,7 +1765,7 @@ export default function App() {
         onPress={()=>{setMessagesScreen(false);setNotificationScreen(false);setSettingsScreen(false);setViewedProfileId(null);setViewedProfile(null);setScreen('home');setTab('Profile');}}
         style={{paddingVertical:8}}><Text style={s.seeAll}>View completed side quests in Memories ({completedCount}) →</Text></TouchableOpacity>}
       {inMemories && <TouchableOpacity accessibilityRole="button"
-        onPress={()=>{setCollapsedIdeasSections((current)=>({...current,quests:false}));setMyListSection('ideas');setScreen('home');setTab('My Lists');}}
+        onPress={()=>{setCustomizingIdeaSections(false);setCollapsedIdeasSections((current)=>({...current,quests:false}));setMyListSection('ideas');setScreen('home');setTab('My Lists');}}
         style={{paddingVertical:8}}><Text style={s.seeAll}>View planned side quests in My Ideas →</Text></TouchableOpacity>}
       {!questDataReady && !personalQuestError ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading side quests…</Text></View> :
         visible.length===0 && !questLoading && !personalQuestError ? <View style={s.myListCityEmpty}><Text style={s.sub}>{inMemories?'No completed side quests yet. Your finished personal goals will appear here.':'No planned side quests yet. Create a goal of your own.'}</Text></View> :
@@ -4466,57 +4699,7 @@ export default function App() {
                 <View style={s.myListStat}><Text style={s.myListStatValue}>{savedContinentCount}</Text><Text style={s.myListStatLabel}>CONTINENTS</Text></View>
               </View>
             </View>
-            {renderMyCities()}
-            {renderCollectionSection('My Lists')}
-            {renderPersonalQuests('ideas')}
-            <View style={s.myListCitiesSection}>
-            {renderIdeasSectionHeader('experiences','Saved experiences',savedListReady && !listsError ? savedActivities.length+' saved' : '')}
-            {!collapsedIdeasSections.experiences && <>
-            <View style={s.myListControls}>
-              <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center',gap:8,marginBottom:10}}>
-                <Text style={[s.myListControlTitle,{marginBottom:0,flex:1}]}>ORGANISE YOUR ADVENTURES</Text>
-                <TouchableOpacity accessibilityRole="button" accessibilityState={{selected:reorderingSavedIdeas}} 
-                  style={[s.myListChip,reorderingSavedIdeas && s.myListChipActive,(!reorderingSavedIdeas && (!savedIdeaOrderReady || !savedListReady || listsLoading || !!listsError || savedActivities.length<2)) && s.disabled]}
-                  disabled={!reorderingSavedIdeas && (!savedIdeaOrderReady || !savedListReady || listsLoading || !!listsError || savedActivities.length<2)}
-                  onPress={()=>setReorderingSavedIdeas((value)=>!value)}>
-                  <Text style={[s.myListChipText,reorderingSavedIdeas && s.myListChipTextActive]}>{reorderingSavedIdeas?'Done':'Reorder'}</Text>
-                </TouchableOpacity>
-              </View>
-              <View style={s.myListChipRow}>
-                {([['continent','Continent'],['country','Country'],['interest','Interest'],['all','All items']] as [SavedListGrouping,string][]).map(([value,label]) => <TouchableOpacity key={value} style={[s.myListChip, savedListGrouping === value && s.myListChipActive]} onPress={() => { setSavedListGrouping(value); setExpandedSavedGroups({}); }}><Text style={[s.myListChipText, savedListGrouping === value && s.myListChipTextActive]}>{label}</Text></TouchableOpacity>)}
-                <View style={[s.myListChip, s.myListChipDisabled]}><Text style={s.myListChipDisabledText}>Distance · soon</Text></View>
-              </View>
-              {savedListGrouping !== 'all' && <Text style={s.myListPrivacyNote}>Distance sorting will be available when you choose an optional, private home city. No location tracking required.</Text>}
-              {reorderingSavedIdeas && <>
-                <Text style={s.sub}>Move experiences up or down within a group. Choose All items to arrange your whole list. Order is saved on this device.</Text>
-                {customSavedIdeaIds!==null && <TouchableOpacity accessibilityRole="button" style={{alignSelf:'flex-start',paddingVertical:10}}
-                  onPress={()=>saveIdeaOrder(null)}><Text style={s.seeAll}>Reset to default order</Text></TouchableOpacity>}
-              </>}
-              {!!savedIdeaOrderError && <Text style={s.catalogueError}>{savedIdeaOrderError}</Text>}
-            </View>
-            {(!savedListReady && !listsError) || listsLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading your list…</Text></View> : listsError ? <Text style={s.catalogueError}>{listsError}</Text> : savedActivities.length === 0 ? <View style={s.empty}>
-              <Text style={{fontSize:52, marginBottom:16}}>🧳</Text>
-              <Text style={s.emptyText}>No individual experiences saved yet. Explore a city and save an experience.</Text>
-              <TouchableOpacity style={s.cta} onPress={() => { setTab('Explore'); setScreen('home'); }}><Text style={s.ctaText}>Discover experiences  →</Text></TouchableOpacity>
-            </View> : savedListGroups.map((group) => <View key={group.key} style={s.myListGroup}>
-              <TouchableOpacity style={s.myListGroupHeader} accessibilityRole="button" accessibilityState={{expanded:expandedSavedGroups[group.key]!==false}} onPress={() => setExpandedSavedGroups((current) => ({ ...current, [group.key]: current[group.key] === false ? true : false }))}>
-                <View style={{flex:1}}><Text style={s.myListGroupTitle}>{group.label}</Text><Text style={s.myListGroupCount}>{group.items.length} {group.items.length === 1 ? 'experience' : 'experiences'}</Text></View>
-                <Text style={s.myListGroupChevron}>{expandedSavedGroups[group.key] === false ? '+' : '−'}</Text>
-              </TouchableOpacity>
-              {expandedSavedGroups[group.key] !== false && group.items.map((activity,index) => <View key={activity.id} style={s.myListActivity}>
-                <TouchableOpacity style={s.activityDetailLink} accessibilityRole="button" onPress={() => { setActivityCityReturnId(null); setActivityCollectionReturnId(null); setSelectedActivity(activity); setSaveMessage('Saved to My Lists!'); setTab('Explore'); setScreen('activity'); }}>
-                  <View style={s.myListActivityIcon}><Text style={{fontSize:22}}>♡</Text></View>
-                  <View style={{flex:1,paddingHorizontal:12}}><Text style={s.tag}>{(activity.category || 'EXPERIENCE').toUpperCase()}</Text><Text style={s.activityTitle}>{activity.title}</Text><Text style={s.sub}>{activity.cityName} · {activity.country}</Text></View>
-                  {!reorderingSavedIdeas && <Text style={s.plus}>›</Text>}
-                </TouchableOpacity>
-                {reorderingSavedIdeas && <View style={{flexDirection:'row',gap:4}}>
-                  {renderSavedIdeaMoveButton(group.key,activity,-1,index===0 || !savedIdeaOrderReady || !!bucketPending || completingActivity)}
-                  {renderSavedIdeaMoveButton(group.key,activity,1,index===group.items.length-1 || !savedIdeaOrderReady || !!bucketPending || completingActivity)}
-                </View>}
-              </View>)}
-            </View>)}
-            </>}
-            </View>
+            {renderMyIdeasSections()}
             </>}
           </View> : <View style={s.listPage}>
             <Text style={s.sectionTitle}>Memories</Text>
@@ -4699,6 +4882,8 @@ const s = StyleSheet.create({
   cityVisitIconText:{fontSize:19,fontWeight:'800',color:'#587064'},
   cityVisitIconTextSelected:{color:'#FFF'},
   cityStatusText:{fontSize:10,fontWeight:'800',color:'#397454',marginTop:3},
+  ideasLayoutTools:{gap:9,marginBottom:12},
+  ideasLayoutRow:{flexDirection:'row',alignItems:'center',gap:7,backgroundColor:'#FFF',borderRadius:12,padding:10,borderWidth:1,borderColor:'#EEEAE3'},
   ideasSectionHeader:{flexDirection:'row',alignItems:'center',minHeight:44,paddingVertical:3},
   ideasSectionHeaderOpen:{marginBottom:10},
   myListCitiesSection:{backgroundColor:'#FFF',padding:13,borderRadius:17,borderWidth:1,borderColor:'#EEEAE3',marginBottom:15},
