@@ -38,6 +38,10 @@ COLLECTION_EDITORIAL_CHECK="$ROOT/supabase/checks/catalogue_collection_editorial
 COLLECTION_MANAGEMENT_MIGRATION="$ROOT/supabase/migrations/202612310020_catalogue_collection_management.sql"
 COLLECTION_MANAGEMENT_TESTS="$ROOT/supabase/tests/catalogue_collection_management_regression.sql"
 COLLECTION_MANAGEMENT_CHECK="$ROOT/supabase/checks/catalogue_collection_management_read_only.sql"
+COLLECTION_REVISION_MIGRATION="$ROOT/supabase/migrations/202612310021_catalogue_collection_revision_foundation.sql"
+COLLECTION_REVISION_TESTS="$ROOT/supabase/tests/catalogue_collection_revision_regression.sql"
+COLLECTION_REVISION_CHECK="$ROOT/supabase/checks/catalogue_collection_revision_read_only.sql"
+COLLECTION_REVISION_POST="$ROOT/supabase/checks/catalogue_collection_revision_backfill_read_only.sql"
 DB="stc_catalogue_fixture"
 
 if ! command -v docker >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; then
@@ -45,7 +49,7 @@ if ! command -v docker >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; then
   echo "Do not substitute your main Supabase database."
   exit 1
 fi
-for file in "$FIXTURE" "$REWARDS" "$UNDO" "$RETURN" "$MIGRATION" "$TESTS" "$DRAFT" "$PUBLISH" "$CITY_MIGRATION" "$CITY_TESTS" "$ADMIN_BOOTSTRAP" "$DRAFT_EDITOR_TESTS" "$EDITORIAL_MIGRATION" "$EDITORIAL_TESTS" "$SUBMISSION_MIGRATION" "$SUBMISSION_TESTS" "$SUBMISSION_PREFLIGHT" "$NOTIFICATION_FIXTURE" "$NOTIFICATION_MIGRATION" "$NOTIFICATION_TESTS" "$PUBLISHED_EDIT_MIGRATION" "$PUBLISHED_EDIT_TESTS" "$PUBLISHED_EDIT_CHECK" "$LIFECYCLE_MIGRATION" "$LIFECYCLE_TESTS" "$LIFECYCLE_CHECK" "$COLLECTION_DRAFT_MIGRATION" "$COLLECTION_DRAFT_TESTS" "$COLLECTION_DRAFT_CHECK" "$COLLECTION_EDITORIAL_MIGRATION" "$COLLECTION_EDITORIAL_TESTS" "$COLLECTION_EDITORIAL_CHECK" "$COLLECTION_MANAGEMENT_MIGRATION" "$COLLECTION_MANAGEMENT_TESTS" "$COLLECTION_MANAGEMENT_CHECK"; do
+for file in "$FIXTURE" "$REWARDS" "$UNDO" "$RETURN" "$MIGRATION" "$TESTS" "$DRAFT" "$PUBLISH" "$CITY_MIGRATION" "$CITY_TESTS" "$ADMIN_BOOTSTRAP" "$DRAFT_EDITOR_TESTS" "$EDITORIAL_MIGRATION" "$EDITORIAL_TESTS" "$SUBMISSION_MIGRATION" "$SUBMISSION_TESTS" "$SUBMISSION_PREFLIGHT" "$NOTIFICATION_FIXTURE" "$NOTIFICATION_MIGRATION" "$NOTIFICATION_TESTS" "$PUBLISHED_EDIT_MIGRATION" "$PUBLISHED_EDIT_TESTS" "$PUBLISHED_EDIT_CHECK" "$LIFECYCLE_MIGRATION" "$LIFECYCLE_TESTS" "$LIFECYCLE_CHECK" "$COLLECTION_DRAFT_MIGRATION" "$COLLECTION_DRAFT_TESTS" "$COLLECTION_DRAFT_CHECK" "$COLLECTION_EDITORIAL_MIGRATION" "$COLLECTION_EDITORIAL_TESTS" "$COLLECTION_EDITORIAL_CHECK" "$COLLECTION_MANAGEMENT_MIGRATION" "$COLLECTION_MANAGEMENT_TESTS" "$COLLECTION_MANAGEMENT_CHECK" "$COLLECTION_REVISION_MIGRATION" "$COLLECTION_REVISION_TESTS" "$COLLECTION_REVISION_CHECK" "$COLLECTION_REVISION_POST"; do
   if [[ ! -f "$file" ]]; then
     echo "Missing test input: $file"
     exit 1
@@ -592,5 +596,54 @@ if [[ "$(application_counts)" != "$BEFORE_COLLECTION_MANAGEMENT_COUNTS" ||
   exit 1
 fi
 run_sql "$COLLECTION_MANAGEMENT_TESTS"
+echo "Checking revision migration refuses the intentional empty legacy fixture..."
+if revision_failure="$(run_sql "$COLLECTION_REVISION_MIGRATION" 2>&1)"; then
+  echo "FAIL: revision migration accepted an empty published checklist." >&2
+  exit 1
+fi
+if [[ "$revision_failure" != *"Resolve empty, unordered or unavailable published checklists before enabling revisions."* ]]; then
+  printf '%s\n' "$revision_failure" >&2
+  exit 1
+fi
+echo "PASS: revision migration refused the intentional empty legacy collection."
+# Earlier synthetic regression deliberately inserted an empty published collection.
+# Archive just that synthetic fixture using the real management workflow before
+# taking the revision migration baseline; never silently repair live data.
+run_inline <<'SQL'
+do $$
+begin
+  if not exists(select 1 from public.catalogue_collections where id='50000000-0000-4000-8000-000000000002' and title='Other collection' and publication_status='published')
+    or exists(select 1 from public.catalogue_collection_activities where collection_id='50000000-0000-4000-8000-000000000002')
+    or exists(select 1 from public.user_saved_collections where collection_id='50000000-0000-4000-8000-000000000002') then
+    raise exception 'FAIL: unexpected synthetic empty collection';
+  end if;
+end;
+$$;
+set role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000001',false);
+select public.manage_catalogue_collection('50000000-0000-4000-8000-000000000002','archive',
+  public.read_catalogue_collection_management_review('50000000-0000-4000-8000-000000000002'),null,'Archive intentional empty synthetic fixture')->>'success';
+reset role;
+SQL
+echo "Applying collection revision and earned achievement foundation in the disposable database..."
+revision_management_fingerprint() {
+  local result
+  result="$(docker exec -i "$CID" psql -X -Atq -v ON_ERROR_STOP=1 -U postgres -d "$DB" < "$COLLECTION_REVISION_CHECK")"
+  printf '%s\n' "$result" | grep -F 'Collection management audit fingerprint (unchanged across migration)|'
+}
+BEFORE_COLLECTION_REVISION_COUNTS="$(application_counts)"
+BEFORE_COLLECTION_REVISION_FINGERPRINT="$(lifecycle_fingerprint)"
+BEFORE_MANAGEMENT_AUDIT_FINGERPRINT="$(revision_management_fingerprint)"
+run_sql "$COLLECTION_REVISION_CHECK"
+run_sql "$COLLECTION_REVISION_MIGRATION"
+run_sql "$COLLECTION_REVISION_CHECK"
+run_sql "$COLLECTION_REVISION_POST"
+if [[ "$(application_counts)" != "$BEFORE_COLLECTION_REVISION_COUNTS" ||
+      "$(lifecycle_fingerprint)" != "$BEFORE_COLLECTION_REVISION_FINGERPRINT" ||
+      "$(revision_management_fingerprint)" != "$BEFORE_MANAGEMENT_AUDIT_FINGERPRINT" ]]; then
+  echo "FAIL: collection revision migration modified pre-existing application or audit data." >&2
+  exit 1
+fi
+run_sql "$COLLECTION_REVISION_TESTS"
 echo "PASS: disposable catalogue migration test completed."
 echo "No main database connection was made."
