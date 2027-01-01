@@ -913,5 +913,15 @@ if [[ "$(printf '%s\n' "$BEFORE_REGION" | grep -v '^04 Regional foundation metad
   exit 1
 fi
 run_sql "$ROOT/supabase/tests/catalogue_region_foundation_regression.sql"
+echo "Applying narrow administrator management read contracts..."
+ADMIN_READ_CHECK="$ROOT/supabase/checks/catalogue_admin_management_reads_read_only.sql"
+BEFORE_ADMIN_READ="$(docker exec -i "$CID" psql -X -Atq -v ON_ERROR_STOP=1 -U postgres -d "$DB" < "$ADMIN_READ_CHECK")"
+run_sql "$ROOT/supabase/migrations/202701010035_catalogue_admin_management_reads.sql"
+AFTER_ADMIN_READ="$(docker exec -i "$CID" psql -X -Atq -v ON_ERROR_STOP=1 -U postgres -d "$DB" < "$ADMIN_READ_CHECK")"
+if [[ "$(printf '%s\n' "$BEFORE_ADMIN_READ" | grep -v '^04 Administrator management read metadata|')" != "$(printf '%s\n' "$AFTER_ADMIN_READ" | grep -v '^04 Administrator management read metadata|')" ]]; then
+  echo "FAIL: administrator read migration altered protected data or existing permissions." >&2
+  exit 1
+fi
+run_sql "$ROOT/supabase/tests/catalogue_admin_management_reads_regression.sql"
 echo "PASS: disposable catalogue migration test completed."
 echo "No main database connection was made."
