@@ -845,5 +845,15 @@ end;
 $check$;
 SQL
 run_sql "$NOMINATION_TESTS"
+echo "Applying official nomination notifications in the disposable database..."
+NOMINATION_NOTIFY_CHECK="$ROOT/supabase/checks/official_nomination_notifications_read_only.sql"
+BEFORE_NOMINATION_NOTIFY="$(docker exec -i "$CID" psql -X -Atq -v ON_ERROR_STOP=1 -U postgres -d "$DB" < "$NOMINATION_NOTIFY_CHECK")"
+run_sql "$ROOT/supabase/migrations/202701010029_official_nomination_notifications.sql"
+AFTER_NOMINATION_NOTIFY="$(docker exec -i "$CID" psql -X -Atq -v ON_ERROR_STOP=1 -U postgres -d "$DB" < "$NOMINATION_NOTIFY_CHECK")"
+if [[ "$(printf '%s\n' "$BEFORE_NOMINATION_NOTIFY" | grep -v '^Notification security and workflow metadata|')" != "$(printf '%s\n' "$AFTER_NOMINATION_NOTIFY" | grep -v '^Notification security and workflow metadata|')" ]]; then
+  echo "FAIL: nomination notification migration changed protected baseline." >&2
+  exit 1
+fi
+run_sql "$ROOT/supabase/tests/official_nomination_notifications_regression.sql"
 echo "PASS: disposable catalogue migration test completed."
 echo "No main database connection was made."
