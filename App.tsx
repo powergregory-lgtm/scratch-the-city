@@ -359,6 +359,35 @@ async function loadAdminDashboard(client:NonNullable<typeof supabase>,userId:str
   return {userId,cities,activities,collections,collectionLinks,submissions};
 }
 
+async function readGeographicAccess(client:NonNullable<typeof supabase>,userId:string):Promise<GeographicAdminAccess>{
+  const {data,error}=await client.rpc('read_my_catalogue_admin_access');
+  if(error)throw error;
+  return parseGeographicAdminAccess(data,userId);
+}
+async function loadScopedSubmissionDashboard(client:NonNullable<typeof supabase>,userId:string,stillCurrent:()=>boolean):Promise<AdminDashboard|null>{
+  const access=await readGeographicAccess(client,userId);
+  if(!stillCurrent())return null;
+  if(!access.is_global&&!access.scopes.length)throw new Error('Administrator access is required.');
+  const cities:CityIdentity[]=[],activities:AdminActivityRow[]=[],submissions:AdminSubmissionRow[]=[];
+  // Limit queries explicitly, including public catalogue rows and the member's own submissions.
+  for(let i=0;i<access.city_ids.length;i+=50){
+    if(!stillCurrent())return null;
+    const ids=access.city_ids.slice(i,i+50);
+    const [c,a,s]=await Promise.all([
+      readCataloguePages<CityIdentity>((from,to)=>client.from('cities').select('id,name,country,slug').in('id',ids).order('name').order('id').range(from,to)),
+      readCataloguePages<AdminActivityRow>((from,to)=>client.from('activities').select(adminActivityFields).in('city_id',ids).order('id').range(from,to)),
+      readCataloguePages<AdminSubmissionRow>((from,to)=>client.from('catalogue_submissions').select(submissionFields).in('city_id',ids).order('created_at',{ascending:false}).order('id').range(from,to))
+    ]);
+    cities.push(...c);activities.push(...a);submissions.push(...s);
+  }
+  if(!stillCurrent())return null;
+  const latest=await readGeographicAccess(client,userId);
+  if(!stillCurrent())return null;
+  if(!latest.is_global&&!latest.scopes.length)throw new Error('Administrator access is required.');
+  const allowed=new Set(latest.city_ids);
+  return {userId,cities:cities.filter(c=>allowed.has(c.id)),activities:activities.filter(a=>allowed.has(a.city_id)),submissions:submissions.filter(s=>allowed.has(s.city_id)),collections:[],collectionLinks:[]};
+}
+
 function isAwaitingSubmissionReview(row:AdminSubmissionRow):boolean {
   return row.status==='pending'||row.status==='under_review';
 }
@@ -1469,6 +1498,13 @@ export default function App() {
   const [administrationError,setAdministrationError]=useState('');
   const [administrationRefresh,setAdministrationRefresh]=useState(0);
   const [manageAdministrators,setManageAdministrators]=useState(false);
+  const [scopedSubmissionsOpen,setScopedSubmissionsOpen]=useState(false);
+  const [scopedSubmissionData,setScopedSubmissionData]=useState<AdminDashboard|null>(null);
+  const [scopedSubmissionLoading,setScopedSubmissionLoading]=useState(false);
+  const [scopedSubmissionLoadError,setScopedSubmissionLoadError]=useState('');
+  const [scopedSubmissionRefresh,setScopedSubmissionRefresh]=useState(0);
+  const [scopedSubmissionFocus,setScopedSubmissionFocus]=useState<string|null>(null);
+  const scopedSubmissionVisit=useRef(0);
   const [adminScreenOwner,setAdminScreenOwner]=useState<string|null>(null);
   const [adminDashboard,setAdminDashboard]=useState<AdminDashboard|null>(null);
   const [adminDashboardLoading,setAdminDashboardLoading]=useState(false);
@@ -1652,9 +1688,24 @@ export default function App() {
   const ownGeographicAccess=geographicAccess?.user_id===currentUserId?geographicAccess:null;
   const administrationAllowed=!!ownGeographicAccess&&(ownGeographicAccess.is_global||ownGeographicAccess.scopes.length>0);
   const administrationActive=!!currentUserId&&administrationOwner===currentUserId;
+  const scopedSubmissionsActive=administrationActive&&scopedSubmissionsOpen;
+  const scopedSubmissionsActiveRef=useRef(scopedSubmissionsActive);
+  scopedSubmissionsActiveRef.current=scopedSubmissionsActive;
+  useEffect(()=>{
+    if(!scopedSubmissionsActive||!currentUserId||!supabase){setScopedSubmissionData(null);return;}
+    const userId=currentUserId,client=supabase,visit=scopedSubmissionVisit.current;let active=true;
+    const stillCurrent=()=>active&&currentUserIdRef.current===userId&&scopedSubmissionVisit.current===visit&&scopedSubmissionsActiveRef.current;
+    setScopedSubmissionData(null);setScopedSubmissionLoading(true);setScopedSubmissionLoadError('');
+    loadScopedSubmissionDashboard(client,userId,stillCurrent).then(data=>{
+      if(stillCurrent()&&data)setScopedSubmissionData(data);
+    }).catch(error=>{
+      if(stillCurrent())setScopedSubmissionLoadError(error&&typeof error==='object'&&'message' in error?String(error.message):'Could not load assigned submissions.');
+    }).finally(()=>{if(stillCurrent())setScopedSubmissionLoading(false);});
+    return()=>{active=false;};
+  },[scopedSubmissionsActive,currentUserId,scopedSubmissionRefresh,adminRoleRefresh]);
   const adminScreenActive=!!currentUserId&&adminScreenOwner===currentUserId;
   useEffect(()=>{
-    setAdministrationOwner(null);setGeographicAccess(null);setAdministrationError('');setManageAdministrators(false);
+    setAdministrationOwner(null);setGeographicAccess(null);setAdministrationError('');setManageAdministrators(false);scopedSubmissionVisit.current++;setScopedSubmissionsOpen(false);setScopedSubmissionData(null);setScopedSubmissionFocus(null);
   },[currentUserId]);
   useEffect(()=>{
     setGeographicAccess(null);setAdministrationError('');
@@ -2844,7 +2895,7 @@ export default function App() {
   }
 
   function closeSubmissionScreen() {
-    setAdministrationOwner(null);
+    setAdministrationOwner(null);scopedSubmissionVisit.current++;setScopedSubmissionsOpen(false);setScopedSubmissionData(null);setScopedSubmissionFocus(null);
     setNominationFocus(null);
     suggestionVisitRef.current++;
     setSubmissionScreenOwner(null);setMemberSubmissionData(null);setMemberSubmissionLoading(false);setMemberSubmissionLoadError('');
@@ -3087,11 +3138,60 @@ export default function App() {
     if(!currentUserId||currentUserIdRef.current!==currentUserId||!administrationAllowed||adminDraftPendingRef.current)return;
     closeSubmissionScreen();setAdminScreenOwner(null);setShowAccountMenu(false);
     setMessagesScreen(false);setNotificationScreen(false);setSettingsScreen(false);
-    setManageAdministrators(false);setAdministrationOwner(currentUserId);setGeographicAccess(null);setAdministrationLoading(true);setAdministrationRefresh(value=>value+1);
+    setManageAdministrators(false);setScopedSubmissionsOpen(false);setAdministrationOwner(currentUserId);setGeographicAccess(null);setAdministrationLoading(true);setAdministrationRefresh(value=>value+1);
   }
+  function openScopedSubmissions(userId:string,focusId?:string){
+    if(currentUserIdRef.current!==userId||adminDraftPendingRef.current)return;
+    closeSubmissionScreen();setAdminScreenOwner(null);setShowAccountMenu(false);setMessagesScreen(false);setNotificationScreen(false);setSettingsScreen(false);
+    setManageAdministrators(false);setAdminSubmissionReview(null);setAdminSubmissionError('');setAdminSubmissionLinkSearch('');
+    setAdminDraftFeedback('');setAdminSubmissionFilter('awaiting');setAdminCityFilter('');setAdminSearch('');
+    setScopedSubmissionFocus(focusId??null);if(focusId)setAdminSubmissionFilter('all');
+    setScopedSubmissionData(null);setScopedSubmissionLoadError('');setScopedSubmissionLoading(true);setAdministrationOwner(userId);setScopedSubmissionsOpen(true);setScopedSubmissionRefresh(v=>v+1);
+  }
+  function refreshScopedSubmissions(){
+    setAdminSubmissionReview(null);setAdminSubmissionError('');setAdminSubmissionLinkSearch('');
+    setScopedSubmissionData(null);setScopedSubmissionLoading(true);setScopedSubmissionRefresh(v=>v+1);
+  }
+  function renderScopedSubmissions(){
+    const data=scopedSubmissionData?.userId===currentUserId?scopedSubmissionData:null;
+    const review=adminSubmissionReview?.userId===currentUserId?adminSubmissionReview:null;
+    const busy=!!adminDraftPending;
+    const cityLabel=(id:string)=>{const c=data?.cities.find(city=>city.id===id);return c?c.name+' · '+c.country:'Unknown city';};
+    const rows=prioritizeSubmission((data?.submissions??[]).filter(row=>(!adminCityFilter||row.city_id===adminCityFilter)&&
+      (adminSubmissionFilter==='all'||(adminSubmissionFilter==='awaiting'?isAwaitingSubmissionReview(row):row.status===adminSubmissionFilter))&&
+      (row.proposed_title+' '+cityLabel(row.city_id)).toLowerCase().includes(adminSearch.trim().toLowerCase()))
+      .sort((a,b)=>Number(isAwaitingSubmissionReview(b))-Number(isAwaitingSubmissionReview(a))||b.created_at.localeCompare(a.created_at)),scopedSubmissionFocus);
+    return <View style={s.listPage}>
+      <TouchableOpacity accessibilityRole="button" disabled={busy} style={s.backLink} onPress={()=>{
+        if(review){setAdminSubmissionReview(null);setAdminSubmissionError('');setAdminSubmissionLinkSearch('');}
+        else{scopedSubmissionVisit.current++;setScopedSubmissionsOpen(false);setScopedSubmissionData(null);setScopedSubmissionFocus(null);setAdminDraftFeedback('');}
+      }}><Text style={s.backText}>← {review?'Back to submissions':'Administration'}</Text></TouchableOpacity>
+      <Text style={s.tag}>STC ADMINISTRATION</Text><Text style={s.sectionTitle}>Assigned submissions</Text>
+      <Text style={s.sub}>Review member proposals in your authorized cities. Approval does not publish an experience.</Text>
+      {scopedSubmissionLoading||administrationLoading?<ActivityIndicator color="#C96E4F"/>:scopedSubmissionLoadError?<Text style={s.catalogueError}>{scopedSubmissionLoadError}</Text>:!data||!administrationAllowed?<Text style={s.sub}>Administrator access is required. Refresh to check your assignments.</Text>:review&&data.submissions.some(row=>row.id===review.row.id&&row.city_id===review.row.city_id)?renderAdminSubmissionReview(review,data,true):<>
+        {!!adminDraftFeedback&&<Text style={s.profileCopy}>{adminDraftFeedback}</Text>}
+        <TextInput style={s.input} value={adminSearch} onChangeText={setAdminSearch} placeholder="Search by title or city"/>
+        <View style={s.myListChipRow}>{[{id:'',name:'All assigned cities'},...data.cities].map(city=><TouchableOpacity key={city.id||'all'} style={[s.myListChip,adminCityFilter===city.id&&s.myListChipActive]} onPress={()=>setAdminCityFilter(city.id)}><Text style={[s.myListChipText,adminCityFilter===city.id&&s.myListChipTextActive]}>{city.name}</Text></TouchableOpacity>)}</View>
+        <View style={s.myListChipRow}>{([['awaiting','Awaiting review'],['all','All submissions'],['changes_requested','Changes requested'],['approved','Approved'],['declined','Declined'],['withdrawn','Withdrawn']] as [SubmissionFilter,string][]).map(([filter,label])=><TouchableOpacity key={filter} style={[s.myListChip,adminSubmissionFilter===filter&&s.myListChipActive]} onPress={()=>setAdminSubmissionFilter(filter)}><Text style={[s.myListChipText,adminSubmissionFilter===filter&&s.myListChipTextActive]}>{label}</Text></TouchableOpacity>)}</View>
+        {scopedSubmissionFocus&&!data.submissions.some(row=>row.id===scopedSubmissionFocus)&&<Text style={s.sub}>This notification's submission is no longer available within your assignments.</Text>}
+        {!rows.length&&<Text style={s.sub}>No matching submissions in your assigned cities.</Text>}
+        {rows.map(row=><View key={row.id} style={[s.adminRecord,row.id===scopedSubmissionFocus&&s.notificationTargetCard]}>
+          {row.id===scopedSubmissionFocus&&<Text style={s.adminStatus}>From notification</Text>}
+          <Text style={s.activityTitle}>{row.proposed_title}</Text><Text style={s.sub}>{cityLabel(row.city_id)} · {new Date(row.created_at).toLocaleDateString()}</Text>
+          <Text style={s.adminStatus}>{approvalLabel(row)??submissionStatusLabels[row.status]}</Text>
+          {!!row.proposed_description&&<Text style={s.profileCopy}>{row.proposed_description}</Text>}
+          {!!row.review_notes&&<Text style={s.profileCopy}>Feedback: {row.review_notes}</Text>}
+          {isAwaitingSubmissionReview(row)&&(row.submitter_id===currentUserId?<Text style={s.sub}>Another administrator must review your own submission.</Text>:<TouchableOpacity accessibilityRole="button" disabled={busy} style={s.questButton} onPress={()=>openSubmissionReview(row,true)}><Text style={s.questButtonText}>Review submission →</Text></TouchableOpacity>)}
+        </View>)}
+      </>}
+      {!review&&<TouchableOpacity accessibilityRole="button" disabled={busy||scopedSubmissionLoading} style={s.backLink} onPress={()=>{refreshScopedSubmissions();setAdminRoleRefresh(v=>v+1);}}><Text style={s.backText}>Refresh assigned submissions</Text></TouchableOpacity>}
+    </View>;
+  }
+
   function renderAdministration(){
     const access=ownGeographicAccess;
     const authorizedCities=access?cities.filter(city=>access.city_ids.includes(city.id)):[];
+    if(scopedSubmissionsOpen)return renderScopedSubmissions();
     if(manageAdministrators&&access?.is_global&&currentUserId&&supabase&&!administrationLoading)return <AdministratorManagement key={currentUserId} client={supabase} userId={currentUserId} onBack={()=>setManageAdministrators(false)}/>;
     return <View style={s.listPage}>
       <TouchableOpacity accessibilityRole="button" style={s.backLink} onPress={()=>setAdministrationOwner(null)}><Text style={s.backText}>← Back</Text></TouchableOpacity>
@@ -3112,6 +3212,7 @@ export default function App() {
           {access.city_ids.length===0&&<Text style={s.sub}>No cities currently fall within your assignments.</Text>}
           {authorizedCities.length<access.city_ids.length&&<Text style={s.sub}>Some authorized cities are not in the currently loaded catalogue.</Text>}
         </View>
+        <TouchableOpacity accessibilityRole="button" style={s.cta} onPress={()=>{if(currentUserId)openScopedSubmissions(currentUserId);}}><Text style={s.ctaText}>Review assigned submissions →</Text></TouchableOpacity>
         {access.is_global&&<TouchableOpacity accessibilityRole="button" style={s.cta} onPress={()=>setManageAdministrators(true)}><Text style={s.ctaText}>Manage administrators →</Text></TouchableOpacity>}
         {access.is_global&&catalogueAdminAllowed&&<TouchableOpacity accessibilityRole="button" style={s.cta} onPress={()=>openCatalogueAdmin()}><Text style={s.ctaText}>Open catalogue workspace →</Text></TouchableOpacity>}
       </>}
@@ -4010,8 +4111,10 @@ export default function App() {
     </View>;
   }
 
-  function openSubmissionReview(row:AdminSubmissionRow) {
-    if(!catalogueAdminAllowed||!currentUserId||currentUserIdRef.current!==currentUserId||adminDashboard?.userId!==currentUserId||
+  function openSubmissionReview(row:AdminSubmissionRow,scoped=false) {
+    const data=scoped?scopedSubmissionData:adminDashboard;
+    const allowed=scoped?scopedSubmissionsActive&&administrationAllowed&&!!ownGeographicAccess?.city_ids.includes(row.city_id):catalogueAdminAllowed;
+    if(!allowed||!currentUserId||currentUserIdRef.current!==currentUserId||data?.userId!==currentUserId||!data.submissions.some(entry=>entry.id===row.id&&entry.city_id===row.city_id)||
       adminDraftPendingRef.current||row.submitter_id===currentUserId||!isAwaitingSubmissionReview(row))return;
     setAdminDraftFeedback('');setAdminDraftEditor(null);setAdminEditorialReview(null);
     setAdminSubmissionError('');setAdminSubmissionLinkSearch('');
@@ -4024,16 +4127,28 @@ export default function App() {
     setAdminSubmissionError('');
   }
 
-  async function confirmSubmissionReview() {
-    const userId=currentUserId,client=supabase,review=adminSubmissionReview,data=adminDashboard;
-    if(!userId||!client||!catalogueAdminAllowed||currentUserIdRef.current!==userId||data?.userId!==userId||
+  async function confirmSubmissionReview(scoped=false) {
+    const userId=currentUserId,client=supabase,review=adminSubmissionReview,data=scoped?scopedSubmissionData:adminDashboard;
+    const allowed=scoped?scopedSubmissionsActive&&administrationAllowed&&!!review&&!!ownGeographicAccess?.city_ids.includes(review.row.city_id):catalogueAdminAllowed;
+    if(!userId||!client||!allowed||currentUserIdRef.current!==userId||data?.userId!==userId||
       !review||review.userId!==userId||adminDraftPendingRef.current)return;
     const operation={userId};adminDraftPendingRef.current=operation;setAdminDraftPending(operation);
     setAdminSubmissionError('');setAdminDraftFeedback('');
     try{
-      const row=await reviewMemberSubmission(client,review,data.activities,()=>currentUserIdRef.current===userId);
-      if(currentUserIdRef.current!==userId)return;
+      const visit=scopedSubmissionVisit.current;
+      const stillCurrent=()=>currentUserIdRef.current===userId&&(!scoped||(scopedSubmissionsActiveRef.current&&scopedSubmissionVisit.current===visit));
+      if(scoped){
+        const access=await readGeographicAccess(client,userId);
+        if(!stillCurrent())return;
+        if(!access.city_ids.includes(review.row.city_id))throw new Error('Administrator access is required for this city. Refresh your assignments.');
+      }
+      const row=await reviewMemberSubmission(client,review,data.activities,stillCurrent);
+      if(!stillCurrent())return;
       setAdminSubmissionReview(null);setAdminSubmissionLinkSearch('');
+      if(scoped){
+        setAdminDraftFeedback(review.action==='approve_draft'?'Submission approved as a private, unverified draft. Publishing requires separate editorial review.':review.action==='approve_existing'?'Submission approved and linked to the existing experience.':review.action==='request_changes'?'Changes requested. The member can revise and resubmit.':'Submission declined. The member can see your reason.');
+        setAdminSubmissionFilter('all');setAdminCityFilter('');setAdminSearch('');refreshScopedSubmissions();return;
+      }
       if(review.action==='approve_draft'){
         setAdminDraftFeedback('Submission approved. The new experience is a private, unverified draft. Verify it before publishing.');
         setAdminView('experiences');setAdminFilter('draft');setAdminCityFilter(row.city_id);setAdminSearch('');
@@ -4050,9 +4165,10 @@ export default function App() {
     }
   }
 
-  function renderAdminSubmissionReview(review:SubmissionReview,data:AdminDashboard) {
+  function renderAdminSubmissionReview(review:SubmissionReview,data:AdminDashboard,scoped=false) {
     const row=review.row,city=data.cities.find((entry)=>entry.id===row.city_id);
-    const busy=adminDraftPending?.userId===currentUserId,disabled=!!adminDraftPending||!catalogueAdminAllowed;
+    const allowed=scoped?scopedSubmissionsActive&&administrationAllowed&&!!ownGeographicAccess?.city_ids.includes(row.city_id):catalogueAdminAllowed;
+    const busy=adminDraftPending?.userId===currentUserId,disabled=!!adminDraftPending||!allowed;
     const duplicates=matchingSubmissionActivities(row,data.activities);
     const possibleMatches=findProposalMatches({cityId:row.city_id,title:row.proposed_title,address:row.proposed_address,websiteUrl:row.proposed_website_url},
       data.activities.map((activity)=>({...activity,cityId:activity.city_id,publicationStatus:activity.publication_status,websiteUrl:activity.website_url})),
@@ -4124,11 +4240,11 @@ export default function App() {
       {!!adminSubmissionError&&<View>
         <Text style={s.catalogueError} accessibilityRole="alert">{adminSubmissionError}</Text>
         <TouchableOpacity accessibilityRole="button" disabled={busy} style={{paddingVertical:8,alignSelf:'flex-start'}} onPress={()=>{
-          setAdminSubmissionReview(null);setAdminSubmissionError('');setAdminSubmissionLinkSearch('');setAdminDashboardLoading(true);setAdminDashboardRefresh((value)=>value+1);
+          if(scoped){refreshScopedSubmissions();setAdminRoleRefresh(v=>v+1);}else{setAdminSubmissionReview(null);setAdminSubmissionError('');setAdminSubmissionLinkSearch('');setAdminDashboardLoading(true);setAdminDashboardRefresh((value)=>value+1);}
         }}><Text style={s.seeAll}>Refresh queue and review again</Text></TouchableOpacity>
       </View>}
       <TouchableOpacity accessibilityRole="button" accessibilityState={{disabled:cannotConfirm,busy}} disabled={cannotConfirm}
-        style={[s.cta,cannotConfirm&&s.disabled]} onPress={()=>void confirmSubmissionReview()}>
+        style={[s.cta,cannotConfirm&&s.disabled]} onPress={()=>void confirmSubmissionReview(scoped)}>
         <Text style={s.ctaText}>{busy?'Confirming…':'Confirm decision'}</Text></TouchableOpacity>
       <TouchableOpacity accessibilityRole="button" disabled={busy} style={[s.secondaryButton,busy&&s.disabled]}
         onPress={()=>{setAdminSubmissionReview(null);setAdminSubmissionError('');setAdminSubmissionLinkSearch('');}}>
@@ -5514,11 +5630,18 @@ export default function App() {
     const client=supabase,userId=operation.userId,destination=notificationDestination(notice);
     const stillOpen=()=>notificationOperationCurrent(operation)&&notificationScreenRef.current;
     try{
+      let scopedNotice=false;
       if(destination==='admin_submission'||destination==='admin_nomination'){
-        const allowed=await checkCatalogueAdmin(client);
+        const access=await readGeographicAccess(client,userId);
         if(!stillOpen())return;
-        setAdminRole({userId,allowed});
-        if(!allowed)throw new Error('Catalogue administrator access is required to view this request.');
+        setAdminRole({userId,allowed:access.is_global});setGeographicAccess(access);
+        if(!access.is_global){
+          if(destination!=='admin_submission'||!notice.catalogueSubmissionId)throw new Error('This editorial workspace is not yet available for your role.');
+          const {data,error}=await client.from('catalogue_submissions').select('city_id').eq('id',notice.catalogueSubmissionId).maybeSingle();
+          if(!stillOpen())return;
+          if(error||!data||!access.city_ids.includes(data.city_id))throw new Error('Administrator access is required for this city.');
+          scopedNotice=true;
+        }
       }
       if(!stillOpen())return;
       if(!notice.read){
@@ -5532,7 +5655,7 @@ export default function App() {
       }
       if(!stillOpen())return;
       if(destination==='admin_submission'&&notice.catalogueSubmissionId){
-        openCatalogueAdmin(notice.catalogueSubmissionId,userId);
+        if(scopedNotice)openScopedSubmissions(userId,notice.catalogueSubmissionId);else openCatalogueAdmin(notice.catalogueSubmissionId,userId);
       }else if(destination==='member_submission'&&notice.catalogueSubmissionId){
         openSubmissionScreen(undefined,notice.catalogueSubmissionId);
       }else if(destination==='admin_nomination'&&notice.officialNominationId){
