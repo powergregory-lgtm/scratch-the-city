@@ -903,5 +903,15 @@ if [[ "$(printf '%s\n' "$BEFORE_SCOPED_NOTIFICATION" | grep -v '^04 Scoped notif
   exit 1
 fi
 run_sql "$ROOT/supabase/tests/scoped_catalogue_notifications_regression.sql"
+echo "Applying optional canonical region foundation..."
+REGION_CHECK="$ROOT/supabase/checks/catalogue_region_foundation_read_only.sql"
+BEFORE_REGION="$(docker exec -i "$CID" psql -X -Atq -v ON_ERROR_STOP=1 -U postgres -d "$DB" < "$REGION_CHECK")"
+run_sql "$ROOT/supabase/migrations/202701010034_catalogue_region_foundation.sql"
+AFTER_REGION="$(docker exec -i "$CID" psql -X -Atq -v ON_ERROR_STOP=1 -U postgres -d "$DB" < "$REGION_CHECK")"
+if [[ "$(printf '%s\n' "$BEFORE_REGION" | grep -v '^04 Regional foundation metadata|')" != "$(printf '%s\n' "$AFTER_REGION" | grep -v '^04 Regional foundation metadata|')" ]]; then
+  echo "FAIL: region foundation altered protected application data or unrelated security metadata." >&2
+  exit 1
+fi
+run_sql "$ROOT/supabase/tests/catalogue_region_foundation_regression.sql"
 echo "PASS: disposable catalogue migration test completed."
 echo "No main database connection was made."
