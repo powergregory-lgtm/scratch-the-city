@@ -14,6 +14,14 @@ import { memberSubmissionActions, visibleMemberSubmissions, approvalLabel, appro
 import type { SubmissionStatus, ApprovalAction, SubmissionManagementAction } from './lib/submissionLifecycle';
 
 type Tab = 'Explore' | 'My Lists' | 'Community' | 'Profile';
+type GeographicAdminScope = {scope_type:'country'|'region'|'city';country_id:string|null;region_id:string|null;city_id:string|null};
+type GeographicAdminAccess = {user_id:string;is_global:boolean;scopes:GeographicAdminScope[];city_ids:string[]};
+function parseGeographicAdminAccess(value:unknown,userId:string):GeographicAdminAccess {
+  if(!value||typeof value!=='object')throw new Error('Could not verify administrator access.');
+  const v=value as GeographicAdminAccess;
+  if(v.user_id!==userId||typeof v.is_global!=='boolean'||!Array.isArray(v.scopes)||!Array.isArray(v.city_ids)||v.city_ids.some(id=>typeof id!=='string')||v.scopes.some(scope=>!scope||!['country','region','city'].includes(scope.scope_type)||typeof (scope.scope_type==='country'?scope.country_id:scope.scope_type==='region'?scope.region_id:scope.city_id)!=='string'))throw new Error('Could not verify administrator access.');
+  return v;
+}
 type Explorer = { id: string; username: string | null; display_name: string | null; bio: string | null; avatar_path: string | null; followers: number; following: boolean; avatarUrl?: string | null };
 type AuthMode = 'signIn' | 'signUp';
 type City = { id: string; name: string; country: string; slug: string; activityCount: number };
@@ -1454,6 +1462,11 @@ export default function App() {
   const [showAccountMenu, setShowAccountMenu] = useState(false);
   const [adminRole,setAdminRole]=useState<AdminRole|null>(null);
   const [adminRoleRefresh,setAdminRoleRefresh]=useState(0);
+  const [geographicAccess,setGeographicAccess]=useState<GeographicAdminAccess|null>(null);
+  const [administrationOwner,setAdministrationOwner]=useState<string|null>(null);
+  const [administrationLoading,setAdministrationLoading]=useState(false);
+  const [administrationError,setAdministrationError]=useState('');
+  const [administrationRefresh,setAdministrationRefresh]=useState(0);
   const [adminScreenOwner,setAdminScreenOwner]=useState<string|null>(null);
   const [adminDashboard,setAdminDashboard]=useState<AdminDashboard|null>(null);
   const [adminDashboardLoading,setAdminDashboardLoading]=useState(false);
@@ -1634,7 +1647,32 @@ export default function App() {
   const notifications=visibleNotificationData?.rows??[];
   const hasUnreadNotifications=(visibleNotificationData?.unreadCount??0)>0;
   const catalogueAdminAllowed=!!currentUserId&&!!adminRole&&adminRole.userId===currentUserId&&adminRole.allowed===true;
+  const ownGeographicAccess=geographicAccess?.user_id===currentUserId?geographicAccess:null;
+  const administrationAllowed=!!ownGeographicAccess&&(ownGeographicAccess.is_global||ownGeographicAccess.scopes.length>0);
+  const administrationActive=!!currentUserId&&administrationOwner===currentUserId;
   const adminScreenActive=!!currentUserId&&adminScreenOwner===currentUserId;
+  useEffect(()=>{
+    setAdministrationOwner(null);setGeographicAccess(null);setAdministrationError('');
+  },[currentUserId]);
+  useEffect(()=>{
+    setGeographicAccess(null);setAdministrationError('');
+    if(!currentUserId||!supabase){setAdministrationLoading(false);return;}
+    const userId=currentUserId,client=supabase;let active=true;
+    setAdministrationLoading(true);
+    void (async()=>{
+      try{
+        const {data,error}=await client.rpc('read_my_catalogue_admin_access');
+        if(error)throw error;
+        const access=parseGeographicAdminAccess(data,userId);
+        if(active&&currentUserIdRef.current===userId)setGeographicAccess(access);
+      }catch{
+        if(active&&currentUserIdRef.current===userId)setAdministrationError('Could not verify administrator access. Please retry.');
+      }finally{
+        if(active&&currentUserIdRef.current===userId)setAdministrationLoading(false);
+      }
+    })();
+    return()=>{active=false;};
+  },[currentUserId,adminRoleRefresh,administrationRefresh]);
   const adminScreenActiveRef=useRef(adminScreenActive);
   adminScreenActiveRef.current=adminScreenActive;
   const submissionScreenActive=!!currentUserId&&submissionScreenOwner===currentUserId;
@@ -2804,6 +2842,7 @@ export default function App() {
   }
 
   function closeSubmissionScreen() {
+    setAdministrationOwner(null);
     setNominationFocus(null);
     suggestionVisitRef.current++;
     setSubmissionScreenOwner(null);setMemberSubmissionData(null);setMemberSubmissionLoading(false);setMemberSubmissionLoadError('');
@@ -3039,6 +3078,40 @@ export default function App() {
         onOpenActivity={(id)=>{const published=publishedActivities.find(a=>a.id===id);if(!published||currentUserIdRef.current!==currentUserId)return;
           closeSubmissionScreen();setViewedProfileId(null);setViewedProfile(null);setActivityCityReturnId(null);setActivityCollectionReturnId(null);
           setSelectedActivity(published);setSaveMessage('');setTab('Explore');setScreen('activity');}}/>}
+    </View>;
+  }
+
+  function openAdministration(){
+    if(!currentUserId||currentUserIdRef.current!==currentUserId||!administrationAllowed||adminDraftPendingRef.current)return;
+    closeSubmissionScreen();setAdminScreenOwner(null);setShowAccountMenu(false);
+    setMessagesScreen(false);setNotificationScreen(false);setSettingsScreen(false);
+    setAdministrationOwner(currentUserId);setGeographicAccess(null);setAdministrationLoading(true);setAdministrationRefresh(value=>value+1);
+  }
+  function renderAdministration(){
+    const access=ownGeographicAccess;
+    const authorizedCities=access?cities.filter(city=>access.city_ids.includes(city.id)):[];
+    return <View style={s.listPage}>
+      <TouchableOpacity accessibilityRole="button" style={s.backLink} onPress={()=>setAdministrationOwner(null)}><Text style={s.backText}>← Back</Text></TouchableOpacity>
+      <Text style={s.tag}>SCRATCH THE CITY · ADMINISTRATION</Text>
+      <Text style={s.sectionTitle}>Administration</Text>
+      <Text style={s.sub}>Your editorial responsibilities and geographic authority.</Text>
+      {administrationLoading?<ActivityIndicator color="#C96E4F"/>:administrationError?<Text style={s.sub}>{administrationError}</Text>:!administrationAllowed||!access?<Text style={s.sub}>Administrator access is required.</Text>:<>
+        <View style={s.profileCard}>
+          <Text style={s.tag}>YOUR ROLE</Text>
+          <Text style={s.activityTitle}>{access.is_global?'Global administrator':'Geographic administrator'}</Text>
+          <Text style={s.sub}>{access.is_global?'Worldwide catalogue authority.':'Authority is limited to your active geographic assignments.'}</Text>
+          {access.scopes.map((scope,index)=><Text key={index} style={s.sub}>{scope.scope_type==='country'?'Country':scope.scope_type==='region'?'Region':'City'} assignment{scope.scope_type==='city'?' · '+(cities.find(city=>city.id===scope.city_id)?.name??'City not in current catalogue'):''}</Text>)}
+        </View>
+        <View style={s.profileCard}>
+          <Text style={s.tag}>GEOGRAPHIC AUTHORITY</Text>
+          <Text style={s.activityTitle}>{access.city_ids.length} authorized {access.city_ids.length===1?'city':'cities'}</Text>
+          {authorizedCities.map(city=><Text key={city.id} style={s.sub}>{city.name}, {city.country}</Text>)}
+          {access.city_ids.length===0&&<Text style={s.sub}>No cities currently fall within your assignments.</Text>}
+          {authorizedCities.length<access.city_ids.length&&<Text style={s.sub}>Some authorized cities are not in the currently loaded catalogue.</Text>}
+        </View>
+        {access.is_global&&catalogueAdminAllowed&&<TouchableOpacity accessibilityRole="button" style={s.cta} onPress={()=>openCatalogueAdmin()}><Text style={s.ctaText}>Open catalogue workspace →</Text></TouchableOpacity>}
+      </>}
+      <TouchableOpacity accessibilityRole="button" style={s.backLink} onPress={()=>{setGeographicAccess(null);setAdministrationLoading(true);setAdminRoleRefresh(value=>value+1);}}><Text style={s.backText}>Refresh access</Text></TouchableOpacity>
     </View>;
   }
 
@@ -6551,13 +6624,14 @@ export default function App() {
             <TouchableOpacity onPress={() => { closeSubmissionScreen();setShowAccountMenu(false); setAdminScreenOwner(null); setMessagesScreen(false); setNotificationScreen(false); setSettingsScreen(false); setViewedProfileId(null); setViewedProfile(null); setScreen('home'); setTab('Profile'); }} style={{padding:11,borderRadius:9}}><Text style={{fontSize:12,fontWeight:'800',color:'#263B35'}}>Profile</Text></TouchableOpacity>
             <TouchableOpacity onPress={() => { closeSubmissionScreen();setShowAccountMenu(false); setAdminScreenOwner(null); setMessagesScreen(false); setNotificationScreen(false); setSettingsScreen(true); }} style={{padding:11,borderRadius:9}}><Text style={{fontSize:12,fontWeight:'800',color:'#263B35'}}>Settings</Text></TouchableOpacity>
             <TouchableOpacity accessibilityRole="button" onPress={()=>openSubmissionScreen()} style={{padding:11,borderRadius:9}}><Text style={{fontSize:12,fontWeight:'800',color:'#263B35'}}>My submissions</Text></TouchableOpacity>
+            {administrationAllowed && <TouchableOpacity accessibilityRole="button" onPress={()=>openAdministration()} style={{padding:11,borderRadius:9,backgroundColor:'#EDF3EE'}}><Text style={{fontSize:12,fontWeight:'800',color:'#263B35'}}>Administration</Text></TouchableOpacity>}
             {catalogueAdminAllowed && <TouchableOpacity accessibilityRole="button" onPress={()=>openCatalogueAdmin()} style={{padding:11,borderRadius:9,backgroundColor:'#EDF3EE'}}><Text style={{fontSize:12,fontWeight:'800',color:'#263B35'}}>Catalogue admin</Text></TouchableOpacity>}
             <View style={{height:1,backgroundColor:'#F0EDE7',marginVertical:4}} />
             <TouchableOpacity onPress={() => { closeSubmissionScreen();setShowAccountMenu(false); setAdminScreenOwner(null); void signOut(); }} style={{padding:11,borderRadius:9}}><Text style={{fontSize:12,fontWeight:'800',color:'#A45F48'}}>Sign out</Text></TouchableOpacity>
           </View>
         </>}
         <ScrollView contentContainerStyle={s.content} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps={tab==='Explore'&&screen==='city'?'handled':undefined}>
-          {adminScreenActive ? renderCatalogueAdmin() : submissionScreenActive ? renderMemberSubmissions() : settingsScreen ? <View style={s.listPage}>
+          {administrationActive ? renderAdministration() : adminScreenActive ? renderCatalogueAdmin() : submissionScreenActive ? renderMemberSubmissions() : settingsScreen ? <View style={s.listPage}>
             <TouchableOpacity onPress={() => setSettingsScreen(false)} style={s.backLink}><Text style={s.backText}>← Back</Text></TouchableOpacity>
             <Text style={s.sectionTitle}>Settings</Text>
             <Text style={s.sub}>Manage your Scratch the City account.</Text>
