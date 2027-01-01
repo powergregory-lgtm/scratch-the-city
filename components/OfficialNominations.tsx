@@ -9,7 +9,7 @@ import type {OfficialNomination,NominationActivity,NominationDecision,Nomination
 type MemberActivity={id:string;cityId:string;title:string;publicationStatus?:string;officialCityList?:boolean};
 type City={id:string;name:string;country:string};
 type Props={userId:string;mode:'detail'|'member'|'admin';activity?:MemberActivity;activities?:MemberActivity[];cities:City[];
-  isAdmin?:boolean;onOpenActivity?:(id:string)=>void;onAccepted?:(activityId:string)=>void};
+  focusId?:string|null;isAdmin?:boolean;onOpenActivity?:(id:string)=>void;onAccepted?:(activityId:string)=>void};
 type Form={kind:'save';row?:OfficialNomination;activityId:string;cityId:string;reason:string}
   |{kind:'withdraw';row:OfficialNomination}
   |{kind:'review';row:OfficialNomination;activity:NominationActivity;action:NominationDecision|null;notes:string};
@@ -23,12 +23,13 @@ function Action({label,onPress,disabled=false,primary=false,selected=false}:{lab
   </TouchableOpacity>;
 }
 
-export function OfficialNominations({userId,mode,activity,activities=[],cities,isAdmin=false,onOpenActivity,onAccepted}:Props){
+export function OfficialNominations({userId,mode,activity,activities=[],cities,focusId=null,isAdmin=false,onOpenActivity,onAccepted}:Props){
   const [expanded,setExpanded]=useState(mode!=='detail');
   const [rows,setRows]=useState<OfficialNomination[]>([]);
   const [page,setPage]=useState(0);
   const [more,setMore]=useState(false);
-  const [filter,setFilter]=useState<AdminFilter>('pending');
+  const [filter,setFilter]=useState<AdminFilter>(focusId?'all':'pending');
+  const [focused,setFocused]=useState(!!focusId);
   const [cityFilter,setCityFilter]=useState('');
   const [refresh,setRefresh]=useState(0);
   const [loading,setLoading]=useState(true);
@@ -64,19 +65,21 @@ export function OfficialNominations({userId,mode,activity,activities=[],cities,i
       let query=client.from('catalogue_official_nominations').select(nominationFields);
       if(mode!=='admin')query=query.eq('nominator_id',userId);
       if(mode==='detail'&&activity)query=query.eq('activity_id',activity.id);
-      if(mode==='admin'&&filter!=='all')query=query.eq('status',filter);
-      if(mode==='admin'&&cityFilter)query=query.eq('city_id',cityFilter);
+      if(focused&&focusId)query=query.eq('id',focusId);
+      if(mode==='admin'&&!focused&&filter!=='all')query=query.eq('status',filter);
+      if(mode==='admin'&&!focused&&cityFilter)query=query.eq('city_id',cityFilter);
       const result=await query.order('updated_at',{ascending:false}).order('id',{ascending:false})
         .range(page*NOMINATION_PAGE_SIZE,page*NOMINATION_PAGE_SIZE+NOMINATION_PAGE_SIZE);
       if(!valid())return;
       if(result.error)throw result.error;
       const all=(result.data??[]).map(parseNomination);
       if(mode!=='admin'&&all.some(r=>r.nominator_id!==userId||(mode==='detail'&&r.activity_id!==activity?.id)))throw new Error('Could not confirm nomination ownership.');
+      if(focused&&focusId&&(all.length!==1||all[0].id!==focusId))throw new Error('This nomination is no longer available to your account.');
       setRows(all.slice(0,NOMINATION_PAGE_SIZE));setMore(all.length>NOMINATION_PAGE_SIZE);setLoading(false);
     }
     void read().catch(e=>{if(valid()){setLoadError(nominationError(e));setLoading(false);}});
     return()=>{version.current++;};
-  },[scope,expanded,filter,cityFilter,page,refresh]);
+  },[scope,expanded,filter,cityFilter,page,refresh,focused,focusId]);
 
   function reload(clearNotice=true){
     if(operation.current)return;
@@ -237,7 +240,7 @@ export function OfficialNominations({userId,mode,activity,activities=[],cities,i
     const item=availableOwnActivity(row);
     const canEdit=mode!=='admin'&&canEditNomination(row,userId,item);
     const editable=mode!=='admin'&&canManageNomination(row,userId);
-    return <View key={row.id} style={styles.record}>
+    return <View key={row.id} style={[styles.record,focused&&row.id===focusId&&{borderColor:'#23746E',borderWidth:2}]}>
       <Text style={styles.title}>{row.activity_title}</Text>
       <Text style={styles.caption}>{cityLabel(row.city_id)} · {new Date(row.created_at).toLocaleDateString()}</Text>
       <Text style={styles.status}>{nominationStatusLabels[row.status]}</Text>
@@ -273,7 +276,8 @@ export function OfficialNominations({userId,mode,activity,activities=[],cities,i
       <Text style={styles.caption}>{mode==='admin'?'Review nominations of existing published Off the Grid experiences. Official recognition is editorial, not a new catalogue item.':
         mode==='detail'?'Think this Off the Grid experience belongs on this city’s official list? Nominate it for independent review.':'Track requests for existing experiences to join the official city list. Nominate an experience from its Off the Grid detail page.'}</Text>
       {mode!=='admin'&&isAdmin&&<Text style={styles.caption}>Your own nominations require another administrator. You can use the separate catalogue editorial workflow for direct administrative decisions.</Text>}
-      {mode==='admin'&&<>
+      {focused&&<View style={styles.actions}><Text style={styles.status}>Opened from your notifications</Text><Action label="Show all nominations" disabled={busy} onPress={()=>{setFocused(false);setPage(0);setFilter('all');reload();}}/></View>}
+      {mode==='admin'&&!focused&&<>
         <View style={styles.actions}>{([['pending','Awaiting review'],['changes_requested','Changes requested'],['all','All nominations']] as const).map(([value,label])=>
           <Action key={value} label={label} disabled={busy} selected={filter===value} onPress={()=>switchFilter(value)}/>)}</View>
         <View style={styles.actions}><Action label="All cities" selected={!cityFilter} disabled={busy} onPress={()=>switchCity('')}/>
