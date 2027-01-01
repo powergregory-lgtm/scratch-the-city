@@ -116,21 +116,23 @@ type CollectionRevisionEditor={userId:string;original:CollectionRevisionSnapshot
 type CollectionRevisionHistoryEntry=CollectionRevisionRecord&{editorName?:string};
 
 type NotificationType='new_follower'|'travel_plan_invitation'|'community_comment'|'community_like'|
-  'catalogue_submission_received'|'catalogue_submission_resubmitted'|'catalogue_submission_changes_requested'|'catalogue_submission_approved'|'catalogue_submission_declined'|'unknown';
+  'catalogue_submission_received'|'catalogue_submission_resubmitted'|'catalogue_submission_changes_requested'|'catalogue_submission_approved'|'catalogue_submission_declined'|'official_nomination_received'|'official_nomination_resubmitted'|'official_nomination_changes_requested'|'official_nomination_accepted'|'official_nomination_declined'|'unknown';
 type AppNotification={id:string;recipientId:string;actorId:string;actorName:string;createdAt:string;read:boolean;notificationType:NotificationType;
-  planName:string|null;travelPlanMemberId:string|null;postId:string|null;catalogueSubmissionId:string|null};
+  planName:string|null;travelPlanMemberId:string|null;postId:string|null;catalogueSubmissionId:string|null;officialNominationId:string|null};
 type NotificationSnapshot={userId:string;rows:AppNotification[];totalCount:number;unreadCount:number};
 type NotificationOperation={userId:string;kind:'all'|'open';noticeId?:string};
 type SubmissionNotificationFocus={userId:string;submissionId:string;scope:'admin'|'member'};
 const supportedNotificationTypes:readonly NotificationType[]=['new_follower','travel_plan_invitation','community_comment','community_like',
-  'catalogue_submission_received','catalogue_submission_resubmitted','catalogue_submission_changes_requested','catalogue_submission_approved','catalogue_submission_declined'];
+  'catalogue_submission_received','catalogue_submission_resubmitted','catalogue_submission_changes_requested','catalogue_submission_approved','catalogue_submission_declined','official_nomination_received','official_nomination_resubmitted','official_nomination_changes_requested','official_nomination_accepted','official_nomination_declined'];
 function notificationTypeOf(value:unknown):NotificationType {
   return typeof value==='string'&&supportedNotificationTypes.includes(value as NotificationType)?value as NotificationType:'unknown';
 }
-function notificationDestination(notice:AppNotification):'admin_submission'|'member_submission'|'plan'|'post'|'profile'|'none' {
+function notificationDestination(notice:AppNotification):'admin_submission'|'member_submission'|'admin_nomination'|'member_nomination'|'plan'|'post'|'profile'|'none' {
   switch(notice.notificationType){
     case 'catalogue_submission_received':case 'catalogue_submission_resubmitted':return notice.catalogueSubmissionId?'admin_submission':'none';
     case 'catalogue_submission_changes_requested':case 'catalogue_submission_approved':case 'catalogue_submission_declined':return notice.catalogueSubmissionId?'member_submission':'none';
+    case 'official_nomination_received':case 'official_nomination_resubmitted':return notice.officialNominationId?'admin_nomination':'none';
+    case 'official_nomination_changes_requested':case 'official_nomination_accepted':case 'official_nomination_declined':return notice.officialNominationId?'member_nomination':'none';
     case 'travel_plan_invitation':return 'plan';
     case 'community_comment':case 'community_like':return 'post';
     case 'new_follower':return 'profile';
@@ -144,6 +146,11 @@ function notificationPresentation(notice:AppNotification):{icon:string;title:str
     case 'catalogue_submission_changes_requested':return {icon:'✎',title:'A catalogue administrator requested changes to your suggestion.',hint:'Tap to read the feedback'};
     case 'catalogue_submission_approved':return {icon:'✓',title:'Your experience suggestion was approved.',hint:'Tap to see its catalogue status'};
     case 'catalogue_submission_declined':return {icon:'✎',title:'A catalogue administrator declined your suggestion.',hint:'Tap to read the feedback'};
+    case 'official_nomination_received':return {icon:'✎',title:notice.actorName+' nominated an experience for an official city list.',hint:'Tap to review the nomination'};
+    case 'official_nomination_resubmitted':return {icon:'✎',title:notice.actorName+' revised and resubmitted a nomination.',hint:'Tap to review the nomination'};
+    case 'official_nomination_changes_requested':return {icon:'✎',title:'An administrator requested changes to your nomination.',hint:'Tap to read the feedback'};
+    case 'official_nomination_accepted':return {icon:'✓',title:'Your official city-list nomination was accepted.',hint:'Tap to view the decision'};
+    case 'official_nomination_declined':return {icon:'✎',title:'Your official city-list nomination was declined.',hint:'Tap to read the feedback'};
     case 'travel_plan_invitation':return {icon:'✈',title:notice.actorName+' invited you to join “'+(notice.planName||'a Travel Plan')+'”.',hint:'Tap to review your invitation'};
     case 'community_comment':return {icon:'✦',title:notice.actorName+' commented on your post.',hint:'Tap to view the comment'};
     case 'community_like':return {icon:'♥',title:notice.actorName+' liked your post.',hint:'Tap to view your post'};
@@ -154,7 +161,7 @@ function notificationPresentation(notice:AppNotification):{icon:string;title:str
 async function loadNotificationSnapshot(client:NonNullable<typeof supabase>,userId:string,limit:number,stillCurrent:()=>boolean):Promise<NotificationSnapshot|null> {
   if(!stillCurrent())return null;
   const [notices,unread]=await Promise.all([
-    client.from('notifications').select('id,recipient_id,actor_id,notification_type,plan_name,travel_plan_member_id,post_id,catalogue_submission_id,created_at,read_at',{count:'exact'})
+    client.from('notifications').select('id,recipient_id,actor_id,notification_type,plan_name,travel_plan_member_id,post_id,catalogue_submission_id,official_nomination_id,created_at,read_at',{count:'exact'})
       .eq('recipient_id',userId).order('created_at',{ascending:false}).order('id',{ascending:false}).limit(limit),
     client.from('notifications').select('id',{count:'exact',head:true}).eq('recipient_id',userId).is('read_at',null)
   ]);
@@ -170,7 +177,7 @@ async function loadNotificationSnapshot(client:NonNullable<typeof supabase>,user
   const names=new Map<string,string>((profiles.error?[]:profiles.data||[]).map((p)=>[p.id,p.display_name||p.username||'An explorer'] as [string,string]));
   const mapped:AppNotification[]=rows.map((row)=>({id:row.id,recipientId:row.recipient_id,actorId:row.actor_id,actorName:names.get(row.actor_id)||'An explorer',
     createdAt:row.created_at,read:!!row.read_at,notificationType:notificationTypeOf(row.notification_type),planName:row.plan_name||null,
-    travelPlanMemberId:row.travel_plan_member_id||null,postId:row.post_id||null,catalogueSubmissionId:row.catalogue_submission_id||null}));
+    travelPlanMemberId:row.travel_plan_member_id||null,postId:row.post_id||null,catalogueSubmissionId:row.catalogue_submission_id||null,officialNominationId:row.official_nomination_id||null}));
   return {userId,rows:mapped,totalCount:notices.count??mapped.length,unreadCount:unread.count??mapped.filter((row)=>!row.read).length};
 }
 async function markNotificationRowsRead(client:NonNullable<typeof supabase>,userId:string,noticeId?:string):Promise<void>{
@@ -1443,6 +1450,7 @@ export default function App() {
   const notificationPendingRef=useRef<NotificationOperation|null>(null);
   const [notificationPending,setNotificationPending]=useState<NotificationOperation|null>(null);
   const [submissionNotificationFocus,setSubmissionNotificationFocus]=useState<SubmissionNotificationFocus|null>(null);
+  const [nominationFocus,setNominationFocus]=useState<{userId:string;id:string;scope:'admin'|'member'}|null>(null);
   const [showAccountMenu, setShowAccountMenu] = useState(false);
   const [adminRole,setAdminRole]=useState<AdminRole|null>(null);
   const [adminRoleRefresh,setAdminRoleRefresh]=useState(0);
@@ -1634,7 +1642,7 @@ export default function App() {
     adminDraftPendingRef.current=null;setAdminDraftPending(null);
     notificationRequestVersion.current++;
     notificationPendingRef.current=null;setNotificationPending(null);setNotificationData(null);setNotificationError('');
-    setNotificationLimit(20);setFollowerCount(0);setFollowingCount(0);setNotificationLoading(false);setNotificationScreen(false);setSubmissionNotificationFocus(null);
+    setNotificationLimit(20);setFollowerCount(0);setFollowingCount(0);setNotificationLoading(false);setNotificationScreen(false);setSubmissionNotificationFocus(null);setNominationFocus(null);
     setAdminScreenOwner(null);setAdminDashboard(null);setAdminDashboardError('');setAdminDashboardLoading(false);
     setAdminView('experiences');setAdminFilter('all');setAdminCityFilter('');setAdminSearch('');
     setAdminDraftEditor(null);setAdminDraftError('');setAdminDraftFeedback('');
@@ -2796,18 +2804,20 @@ export default function App() {
   }
 
   function closeSubmissionScreen() {
+    setNominationFocus(null);
     suggestionVisitRef.current++;
     setSubmissionScreenOwner(null);setMemberSubmissionData(null);setMemberSubmissionLoading(false);setMemberSubmissionLoadError('');
     setSuggestionEditor(null);setSubmissionManagement(null);setShowDismissedSubmissions(false);setSuggestionError('');setSuggestionFeedback('');setSuggestionCitySearch('');
     setSubmissionNotificationFocus((current)=>current?.scope==='member'?null:current);
   }
 
-  function openSubmissionScreen(cityId?:string,focusId?:string) {
+  function openSubmissionScreen(cityId?:string,focusId?:string,nominationId?:string) {
     if(!currentUserId||currentUserIdRef.current!==currentUserId||suggestionPendingRef.current)return;
     closeSubmissionScreen();
     setShowAccountMenu(false);setAdminScreenOwner(null);setMessagesScreen(false);setNotificationScreen(false);setSettingsScreen(false);
     setMemberSubmissionLoading(true);setSubmissionScreenOwner(currentUserId);
     if(focusId)setSubmissionNotificationFocus({userId:currentUserId,submissionId:focusId,scope:'member'});
+    if(nominationId)setNominationFocus({userId:currentUserId,id:nominationId,scope:'member'});
     if(cityId)setSuggestionEditor({userId:currentUserId,original:null,values:emptyProposal(cityId)});
     setMemberSubmissionRefresh((value)=>value+1);
     setCatalogueRefresh((value)=>value+1);
@@ -3023,7 +3033,8 @@ export default function App() {
               </View>;
             })}
         </>):null}
-      {currentUserId&&!editor&&!management&&<OfficialNominations key={'member-nominations:'+currentUserId} userId={currentUserId}
+      {currentUserId&&!editor&&!management&&<OfficialNominations key={'member-nominations:'+currentUserId+':'+(nominationFocus?.userId===currentUserId&&nominationFocus.scope==='member'?nominationFocus.id:'')} userId={currentUserId}
+        focusId={nominationFocus?.userId===currentUserId&&nominationFocus.scope==='member'?nominationFocus.id:null}
         mode="member" activities={publishedActivities} cities={cities} isAdmin={catalogueAdminAllowed}
         onOpenActivity={(id)=>{const published=publishedActivities.find(a=>a.id===id);if(!published||currentUserIdRef.current!==currentUserId)return;
           closeSubmissionScreen();setViewedProfileId(null);setViewedProfile(null);setActivityCityReturnId(null);setActivityCollectionReturnId(null);
@@ -3031,7 +3042,7 @@ export default function App() {
     </View>;
   }
 
-  function openCatalogueAdmin(focusId?:string,verifiedUserId?:string) {
+  function openCatalogueAdmin(focusId?:string,verifiedUserId?:string,nominationId?:string) {
     if(!currentUserId||currentUserIdRef.current!==currentUserId||(!catalogueAdminAllowed&&verifiedUserId!==currentUserId)||adminDraftPendingRef.current)return;
     closeSubmissionScreen();
     setShowAccountMenu(false);setMessagesScreen(false);setNotificationScreen(false);setSettingsScreen(false);
@@ -3042,6 +3053,7 @@ export default function App() {
     setAdminLifecycle(null);setAdminLifecycleError('');setAdminCollectionDraft(null);setAdminCollectionDraftError('');setAdminCollectionEditorial(null);setAdminCollectionEditorialError('');collectionManagementHistoryVersion.current++;setAdminCollectionManagement(null);setAdminCollectionManagementError('');setAdminCollectionManagementHistory(null);setAdminCollectionRevision(null);setAdminCollectionRevisionError('');
     setAdminSubmissionReview(null);setAdminSubmissionError('');setAdminSubmissionLinkSearch('');
     if(focusId){setSubmissionNotificationFocus({userId:currentUserId,submissionId:focusId,scope:'admin'});setAdminView('submissions');setAdminSubmissionFilter('all');setAdminCityFilter('');setAdminSearch('');}
+    if(nominationId){setNominationFocus({userId:currentUserId,id:nominationId,scope:'admin'});setAdminView('nominations');}
     setAdminScreenOwner(currentUserId);setAdminDashboardRefresh((value)=>value+1);
   }
 
@@ -4095,10 +4107,10 @@ export default function App() {
       <View style={s.myListChipRow}>
         {([['experiences',`Experiences (${data.activities.length})`],['collections',`Collections (${data.collections.length})`],['submissions',`Submissions (${data.submissions.length})`],['nominations','Official nominations'],['reviews','Review moderation']] as [AdminView,string][]).map(([view,label])=>
           <TouchableOpacity key={view} accessibilityRole="button" disabled={!!adminDraftPending} accessibilityState={{selected:adminView===view,disabled:!!adminDraftPending}} style={[s.myListChip,adminView===view&&s.myListChipActive,!!adminDraftPending&&s.disabled]}
-            onPress={()=>{setAdminView(view);setAdminFilter('all');setAdminCityFilter('');setAdminSearch('');setAdminSubmissionFilter('all');setAdminDraftFeedback('');setAdminCollectionDraftError('');setAdminCollectionEditorialError('');setAdminCollectionManagementError('');setAdminCollectionRevisionError('');}}><Text style={[s.myListChipText,adminView===view&&s.myListChipTextActive]}>{label}</Text></TouchableOpacity>)}
+            onPress={()=>{setNominationFocus(null);setAdminView(view);setAdminFilter('all');setAdminCityFilter('');setAdminSearch('');setAdminSubmissionFilter('all');setAdminDraftFeedback('');setAdminCollectionDraftError('');setAdminCollectionEditorialError('');setAdminCollectionManagementError('');setAdminCollectionRevisionError('');}}><Text style={[s.myListChipText,adminView===view&&s.myListChipTextActive]}>{label}</Text></TouchableOpacity>)}
       </View>
       {adminView==='reviews'?<ReviewModerationQueue key={data.userId} userId={data.userId} activities={data.activities.map(row=>({id:row.id,title:row.title}))}/>:
-        adminView==='nominations'?<OfficialNominations key={'admin-nominations:'+data.userId} userId={data.userId} mode="admin" cities={data.cities}
+        adminView==='nominations'?<OfficialNominations key={'admin-nominations:'+data.userId+':'+(nominationFocus?.userId===data.userId&&nominationFocus.scope==='admin'?nominationFocus.id:'')} userId={data.userId} focusId={nominationFocus?.userId===data.userId&&nominationFocus.scope==='admin'?nominationFocus.id:null} mode="admin" cities={data.cities}
           onAccepted={(activityId)=>{
             if(currentUserIdRef.current!==data.userId)return;
             setAdminDashboard(current=>current?.userId===data.userId?{...current,activities:current.activities.map(a=>a.id===activityId?{...a,is_official_city_list:true}:a)}:current);
@@ -5425,11 +5437,11 @@ export default function App() {
     const client=supabase,userId=operation.userId,destination=notificationDestination(notice);
     const stillOpen=()=>notificationOperationCurrent(operation)&&notificationScreenRef.current;
     try{
-      if(destination==='admin_submission'){
+      if(destination==='admin_submission'||destination==='admin_nomination'){
         const allowed=await checkCatalogueAdmin(client);
         if(!stillOpen())return;
         setAdminRole({userId,allowed});
-        if(!allowed)throw new Error('Catalogue administrator access is required to view this submission.');
+        if(!allowed)throw new Error('Catalogue administrator access is required to view this request.');
       }
       if(!stillOpen())return;
       if(!notice.read){
@@ -5446,6 +5458,10 @@ export default function App() {
         openCatalogueAdmin(notice.catalogueSubmissionId,userId);
       }else if(destination==='member_submission'&&notice.catalogueSubmissionId){
         openSubmissionScreen(undefined,notice.catalogueSubmissionId);
+      }else if(destination==='admin_nomination'&&notice.officialNominationId){
+        openCatalogueAdmin(undefined,userId,notice.officialNominationId);
+      }else if(destination==='member_nomination'&&notice.officialNominationId){
+        openSubmissionScreen(undefined,undefined,notice.officialNominationId);
       }else if(destination==='plan'){
         setNotificationScreen(false);setMessagesScreen(false);setViewedProfileId(null);setViewedProfile(null);
         setActiveTravelPlan(null);setMyListSection('plans');setFocusedPlanInvitationId(notice.travelPlanMemberId);setTravelPlanRefresh((value)=>value+1);setTab('My Lists');
@@ -6582,7 +6598,7 @@ export default function App() {
             </View>
             {!!notificationError&&<Text style={s.catalogueError} accessibilityRole="alert">{notificationError}</Text>}
             {notificationLoading&&!visibleNotificationData?<View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F"/><Text style={s.sub}>Loading notifications…</Text></View>:
-              !visibleNotificationData?null:notifications.length===0?<View style={s.profileEmptyCard}><Text style={s.profileEmptyIcon}>✦</Text><Text style={s.profileEmptyTitle}>You're all caught up</Text><Text style={s.profileCopy}>Community updates and catalogue submission decisions will appear here.</Text></View>:
+              !visibleNotificationData?null:notifications.length===0?<View style={s.profileEmptyCard}><Text style={s.profileEmptyIcon}>✦</Text><Text style={s.profileEmptyTitle}>You're all caught up</Text><Text style={s.profileCopy}>Community updates, catalogue submissions and nomination decisions will appear here.</Text></View>:
               notifications.map((notice)=>{
                 const presentation=notificationPresentation(notice);
                 return <TouchableOpacity key={notice.id} accessibilityRole="button" style={[s.notificationRow,!notice.read&&s.notificationUnread]} disabled={!!notificationPending} onPress={()=>void openNotification(notice)}>
