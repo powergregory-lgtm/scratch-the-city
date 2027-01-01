@@ -4,54 +4,25 @@ begin;
 lock table public.cities,public.catalogue_admin_scopes in share row exclusive mode;
 do $guard$
 begin
+  -- Compare normalized fingerprints, not pasted multiline literals.
+  -- Supabase SQL Editor may introduce CRLF line endings.
   if (select md5(replace(prosrc,chr(13)||chr(10),chr(10))) from pg_proc where oid='public.is_catalogue_admin()'::regprocedure) is distinct from '7d8962b8834821dc27897ed66bcfedca'
-    or (select replace(prosrc,chr(13)||chr(10),chr(10)) from pg_proc where oid='public.grant_catalogue_admin_scope(uuid,text,uuid,text)'::regprocedure) is distinct from $expected_grant$
-declare v_actor uuid:=auth.uid(); v_id uuid; v_reason text:=btrim(regexp_replace(coalesce(p_reason,''),'[[:space:]]+',' ','g'));
-begin
-  if v_actor is null or not public.is_catalogue_admin() then
-    raise exception using errcode='42501',message='Global administrator access is required.';
-  end if;
-  if p_scope_type is null or p_scope_type not in ('country','city') or p_scope_id is null
-    or char_length(v_reason) not between 1 and 2000 then
-    raise exception 'Choose a country or city and record a reason (1–2000 characters).';
-  end if;
-  if p_user_id is null or exists(select 1 from public.catalogue_admins where user_id=p_user_id) then
-    raise exception 'Choose a member who is not already a global administrator.';
-  end if;
-  perform 1 from auth.users u where u.id=p_user_id for key share;
-  if not found or not exists(select 1 from public.profiles where id=p_user_id) then
-    raise exception 'Choose an existing member with a profile.';
-  end if;
-  if (p_scope_type='country' and not exists(select 1 from public.catalogue_countries where id=p_scope_id))
-    or (p_scope_type='city' and not exists(select 1 from public.cities where id=p_scope_id)) then
-    raise exception 'The selected country or city is unavailable.';
-  end if;
-  insert into public.catalogue_admin_scopes(user_id,subject_user_id,scope_type,country_id,city_id,granted_by,grant_reason)
-  values(p_user_id,p_user_id,p_scope_type,case when p_scope_type='country' then p_scope_id end,
-    case when p_scope_type='city' then p_scope_id end,v_actor,v_reason)
-  returning id into v_id;
-  return v_id;
-exception when unique_violation then
-  raise exception 'This member already has this active assignment.';
-end;
-$expected_grant$
-    or (select replace(prosrc,chr(13)||chr(10),chr(10)) from pg_proc where oid='public.has_catalogue_city_scope(uuid)'::regprocedure) is distinct from $expected_read$
-  select auth.uid() is not null and exists(
-    select 1 from public.cities c join public.catalogue_countries k on k.name=c.country
-    where c.id=p_city_id and (public.is_catalogue_admin() or exists(
-      select 1 from public.catalogue_admin_scopes s where s.user_id=auth.uid() and s.revoked_at is null
-      and ((s.scope_type='city' and s.city_id=c.id) or (s.scope_type='country' and s.country_id=k.id))
-    ))
-  );
-$expected_read$
-    or (select md5(replace(prosrc,chr(13)||chr(10),chr(10))) from pg_proc where oid='public.lock_catalogue_city_scope(uuid)'::regprocedure) is distinct from 'bbf3f12a70876701b0a736aed2644014'
-    or (select md5(replace(prosrc,chr(13)||chr(10),chr(10))) from pg_proc where oid='public.catalogue_notification_reviewers(uuid)'::regprocedure) is distinct from '2c0f50f8751ee36ae439a3932005477b'
-    or to_regclass('public.catalogue_regions') is not null
-    or has_any_column_privilege('authenticated','public.cities','INSERT,UPDATE')
+  then raise exception 'Unexpected global administrator function. Stop and inspect.'; end if;
+  if (select md5(replace(prosrc,chr(13)||chr(10),chr(10))) from pg_proc where oid='public.grant_catalogue_admin_scope(uuid,text,uuid,text)'::regprocedure) is distinct from '79195caece065e0b486e55bcc669dc82'
+  then raise exception 'Unexpected scope grant function. Stop and inspect.'; end if;
+  if (select md5(replace(prosrc,chr(13)||chr(10),chr(10))) from pg_proc where oid='public.has_catalogue_city_scope(uuid)'::regprocedure) is distinct from '7cf7b0fcda61f7d112da24934883926e'
+  then raise exception 'Unexpected city scope predicate. Stop and inspect.'; end if;
+  if (select md5(replace(prosrc,chr(13)||chr(10),chr(10))) from pg_proc where oid='public.lock_catalogue_city_scope(uuid)'::regprocedure) is distinct from 'bbf3f12a70876701b0a736aed2644014'
+  then raise exception 'Unexpected city scope lock function. Stop and inspect.'; end if;
+  if (select md5(replace(prosrc,chr(13)||chr(10),chr(10))) from pg_proc where oid='public.catalogue_notification_reviewers(uuid)'::regprocedure) is distinct from '2c0f50f8751ee36ae439a3932005477b'
+  then raise exception 'Unexpected notification reviewer function. Stop and inspect.'; end if;
+  if to_regclass('public.catalogue_regions') is not null
+  then raise exception 'Region table already exists. Stop and inspect.'; end if;
+  if has_any_column_privilege('authenticated','public.cities','INSERT,UPDATE')
     or has_any_column_privilege('authenticated','public.catalogue_admin_scopes','INSERT,UPDATE')
     or has_any_column_privilege('anon','public.cities','INSERT,UPDATE')
     or has_any_column_privilege('anon','public.catalogue_admin_scopes','INSERT,UPDATE')
-  then raise exception 'Unexpected geographic foundation. Stop and inspect.'; end if;
+  then raise exception 'Unexpected geographic write privileges. Stop and inspect.'; end if;
 end;
 $guard$;
 
