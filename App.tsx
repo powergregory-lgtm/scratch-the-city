@@ -1499,6 +1499,8 @@ export default function App() {
   const [administrationRefresh,setAdministrationRefresh]=useState(0);
   const [manageAdministrators,setManageAdministrators]=useState(false);
   const [scopedSubmissionsOpen,setScopedSubmissionsOpen]=useState(false);
+  const [scopedNominationsOpen,setScopedNominationsOpen]=useState(false);
+  const [scopedNominationFocus,setScopedNominationFocus]=useState<string|null>(null);
   const [scopedSubmissionData,setScopedSubmissionData]=useState<AdminDashboard|null>(null);
   const [scopedSubmissionLoading,setScopedSubmissionLoading]=useState(false);
   const [scopedSubmissionLoadError,setScopedSubmissionLoadError]=useState('');
@@ -1705,7 +1707,7 @@ export default function App() {
   },[scopedSubmissionsActive,currentUserId,scopedSubmissionRefresh,adminRoleRefresh]);
   const adminScreenActive=!!currentUserId&&adminScreenOwner===currentUserId;
   useEffect(()=>{
-    setAdministrationOwner(null);setGeographicAccess(null);setAdministrationError('');setManageAdministrators(false);scopedSubmissionVisit.current++;setScopedSubmissionsOpen(false);setScopedSubmissionData(null);setScopedSubmissionFocus(null);
+    setAdministrationOwner(null);setGeographicAccess(null);setAdministrationError('');setManageAdministrators(false);setScopedNominationsOpen(false);setScopedNominationFocus(null);scopedSubmissionVisit.current++;setScopedSubmissionsOpen(false);setScopedSubmissionData(null);setScopedSubmissionFocus(null);
   },[currentUserId]);
   useEffect(()=>{
     setGeographicAccess(null);setAdministrationError('');
@@ -2895,7 +2897,7 @@ export default function App() {
   }
 
   function closeSubmissionScreen() {
-    setAdministrationOwner(null);scopedSubmissionVisit.current++;setScopedSubmissionsOpen(false);setScopedSubmissionData(null);setScopedSubmissionFocus(null);
+    setAdministrationOwner(null);setScopedNominationsOpen(false);setScopedNominationFocus(null);scopedSubmissionVisit.current++;setScopedSubmissionsOpen(false);setScopedSubmissionData(null);setScopedSubmissionFocus(null);
     setNominationFocus(null);
     suggestionVisitRef.current++;
     setSubmissionScreenOwner(null);setMemberSubmissionData(null);setMemberSubmissionLoading(false);setMemberSubmissionLoadError('');
@@ -3140,6 +3142,11 @@ export default function App() {
     setMessagesScreen(false);setNotificationScreen(false);setSettingsScreen(false);
     setManageAdministrators(false);setScopedSubmissionsOpen(false);setAdministrationOwner(currentUserId);setGeographicAccess(null);setAdministrationLoading(true);setAdministrationRefresh(value=>value+1);
   }
+  function openScopedNominations(userId:string,focusId?:string){
+    if(currentUserIdRef.current!==userId||adminDraftPendingRef.current)return;
+    closeSubmissionScreen();setAdminScreenOwner(null);setShowAccountMenu(false);setMessagesScreen(false);setNotificationScreen(false);setSettingsScreen(false);
+    setManageAdministrators(false);setAdministrationOwner(userId);setScopedNominationFocus(focusId??null);setScopedNominationsOpen(true);
+  }
   function openScopedSubmissions(userId:string,focusId?:string){
     if(currentUserIdRef.current!==userId||adminDraftPendingRef.current)return;
     closeSubmissionScreen();setAdminScreenOwner(null);setShowAccountMenu(false);setMessagesScreen(false);setNotificationScreen(false);setSettingsScreen(false);
@@ -3191,6 +3198,14 @@ export default function App() {
   function renderAdministration(){
     const access=ownGeographicAccess;
     const authorizedCities=access?cities.filter(city=>access.city_ids.includes(city.id)):[];
+    if(scopedNominationsOpen)return <View style={s.listPage}>
+      <TouchableOpacity accessibilityRole="button" style={s.backLink} onPress={()=>{setScopedNominationsOpen(false);setScopedNominationFocus(null);}}><Text style={s.backText}>← Administration</Text></TouchableOpacity>
+      <Text style={s.tag}>STC ADMINISTRATION</Text><Text style={s.sectionTitle}>Assigned nominations</Text>
+      <Text style={s.sub}>Review official city-list nominations in your authorized cities.</Text>
+      {administrationLoading?<ActivityIndicator color="#C96E4F"/>:administrationAllowed&&currentUserId?<OfficialNominations key={'scoped:'+currentUserId+':'+(scopedNominationFocus??'')} userId={currentUserId} mode="admin" scopedAdmin cities={authorizedCities} focusId={scopedNominationFocus}
+        onAccepted={(activityId)=>{setSelectedActivity(current=>current?.id===activityId?{...current,officialCityList:true}:current);setCatalogueLoading(true);setCatalogueRefresh(v=>v+1);}}/>:<Text style={s.sub}>Administrator access is required.</Text>}
+      <TouchableOpacity accessibilityRole="button" style={s.backLink} onPress={()=>{setGeographicAccess(null);setAdministrationLoading(true);setAdminRoleRefresh(v=>v+1);}}><Text style={s.backText}>Refresh assignments</Text></TouchableOpacity>
+    </View>;
     if(scopedSubmissionsOpen)return renderScopedSubmissions();
     if(manageAdministrators&&access?.is_global&&currentUserId&&supabase&&!administrationLoading)return <AdministratorManagement key={currentUserId} client={supabase} userId={currentUserId} onBack={()=>setManageAdministrators(false)}/>;
     return <View style={s.listPage}>
@@ -3213,6 +3228,7 @@ export default function App() {
           {authorizedCities.length<access.city_ids.length&&<Text style={s.sub}>Some authorized cities are not in the currently loaded catalogue.</Text>}
         </View>
         <TouchableOpacity accessibilityRole="button" style={s.cta} onPress={()=>{if(currentUserId)openScopedSubmissions(currentUserId);}}><Text style={s.ctaText}>Review assigned submissions →</Text></TouchableOpacity>
+        <TouchableOpacity accessibilityRole="button" style={s.cta} onPress={()=>{if(currentUserId)openScopedNominations(currentUserId);}}><Text style={s.ctaText}>Review assigned nominations →</Text></TouchableOpacity>
         {access.is_global&&<TouchableOpacity accessibilityRole="button" style={s.cta} onPress={()=>setManageAdministrators(true)}><Text style={s.ctaText}>Manage administrators →</Text></TouchableOpacity>}
         {access.is_global&&catalogueAdminAllowed&&<TouchableOpacity accessibilityRole="button" style={s.cta} onPress={()=>openCatalogueAdmin()}><Text style={s.ctaText}>Open catalogue workspace →</Text></TouchableOpacity>}
       </>}
@@ -5636,8 +5652,10 @@ export default function App() {
         if(!stillOpen())return;
         setAdminRole({userId,allowed:access.is_global});setGeographicAccess(access);
         if(!access.is_global){
-          if(destination!=='admin_submission'||!notice.catalogueSubmissionId)throw new Error('This editorial workspace is not yet available for your role.');
-          const {data,error}=await client.from('catalogue_submissions').select('city_id').eq('id',notice.catalogueSubmissionId).maybeSingle();
+          const requestId=destination==='admin_submission'?notice.catalogueSubmissionId:notice.officialNominationId;
+          if(!requestId||!access.scopes.length)throw new Error('Administrator access is required to view this request.');
+          const table=destination==='admin_submission'?'catalogue_submissions':'catalogue_official_nominations';
+          const {data,error}=await client.from(table).select('city_id').eq('id',requestId).maybeSingle();
           if(!stillOpen())return;
           if(error||!data||!access.city_ids.includes(data.city_id))throw new Error('Administrator access is required for this city.');
           scopedNotice=true;
@@ -5659,7 +5677,7 @@ export default function App() {
       }else if(destination==='member_submission'&&notice.catalogueSubmissionId){
         openSubmissionScreen(undefined,notice.catalogueSubmissionId);
       }else if(destination==='admin_nomination'&&notice.officialNominationId){
-        openCatalogueAdmin(undefined,userId,notice.officialNominationId);
+        if(scopedNotice)openScopedNominations(userId,notice.officialNominationId);else openCatalogueAdmin(undefined,userId,notice.officialNominationId);
       }else if(destination==='member_nomination'&&notice.officialNominationId){
         openSubmissionScreen(undefined,undefined,notice.officialNominationId);
       }else if(destination==='plan'){
