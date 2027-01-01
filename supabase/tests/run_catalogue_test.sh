@@ -855,5 +855,23 @@ if [[ "$(printf '%s\n' "$BEFORE_NOMINATION_NOTIFY" | grep -v '^Notification secu
   exit 1
 fi
 run_sql "$ROOT/supabase/tests/official_nomination_notifications_regression.sql"
+echo "Preparing the synthetic geographic fixture for scoped administration..."
+# The live cities.country column was already NOT NULL before stage 030.
+# Only the disposable legacy fixture needs its missing country values filled.
+run_inline <<'SQL'
+update public.cities set country='Fixture Country' where country is null;
+alter table public.cities alter column country set not null;
+SQL
+echo "Applying the scoped catalogue administrator foundation in the disposable database..."
+SCOPED_ADMIN_CHECK="$ROOT/supabase/checks/scoped_admin_foundation_read_only.sql"
+BEFORE_SCOPED_ADMIN="$(docker exec -i "$CID" psql -X -Atq -v ON_ERROR_STOP=1 -U postgres -d "$DB" < "$SCOPED_ADMIN_CHECK")"
+run_sql "$ROOT/supabase/migrations/202701010030_scoped_catalogue_admin_foundation.sql"
+AFTER_SCOPED_ADMIN="$(docker exec -i "$CID" psql -X -Atq -v ON_ERROR_STOP=1 -U postgres -d "$DB" < "$SCOPED_ADMIN_CHECK")"
+if [[ "$(printf '%s\n' "$BEFORE_SCOPED_ADMIN" | grep -v '^04 New scope foundation metadata|')" != "$(printf '%s\n' "$AFTER_SCOPED_ADMIN" | grep -v '^04 New scope foundation metadata|')" ]]; then
+  echo "FAIL: stage 030 changed protected application rows, routine definitions or existing permissions." >&2
+  exit 1
+fi
+run_sql "$ROOT/supabase/checks/scoped_admin_foundation_postflight.sql"
+run_sql "$ROOT/supabase/tests/scoped_catalogue_admin_foundation_regression.sql"
 echo "PASS: disposable catalogue migration test completed."
 echo "No main database connection was made."
