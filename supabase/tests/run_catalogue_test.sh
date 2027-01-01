@@ -893,5 +893,15 @@ if [[ "$(printf '%s\n' "$BEFORE_SCOPED_REVIEW" | grep -v '^04 Scoped request rev
   exit 1
 fi
 run_sql "$ROOT/supabase/tests/scoped_catalogue_submission_nomination_review_regression.sql"
+echo "Applying geographically targeted catalogue notifications..."
+SCOPED_NOTIFICATION_CHECK="$ROOT/supabase/checks/scoped_catalogue_notifications_read_only.sql"
+BEFORE_SCOPED_NOTIFICATION="$(docker exec -i "$CID" psql -X -Atq -v ON_ERROR_STOP=1 -U postgres -d "$DB" < "$SCOPED_NOTIFICATION_CHECK")"
+run_sql "$ROOT/supabase/migrations/202701010033_scoped_catalogue_notifications.sql"
+AFTER_SCOPED_NOTIFICATION="$(docker exec -i "$CID" psql -X -Atq -v ON_ERROR_STOP=1 -U postgres -d "$DB" < "$SCOPED_NOTIFICATION_CHECK")"
+if [[ "$(printf '%s\n' "$BEFORE_SCOPED_NOTIFICATION" | grep -v '^04 Scoped notification metadata|')" != "$(printf '%s\n' "$AFTER_SCOPED_NOTIFICATION" | grep -v '^04 Scoped notification metadata|')" ]]; then
+  echo "FAIL: scoped notification migration altered protected application data or unrelated security metadata." >&2
+  exit 1
+fi
+run_sql "$ROOT/supabase/tests/scoped_catalogue_notifications_regression.sql"
 echo "PASS: disposable catalogue migration test completed."
 echo "No main database connection was made."
