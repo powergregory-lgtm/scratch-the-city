@@ -3,6 +3,7 @@ import { ActivityIndicator, Alert, Animated, Image, KeyboardAvoidingView, PanRes
 import * as ImagePicker from 'expo-image-picker';
 import type { Session } from '@supabase/supabase-js';
 import { supabase } from './lib/supabase';
+import { AdministratorManagement } from './components/AdministratorManagement';
 import { ExperienceReviews, ReviewModerationQueue } from './components/ExperienceReviews';
 import { OfficialNominations } from './components/OfficialNominations';
 import { canNominateActivity } from './lib/officialNominations';
@@ -1467,6 +1468,7 @@ export default function App() {
   const [administrationLoading,setAdministrationLoading]=useState(false);
   const [administrationError,setAdministrationError]=useState('');
   const [administrationRefresh,setAdministrationRefresh]=useState(0);
+  const [manageAdministrators,setManageAdministrators]=useState(false);
   const [adminScreenOwner,setAdminScreenOwner]=useState<string|null>(null);
   const [adminDashboard,setAdminDashboard]=useState<AdminDashboard|null>(null);
   const [adminDashboardLoading,setAdminDashboardLoading]=useState(false);
@@ -1652,7 +1654,7 @@ export default function App() {
   const administrationActive=!!currentUserId&&administrationOwner===currentUserId;
   const adminScreenActive=!!currentUserId&&adminScreenOwner===currentUserId;
   useEffect(()=>{
-    setAdministrationOwner(null);setGeographicAccess(null);setAdministrationError('');
+    setAdministrationOwner(null);setGeographicAccess(null);setAdministrationError('');setManageAdministrators(false);
   },[currentUserId]);
   useEffect(()=>{
     setGeographicAccess(null);setAdministrationError('');
@@ -3085,11 +3087,12 @@ export default function App() {
     if(!currentUserId||currentUserIdRef.current!==currentUserId||!administrationAllowed||adminDraftPendingRef.current)return;
     closeSubmissionScreen();setAdminScreenOwner(null);setShowAccountMenu(false);
     setMessagesScreen(false);setNotificationScreen(false);setSettingsScreen(false);
-    setAdministrationOwner(currentUserId);setGeographicAccess(null);setAdministrationLoading(true);setAdministrationRefresh(value=>value+1);
+    setManageAdministrators(false);setAdministrationOwner(currentUserId);setGeographicAccess(null);setAdministrationLoading(true);setAdministrationRefresh(value=>value+1);
   }
   function renderAdministration(){
     const access=ownGeographicAccess;
     const authorizedCities=access?cities.filter(city=>access.city_ids.includes(city.id)):[];
+    if(manageAdministrators&&access?.is_global&&currentUserId&&supabase&&!administrationLoading)return <AdministratorManagement key={currentUserId} client={supabase} userId={currentUserId} onBack={()=>setManageAdministrators(false)}/>;
     return <View style={s.listPage}>
       <TouchableOpacity accessibilityRole="button" style={s.backLink} onPress={()=>setAdministrationOwner(null)}><Text style={s.backText}>← Back</Text></TouchableOpacity>
       <Text style={s.tag}>SCRATCH THE CITY · ADMINISTRATION</Text>
@@ -3109,6 +3112,7 @@ export default function App() {
           {access.city_ids.length===0&&<Text style={s.sub}>No cities currently fall within your assignments.</Text>}
           {authorizedCities.length<access.city_ids.length&&<Text style={s.sub}>Some authorized cities are not in the currently loaded catalogue.</Text>}
         </View>
+        {access.is_global&&<TouchableOpacity accessibilityRole="button" style={s.cta} onPress={()=>setManageAdministrators(true)}><Text style={s.ctaText}>Manage administrators →</Text></TouchableOpacity>}
         {access.is_global&&catalogueAdminAllowed&&<TouchableOpacity accessibilityRole="button" style={s.cta} onPress={()=>openCatalogueAdmin()}><Text style={s.ctaText}>Open catalogue workspace →</Text></TouchableOpacity>}
       </>}
       <TouchableOpacity accessibilityRole="button" style={s.backLink} onPress={()=>{setGeographicAccess(null);setAdministrationLoading(true);setAdminRoleRefresh(value=>value+1);}}><Text style={s.backText}>Refresh access</Text></TouchableOpacity>
