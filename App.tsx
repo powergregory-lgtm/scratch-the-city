@@ -364,7 +364,7 @@ async function readGeographicAccess(client:NonNullable<typeof supabase>,userId:s
   if(error)throw error;
   return parseGeographicAdminAccess(data,userId);
 }
-async function loadScopedSubmissionDashboard(client:NonNullable<typeof supabase>,userId:string,stillCurrent:()=>boolean):Promise<AdminDashboard|null>{
+async function loadScopedSubmissionDashboard(client:NonNullable<typeof supabase>,userId:string,stillCurrent:()=>boolean,includeSubmissions=true):Promise<AdminDashboard|null>{
   const access=await readGeographicAccess(client,userId);
   if(!stillCurrent())return null;
   if(!access.is_global&&!access.scopes.length)throw new Error('Administrator access is required.');
@@ -376,7 +376,7 @@ async function loadScopedSubmissionDashboard(client:NonNullable<typeof supabase>
     const [c,a,s]=await Promise.all([
       readCataloguePages<CityIdentity>((from,to)=>client.from('cities').select('id,name,country,slug').in('id',ids).order('name').order('id').range(from,to)),
       readCataloguePages<AdminActivityRow>((from,to)=>client.from('activities').select(adminActivityFields).in('city_id',ids).order('id').range(from,to)),
-      readCataloguePages<AdminSubmissionRow>((from,to)=>client.from('catalogue_submissions').select(submissionFields).in('city_id',ids).order('created_at',{ascending:false}).order('id').range(from,to))
+      includeSubmissions?readCataloguePages<AdminSubmissionRow>((from,to)=>client.from('catalogue_submissions').select(submissionFields).in('city_id',ids).order('created_at',{ascending:false}).order('id').range(from,to)):Promise.resolve([] as AdminSubmissionRow[])
     ]);
     cities.push(...c);activities.push(...a);submissions.push(...s);
   }
@@ -1013,16 +1013,21 @@ async function readPublishedCorrectionHistory(client:NonNullable<typeof supabase
 // No editorial status changes are permitted through this editor. The server's
 // existing admin RLS is the authorization boundary; the status/old-value filters
 // prevent this UI from overwriting a published or concurrently edited draft.
-async function writeCatalogueDraft(client:NonNullable<typeof supabase>,editor:AdminDraftEditor,cities:CityIdentity[],stillCurrent:()=>boolean):Promise<AdminActivityRow> {
+async function writeCatalogueDraft(client:NonNullable<typeof supabase>,editor:AdminDraftEditor,cities:CityIdentity[],stillCurrent:()=>boolean,scoped=false):Promise<AdminActivityRow> {
   const payload=validateCatalogueDraft(editor.values,cities);
   const original=editor.original;
   if(original&&!isEditableCatalogueDraft(original))throw new Error('Only private, unverified drafts can be edited here.');
-  if(!stillCurrent()||!await checkCatalogueAdmin(client)||!stillCurrent())throw new Error('Catalogue administrator access is required.');
+  if(scoped){
+    if(!stillCurrent()||(original&&original.city_id!==payload.city_id))throw new Error('Scoped administrators cannot move existing experiences.');
+    const access=await readGeographicAccess(client,editor.userId);
+    if(!stillCurrent()||!access.city_ids.includes(payload.city_id))throw new Error('Administrator access is required for this city.');
+  }else if(!stillCurrent()||!await checkCatalogueAdmin(client)||!stillCurrent())throw new Error('Catalogue administrator access is required.');
   const cityTitles=await readCataloguePages<{id:string;title:string}>((from,to)=>client.from('activities').select('id,title')
     .eq('city_id',payload.city_id).order('id').range(from,to));
   if(cityTitles.some((row)=>row.id!==original?.id&&catalogueTitleKey(row.title)===catalogueTitleKey(payload.title))){
     throw new Error('An experience with this title already exists in that city. Review the existing entry before creating another.');
   }
+  if(scoped){const access=await readGeographicAccess(client,editor.userId);if(!access.city_ids.includes(payload.city_id))throw new Error('Administrator access is required for this city.');}
   if(!stillCurrent())throw new Error('Your account changed. Reopen the administrator dashboard.');
   let result;
   if(original){
@@ -1499,6 +1504,7 @@ export default function App() {
   const [administrationRefresh,setAdministrationRefresh]=useState(0);
   const [manageAdministrators,setManageAdministrators]=useState(false);
   const [scopedSubmissionsOpen,setScopedSubmissionsOpen]=useState(false);
+  const [scopedExperiencesOpen,setScopedExperiencesOpen]=useState(false);
   const [scopedNominationsOpen,setScopedNominationsOpen]=useState(false);
   const [scopedNominationFocus,setScopedNominationFocus]=useState<string|null>(null);
   const [scopedSubmissionData,setScopedSubmissionData]=useState<AdminDashboard|null>(null);
@@ -1691,23 +1697,26 @@ export default function App() {
   const administrationAllowed=!!ownGeographicAccess&&(ownGeographicAccess.is_global||ownGeographicAccess.scopes.length>0);
   const administrationActive=!!currentUserId&&administrationOwner===currentUserId;
   const scopedSubmissionsActive=administrationActive&&scopedSubmissionsOpen;
+  const scopedExperiencesActive=administrationActive&&scopedExperiencesOpen;
+  const scopedExperiencesActiveRef=useRef(scopedExperiencesActive);scopedExperiencesActiveRef.current=scopedExperiencesActive;
+  const scopedWorkspaceActive=scopedSubmissionsActive||scopedExperiencesActive;
   const scopedSubmissionsActiveRef=useRef(scopedSubmissionsActive);
   scopedSubmissionsActiveRef.current=scopedSubmissionsActive;
   useEffect(()=>{
-    if(!scopedSubmissionsActive||!currentUserId||!supabase){setScopedSubmissionData(null);return;}
+    if(!scopedWorkspaceActive||!currentUserId||!supabase){setScopedSubmissionData(null);return;}
     const userId=currentUserId,client=supabase,visit=scopedSubmissionVisit.current;let active=true;
-    const stillCurrent=()=>active&&currentUserIdRef.current===userId&&scopedSubmissionVisit.current===visit&&scopedSubmissionsActiveRef.current;
+    const stillCurrent=()=>active&&currentUserIdRef.current===userId&&scopedSubmissionVisit.current===visit&&(scopedExperiencesActive?scopedExperiencesActiveRef.current:scopedSubmissionsActiveRef.current);
     setScopedSubmissionData(null);setScopedSubmissionLoading(true);setScopedSubmissionLoadError('');
-    loadScopedSubmissionDashboard(client,userId,stillCurrent).then(data=>{
+    loadScopedSubmissionDashboard(client,userId,stillCurrent,!scopedExperiencesActive).then(data=>{
       if(stillCurrent()&&data)setScopedSubmissionData(data);
     }).catch(error=>{
       if(stillCurrent())setScopedSubmissionLoadError(error&&typeof error==='object'&&'message' in error?String(error.message):'Could not load assigned submissions.');
     }).finally(()=>{if(stillCurrent())setScopedSubmissionLoading(false);});
     return()=>{active=false;};
-  },[scopedSubmissionsActive,currentUserId,scopedSubmissionRefresh,adminRoleRefresh]);
+  },[scopedWorkspaceActive,scopedExperiencesActive,currentUserId,scopedSubmissionRefresh,adminRoleRefresh]);
   const adminScreenActive=!!currentUserId&&adminScreenOwner===currentUserId;
   useEffect(()=>{
-    setAdministrationOwner(null);setGeographicAccess(null);setAdministrationError('');setManageAdministrators(false);setScopedNominationsOpen(false);setScopedNominationFocus(null);scopedSubmissionVisit.current++;setScopedSubmissionsOpen(false);setScopedSubmissionData(null);setScopedSubmissionFocus(null);
+    setAdministrationOwner(null);setGeographicAccess(null);setAdministrationError('');setManageAdministrators(false);setScopedExperiencesOpen(false);setScopedNominationsOpen(false);setScopedNominationFocus(null);scopedSubmissionVisit.current++;setScopedSubmissionsOpen(false);setScopedSubmissionData(null);setScopedSubmissionFocus(null);
   },[currentUserId]);
   useEffect(()=>{
     setGeographicAccess(null);setAdministrationError('');
@@ -2897,7 +2906,7 @@ export default function App() {
   }
 
   function closeSubmissionScreen() {
-    setAdministrationOwner(null);setScopedNominationsOpen(false);setScopedNominationFocus(null);scopedSubmissionVisit.current++;setScopedSubmissionsOpen(false);setScopedSubmissionData(null);setScopedSubmissionFocus(null);
+    setAdministrationOwner(null);setScopedExperiencesOpen(false);setScopedNominationsOpen(false);setScopedNominationFocus(null);scopedSubmissionVisit.current++;setScopedSubmissionsOpen(false);setScopedSubmissionData(null);setScopedSubmissionFocus(null);
     setNominationFocus(null);
     suggestionVisitRef.current++;
     setSubmissionScreenOwner(null);setMemberSubmissionData(null);setMemberSubmissionLoading(false);setMemberSubmissionLoadError('');
@@ -3142,6 +3151,52 @@ export default function App() {
     setMessagesScreen(false);setNotificationScreen(false);setSettingsScreen(false);
     setManageAdministrators(false);setScopedSubmissionsOpen(false);setAdministrationOwner(currentUserId);setGeographicAccess(null);setAdministrationLoading(true);setAdministrationRefresh(value=>value+1);
   }
+  function openScopedExperiences(userId:string){
+    if(currentUserIdRef.current!==userId||!administrationAllowed||adminDraftPendingRef.current)return;
+    closeSubmissionScreen();setAdminScreenOwner(null);setShowAccountMenu(false);setMessagesScreen(false);setNotificationScreen(false);setSettingsScreen(false);
+    setManageAdministrators(false);setAdminDraftEditor(null);setAdminDraftError('');setAdminDraftFeedback('');
+    setAdminCityFilter('');setAdminFilter('all');setAdminSearch('');setScopedSubmissionData(null);setScopedSubmissionLoadError('');setScopedSubmissionLoading(true);
+    setAdministrationOwner(userId);setScopedExperiencesOpen(true);setScopedSubmissionRefresh(v=>v+1);
+  }
+  function refreshScopedExperiences(){
+    setAdminDraftEditor(null);setAdminDraftError('');
+    setScopedSubmissionData(null);setScopedSubmissionLoading(true);setScopedSubmissionRefresh(v=>v+1);
+  }
+  function renderScopedExperiences(){
+    const data=scopedSubmissionData?.userId===currentUserId?scopedSubmissionData:null;
+    const editor=adminDraftEditor?.userId===currentUserId?adminDraftEditor:null;
+    const allowedIds=ownGeographicAccess?.city_ids??[];
+    const busy=!!adminDraftPending;
+    const cityLabel=(id:string)=>{const c=data?.cities.find(city=>city.id===id);return c?c.name+' · '+c.country:'Unknown city';};
+    const rows=(data?.activities??[]).filter(row=>allowedIds.includes(row.city_id)&&(!adminCityFilter||row.city_id===adminCityFilter)&&
+      (adminFilter==='all'||row.publication_status===adminFilter)&&(row.title+' '+cityLabel(row.city_id)).toLowerCase().includes(adminSearch.trim().toLowerCase()))
+      .sort((a,b)=>cityLabel(a.city_id).localeCompare(cityLabel(b.city_id))||a.title.localeCompare(b.title));
+    const authorizedData=data?{...data,cities:data.cities.filter(city=>allowedIds.includes(city.id)),activities:data.activities.filter(row=>allowedIds.includes(row.city_id))}:null;
+    return <View style={s.listPage}>
+      <TouchableOpacity accessibilityRole="button" disabled={busy} style={s.backLink} onPress={()=>{
+        if(editor){setAdminDraftEditor(null);setAdminDraftError('');}
+        else{scopedSubmissionVisit.current++;setScopedExperiencesOpen(false);setScopedSubmissionData(null);setAdminDraftFeedback('');}
+      }}><Text style={s.backText}>← {editor?'Assigned experiences':'Administration'}</Text></TouchableOpacity>
+      <Text style={s.tag}>STC ADMINISTRATION</Text><Text style={s.sectionTitle}>Assigned experiences</Text>
+      <Text style={s.sub}>Create and edit private, unverified experience drafts within your authorized cities.</Text>
+      {scopedSubmissionLoading||administrationLoading?<ActivityIndicator color="#C96E4F"/>:scopedSubmissionLoadError?<Text style={s.catalogueError}>{scopedSubmissionLoadError}</Text>:!authorizedData||!administrationAllowed?<Text style={s.sub}>Administrator access is required. Refresh your assignments.</Text>:
+      editor&&(!editor.original||authorizedData.activities.some(row=>row.id===editor.original?.id))?renderCatalogueDraftEditor(editor,authorizedData,true):<>
+        {!!adminDraftFeedback&&<Text style={s.profileCopy}>{adminDraftFeedback}</Text>}
+        <TouchableOpacity accessibilityRole="button" disabled={busy||!authorizedData.cities.length} style={[s.cta,(busy||!authorizedData.cities.length)&&s.disabled]} onPress={()=>openCatalogueDraft(undefined,true)}><Text style={s.ctaText}>Create experience draft</Text></TouchableOpacity>
+        <TextInput style={s.input} value={adminSearch} onChangeText={setAdminSearch} placeholder="Search by title or city"/>
+        <View style={s.myListChipRow}>{[{id:'',name:'All assigned cities'},...authorizedData.cities].map(city=><TouchableOpacity key={city.id||'all'} style={[s.myListChip,adminCityFilter===city.id&&s.myListChipActive]} onPress={()=>setAdminCityFilter(city.id)}><Text style={[s.myListChipText,adminCityFilter===city.id&&s.myListChipTextActive]}>{city.name}</Text></TouchableOpacity>)}</View>
+        <View style={s.myListChipRow}>{(['all','draft','published','archived'] as const).map(filter=><TouchableOpacity key={filter} style={[s.myListChip,adminFilter===filter&&s.myListChipActive]} onPress={()=>setAdminFilter(filter)}><Text style={[s.myListChipText,adminFilter===filter&&s.myListChipTextActive]}>{filter==='all'?'All statuses':filter[0].toUpperCase()+filter.slice(1)}</Text></TouchableOpacity>)}</View>
+        {!rows.length&&<Text style={s.sub}>No matching experiences in your assigned cities.</Text>}
+        {rows.map(row=><View key={row.id} style={s.adminRecord}>
+          <Text style={s.activityTitle}>{row.title}</Text><Text style={s.sub}>{cityLabel(row.city_id)}</Text>
+          <View style={s.myListChipRow}><Text style={s.adminStatus}>{row.publication_status}</Text><Text style={s.adminStatus}>{row.verification_status}</Text>{row.is_official_city_list&&<Text style={s.adminStatus}>Official city list</Text>}</View>
+          {!!row.description&&<Text style={s.profileCopy}>{row.description}</Text>}
+          {isEditableCatalogueDraft(row)&&<TouchableOpacity accessibilityRole="button" disabled={busy} style={s.questButton} onPress={()=>openCatalogueDraft(row,true)}><Text style={s.questButtonText}>Edit private draft →</Text></TouchableOpacity>}
+        </View>)}
+      </>}
+      {!editor&&<TouchableOpacity accessibilityRole="button" disabled={busy||scopedSubmissionLoading} style={s.backLink} onPress={()=>{refreshScopedExperiences();setAdminRoleRefresh(v=>v+1);}}><Text style={s.backText}>Refresh assigned experiences</Text></TouchableOpacity>}
+    </View>;
+  }
   function openScopedNominations(userId:string,focusId?:string){
     if(currentUserIdRef.current!==userId||adminDraftPendingRef.current)return;
     closeSubmissionScreen();setAdminScreenOwner(null);setShowAccountMenu(false);setMessagesScreen(false);setNotificationScreen(false);setSettingsScreen(false);
@@ -3198,6 +3253,7 @@ export default function App() {
   function renderAdministration(){
     const access=ownGeographicAccess;
     const authorizedCities=access?cities.filter(city=>access.city_ids.includes(city.id)):[];
+    if(scopedExperiencesOpen)return renderScopedExperiences();
     if(scopedNominationsOpen)return <View style={s.listPage}>
       <TouchableOpacity accessibilityRole="button" style={s.backLink} onPress={()=>{setScopedNominationsOpen(false);setScopedNominationFocus(null);}}><Text style={s.backText}>← Administration</Text></TouchableOpacity>
       <Text style={s.tag}>STC ADMINISTRATION</Text><Text style={s.sectionTitle}>Assigned nominations</Text>
@@ -3229,6 +3285,7 @@ export default function App() {
         </View>
         <TouchableOpacity accessibilityRole="button" style={s.cta} onPress={()=>{if(currentUserId)openScopedSubmissions(currentUserId);}}><Text style={s.ctaText}>Review assigned submissions →</Text></TouchableOpacity>
         <TouchableOpacity accessibilityRole="button" style={s.cta} onPress={()=>{if(currentUserId)openScopedNominations(currentUserId);}}><Text style={s.ctaText}>Review assigned nominations →</Text></TouchableOpacity>
+        <TouchableOpacity accessibilityRole="button" style={s.cta} onPress={()=>{if(currentUserId)openScopedExperiences(currentUserId);}}><Text style={s.ctaText}>Manage assigned experiences →</Text></TouchableOpacity>
         {access.is_global&&<TouchableOpacity accessibilityRole="button" style={s.cta} onPress={()=>setManageAdministrators(true)}><Text style={s.ctaText}>Manage administrators →</Text></TouchableOpacity>}
         {access.is_global&&catalogueAdminAllowed&&<TouchableOpacity accessibilityRole="button" style={s.cta} onPress={()=>openCatalogueAdmin()}><Text style={s.ctaText}>Open catalogue workspace →</Text></TouchableOpacity>}
       </>}
@@ -3786,11 +3843,13 @@ export default function App() {
     </View>;
   }
 
-  function openCatalogueDraft(row?:AdminActivityRow) {
-    if(!catalogueAdminAllowed||!currentUserId||adminDashboard?.userId!==currentUserId||adminDraftPendingRef.current||(row&&!isEditableCatalogueDraft(row)))return;
+  function openCatalogueDraft(row?:AdminActivityRow,scoped=false) {
+    const data=scoped?scopedSubmissionData:adminDashboard;
+    const allowed=scoped?scopedExperiencesActive&&administrationAllowed&&(!row||!!ownGeographicAccess?.city_ids.includes(row.city_id)):catalogueAdminAllowed;
+    if(!allowed||!currentUserId||currentUserIdRef.current!==currentUserId||data?.userId!==currentUserId||adminDraftPendingRef.current||(row&&(!isEditableCatalogueDraft(row)||!data.activities.some(a=>a.id===row.id))))return;
     setAdminDraftError('');setAdminDraftFeedback('');
     setAdminDraftEditor({userId:currentUserId,original:row??null,values:{
-      cityId:row?.city_id??adminCityFilter,title:row?.title??'',description:row?.description??'',category:row?.category??'',
+      cityId:row?.city_id??(adminCityFilter||(scoped&&data.cities.length===1?data.cities[0].id:'')),title:row?.title??'',description:row?.description??'',category:row?.category??'',
       estimatedMinutes:row?.estimated_minutes==null?'':String(row.estimated_minutes),address:row?.address??'',websiteUrl:row?.website_url??''
     }});
   }
@@ -3801,14 +3860,18 @@ export default function App() {
     setAdminDraftError('');
   }
 
-  async function saveCatalogueDraft() {
-    const editor=adminDraftEditor,data=adminDashboard,userId=currentUserId,client=supabase;
-    if(!client||!userId||!catalogueAdminAllowed||currentUserIdRef.current!==userId||!editor||editor.userId!==userId||!data||data.userId!==userId||adminDraftPendingRef.current)return;
+  async function saveCatalogueDraft(scoped=false) {
+    const editor=adminDraftEditor,data=scoped?scopedSubmissionData:adminDashboard,userId=currentUserId,client=supabase;
+    const allowed=scoped?scopedExperiencesActive&&administrationAllowed&&!!editor&&!!ownGeographicAccess?.city_ids.includes(editor.values.cityId):catalogueAdminAllowed;
+    if(!client||!userId||!allowed||currentUserIdRef.current!==userId||!editor||editor.userId!==userId||!data||data.userId!==userId||adminDraftPendingRef.current)return;
     const operation={userId};adminDraftPendingRef.current=operation;setAdminDraftPending(operation);setAdminDraftError('');setAdminDraftFeedback('');
     try{
-      const row=await writeCatalogueDraft(client,editor,data.cities,()=>currentUserIdRef.current===userId);
-      if(currentUserIdRef.current!==userId)return;
+      const visit=scopedSubmissionVisit.current;
+      const stillCurrent=()=>currentUserIdRef.current===userId&&(!scoped||(scopedExperiencesActiveRef.current&&scopedSubmissionVisit.current===visit));
+      const row=await writeCatalogueDraft(client,editor,data.cities,stillCurrent,scoped);
+      if(!stillCurrent())return;
       setAdminDraftEditor(null);setAdminDraftFeedback(editor.original?'Draft updated. It is still private.':'New private draft saved.');
+      if(scoped){setAdminFilter('draft');setAdminCityFilter(row.city_id);setAdminSearch('');refreshScopedExperiences();return;}
       setAdminView('experiences');setAdminFilter('draft');setAdminCityFilter(row.city_id);setAdminSearch('');
       setAdminDashboardLoading(true);setAdminDashboardRefresh((value)=>value+1);
     }catch(error){
@@ -3818,17 +3881,17 @@ export default function App() {
     }
   }
 
-  function renderCatalogueDraftEditor(editor:AdminDraftEditor,data:AdminDashboard) {
+  function renderCatalogueDraftEditor(editor:AdminDraftEditor,data:AdminDashboard,scoped=false) {
     const values=editor.values;
     const busy=adminDraftPending?.userId===currentUserId;
-    const disabled=busy||!!adminDraftPending||!catalogueAdminAllowed;
+    const disabled=busy||!!adminDraftPending||!(scoped?scopedExperiencesActive&&administrationAllowed&&(!values.cityId||!!ownGeographicAccess?.city_ids.includes(values.cityId)):catalogueAdminAllowed);
     return <View style={s.adminRecord}>
       <Text style={s.sectionTitle}>{editor.original?'Edit private draft':'Create experience draft'}</Text>
       <Text style={s.sub}>Draft · Unverified · Outside official city list. Only catalogue administrators can see it.</Text>
       <Text style={s.memoryFieldLabel}>City (required)</Text>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{gap:7,paddingVertical:6}}>
-        {data.cities.map((city)=><TouchableOpacity key={city.id} accessibilityRole="button" accessibilityState={{selected:values.cityId===city.id,disabled}}
-          disabled={disabled} onPress={()=>editCatalogueDraftField('cityId',city.id)}
+        {data.cities.filter(city=>!scoped||!editor.original||city.id===editor.original.city_id).map((city)=><TouchableOpacity key={city.id} accessibilityRole="button" accessibilityState={{selected:values.cityId===city.id,disabled:disabled||!!(scoped&&editor.original)}}
+          disabled={disabled||!!(scoped&&editor.original)} onPress={()=>editCatalogueDraftField('cityId',city.id)}
           style={[s.myListChip,values.cityId===city.id&&s.myListChipActive]}><Text style={[s.myListChipText,values.cityId===city.id&&s.myListChipTextActive]}>{city.name} · {city.country}</Text></TouchableOpacity>)}
       </ScrollView>
       <Text style={s.memoryFieldLabel}>Experience title (required)</Text>
@@ -3851,7 +3914,7 @@ export default function App() {
       {!!adminDraftError&&<Text style={s.catalogueError} accessibilityRole="alert">{adminDraftError}</Text>}
       <TouchableOpacity accessibilityRole="button" accessibilityState={{disabled:disabled||!values.cityId||!values.title.trim(),busy}}
         style={[s.cta,(disabled||!values.cityId||!values.title.trim())&&s.disabled]} disabled={disabled||!values.cityId||!values.title.trim()}
-        onPress={()=>void saveCatalogueDraft()}><Text style={s.ctaText}>{busy?'Saving draft…':'Save private draft'}</Text></TouchableOpacity>
+        onPress={()=>void saveCatalogueDraft(scoped)}><Text style={s.ctaText}>{busy?'Saving draft…':'Save private draft'}</Text></TouchableOpacity>
       <TouchableOpacity accessibilityRole="button" disabled={busy} onPress={()=>{setAdminDraftEditor(null);setAdminDraftError('');}} style={[s.secondaryButton,busy&&s.disabled]}><Text style={s.secondaryButtonText}>Cancel</Text></TouchableOpacity>
     </View>;
   }
