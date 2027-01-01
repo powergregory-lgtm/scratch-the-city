@@ -1,11 +1,22 @@
 -- Disposable database only; all fixture changes roll back.
 begin;
+-- Seed verified published rows as fixture owner, not via the restricted
+-- authenticated draft editor. Every seeded row is rolled back.
+insert into public.activities(id,city_id,title,publication_status,verification_status,is_official_city_list,verified_by,verified_at)
+select v.id,v.city_id,v.title,'published','verified',false,'00000000-0000-4000-8000-000000000001'::uuid,now()
+from (values
+ ('84100000-0000-4000-8000-000000000001'::uuid,'84000000-0000-4000-8000-000000000001'::uuid,'Scoped review existing X'),
+ ('84100000-0000-4000-8000-000000000002'::uuid,'84000000-0000-4000-8000-000000000002'::uuid,'Scoped review existing Y'),
+ ('84100000-0000-4000-8000-000000000003'::uuid,(select id from public.cities where name='Paris' and country='France'),'Scoped review existing P'),
+ ('84100000-0000-4000-8000-000000000004'::uuid,'84000000-0000-4000-8000-000000000001'::uuid,'Scoped reviewer own nomination')
+) v(id,city_id,title);
 set role authenticated;
 do $test$
 declare
   a uuid:='00000000-0000-4000-8000-000000000001';
-  m uuid:='00000000-0000-4000-8000-000000000002';
-  country_admin uuid:='00000000-0000-4000-8000-000000000003';
+  -- Account 003 is an existing global fixture admin; it can submit as a member.
+  m uuid:='00000000-0000-4000-8000-000000000003';
+  country_admin uuid:='00000000-0000-4000-8000-000000000002';
   city_admin uuid:='00000000-0000-4000-8000-000000000004';
   x uuid:='84000000-0000-4000-8000-000000000001';
   y uuid:='84000000-0000-4000-8000-000000000002';
@@ -22,14 +33,10 @@ begin
   select id into strict k from public.catalogue_countries where name='Fixture Country';
   g:=public.grant_catalogue_admin_scope(country_admin,'country',k,'Country review fixture');
   h:=public.grant_catalogue_admin_scope(city_admin,'city',x,'City review fixture');
-  insert into public.activities(city_id,title,publication_status,verification_status,is_official_city_list,verified_by,verified_at)
-    values(x,'Scoped review existing X','published','verified',false,a,now()) returning id into ax;
-  insert into public.activities(city_id,title,publication_status,verification_status,is_official_city_list,verified_by,verified_at)
-    values(y,'Scoped review existing Y','published','verified',false,a,now()) returning id into ay;
-  insert into public.activities(city_id,title,publication_status,verification_status,is_official_city_list,verified_by,verified_at)
-    values(p,'Scoped review existing P','published','verified',false,a,now()) returning id into ap;
-  insert into public.activities(city_id,title,publication_status,verification_status,is_official_city_list,verified_by,verified_at)
-    values(x,'Scoped reviewer own nomination','published','verified',false,a,now()) returning id into own_activity;
+  ax:='84100000-0000-4000-8000-000000000001';
+  ay:='84100000-0000-4000-8000-000000000002';
+  ap:='84100000-0000-4000-8000-000000000003';
+  own_activity:='84100000-0000-4000-8000-000000000004';
 
   perform set_config('request.jwt.claim.sub',m::text,true);
   r:=public.save_catalogue_suggestion(x,'Scoped review draft X',null,null);
