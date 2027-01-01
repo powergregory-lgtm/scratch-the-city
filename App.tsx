@@ -973,10 +973,11 @@ function preparePublishedCorrection(editor:PublishedCorrectionEditor,cities:City
   return {values,reason};
 }
 
-async function savePublishedCorrection(client:NonNullable<typeof supabase>,editor:PublishedCorrectionEditor,stillCurrent:()=>boolean):Promise<AdminActivityRow> {
+async function savePublishedCorrection(client:NonNullable<typeof supabase>,editor:PublishedCorrectionEditor,stillCurrent:()=>boolean,scoped=false):Promise<AdminActivityRow> {
   const review=editor.review,original=editor.original;
   if(!review||original.publication_status!=='published'||editor.values.cityId!==original.city_id||!stillCurrent())throw new Error('Review the proposed correction before saving.');
-  if(!await checkCatalogueAdmin(client)||!stillCurrent())throw new Error('Catalogue administrator access is required.');
+  if(scoped){const access=await readGeographicAccess(client,editor.userId);if(!stillCurrent()||!access.city_ids.includes(original.city_id))throw new Error('Administrator access is required for this city.');}
+  else if(!await checkCatalogueAdmin(client)||!stillCurrent())throw new Error('Catalogue administrator access is required.');
   const expected=editorialReviewSnapshot(original);
   // The server serializes this row, rechecks role, status and duplicate title,
   // and atomically records the private before/after audit.
@@ -994,8 +995,9 @@ function correctedActivityDetails(activity:Activity,row:AdminActivityRow):Activi
   return activity.id===row.id?{...activity,title:row.title,description:row.description,category:row.category,estimated_minutes:row.estimated_minutes,address:row.address,websiteUrl:row.website_url}:activity;
 }
 
-async function readPublishedCorrectionHistory(client:NonNullable<typeof supabase>,activityId:string,userId:string,stillCurrent:()=>boolean):Promise<CatalogueActivityEdit[]|null> {
-  if(!stillCurrent()||!await checkCatalogueAdmin(client)||!stillCurrent())return null;
+async function readPublishedCorrectionHistory(client:NonNullable<typeof supabase>,activityId:string,userId:string,stillCurrent:()=>boolean,scopedCityId?:string):Promise<CatalogueActivityEdit[]|null> {
+  const authorized=async()=>scopedCityId?(await readGeographicAccess(client,userId)).city_ids.includes(scopedCityId):await checkCatalogueAdmin(client);
+  if(!stillCurrent()||!await authorized()||!stillCurrent())return null;
   const rows=await readCataloguePages<CatalogueActivityEdit>((from,to)=>client.from('catalogue_activity_edits').select('id,activity_id,edited_by,edited_at,reason,before_content,after_content')
     .eq('activity_id',activityId).order('edited_at',{ascending:false}).order('id',{ascending:false}).range(from,to));
   if(!stillCurrent()||rows.some((row)=>row.activity_id!==activityId))return null;
@@ -1006,7 +1008,7 @@ async function readPublishedCorrectionHistory(client:NonNullable<typeof supabase
     if(!stillCurrent())return null;
     if(!profiles.error)(profiles.data??[]).forEach((p)=>names.set(p.id,p.display_name||p.username||'Catalogue administrator'));
   }
-  if(!await checkCatalogueAdmin(client)||!stillCurrent())return null;
+  if(!await authorized()||!stillCurrent())return null;
   return rows.map((row)=>({...row,editorName:row.edited_by===userId?'You':row.edited_by?names.get(row.edited_by)||'Administrator · '+row.edited_by.slice(0,8):'Former administrator'}));
 }
 
@@ -3154,17 +3156,19 @@ export default function App() {
   function openScopedExperiences(userId:string){
     if(currentUserIdRef.current!==userId||!administrationAllowed||adminDraftPendingRef.current)return;
     closeSubmissionScreen();setAdminScreenOwner(null);setShowAccountMenu(false);setMessagesScreen(false);setNotificationScreen(false);setSettingsScreen(false);
-    setManageAdministrators(false);setAdminDraftEditor(null);setAdminDraftError('');setAdminDraftFeedback('');
+    setManageAdministrators(false);setAdminDraftEditor(null);setAdminDraftError('');closeCorrectionViews();setAdminDraftFeedback('');
     setAdminCityFilter('');setAdminFilter('all');setAdminSearch('');setScopedSubmissionData(null);setScopedSubmissionLoadError('');setScopedSubmissionLoading(true);
     setAdministrationOwner(userId);setScopedExperiencesOpen(true);setScopedSubmissionRefresh(v=>v+1);
   }
   function refreshScopedExperiences(){
-    setAdminDraftEditor(null);setAdminDraftError('');
+    setAdminDraftEditor(null);setAdminDraftError('');closeCorrectionViews();
     setScopedSubmissionData(null);setScopedSubmissionLoading(true);setScopedSubmissionRefresh(v=>v+1);
   }
   function renderScopedExperiences(){
     const data=scopedSubmissionData?.userId===currentUserId?scopedSubmissionData:null;
     const editor=adminDraftEditor?.userId===currentUserId?adminDraftEditor:null;
+    const correction=adminCorrection?.userId===currentUserId?adminCorrection:null;
+    const history=adminCorrectionHistory?.userId===currentUserId?adminCorrectionHistory:null;
     const allowedIds=ownGeographicAccess?.city_ids??[];
     const busy=!!adminDraftPending;
     const cityLabel=(id:string)=>{const c=data?.cities.find(city=>city.id===id);return c?c.name+' · '+c.country:'Unknown city';};
@@ -3175,12 +3179,16 @@ export default function App() {
     return <View style={s.listPage}>
       <TouchableOpacity accessibilityRole="button" disabled={busy} style={s.backLink} onPress={()=>{
         if(editor){setAdminDraftEditor(null);setAdminDraftError('');}
+        else if(correction?.review){setAdminCorrection({...correction,review:null});setAdminCorrectionError('');}
+        else if(correction||history){closeCorrectionViews();}
         else{scopedSubmissionVisit.current++;setScopedExperiencesOpen(false);setScopedSubmissionData(null);setAdminDraftFeedback('');}
-      }}><Text style={s.backText}>← {editor?'Assigned experiences':'Administration'}</Text></TouchableOpacity>
+      }}><Text style={s.backText}>← {editor||correction||history?'Assigned experiences':'Administration'}</Text></TouchableOpacity>
       <Text style={s.tag}>STC ADMINISTRATION</Text><Text style={s.sectionTitle}>Assigned experiences</Text>
-      <Text style={s.sub}>Create and edit private, unverified experience drafts within your authorized cities.</Text>
+      <Text style={s.sub}>Create private drafts and correct published experiences within your authorized cities.</Text>
       {scopedSubmissionLoading||administrationLoading?<ActivityIndicator color="#C96E4F"/>:scopedSubmissionLoadError?<Text style={s.catalogueError}>{scopedSubmissionLoadError}</Text>:!authorizedData||!administrationAllowed?<Text style={s.sub}>Administrator access is required. Refresh your assignments.</Text>:
-      editor&&(!editor.original||authorizedData.activities.some(row=>row.id===editor.original?.id))?renderCatalogueDraftEditor(editor,authorizedData,true):<>
+      editor&&(!editor.original||authorizedData.activities.some(row=>row.id===editor.original?.id))?renderCatalogueDraftEditor(editor,authorizedData,true):
+      correction&&authorizedData.activities.some(row=>row.id===correction.original.id)?renderPublishedCorrection(correction,authorizedData,true):
+      history&&authorizedData.activities.some(row=>row.id===history.activityId)?renderPublishedCorrectionHistory(history,true):<>
         {!!adminDraftFeedback&&<Text style={s.profileCopy}>{adminDraftFeedback}</Text>}
         <TouchableOpacity accessibilityRole="button" disabled={busy||!authorizedData.cities.length} style={[s.cta,(busy||!authorizedData.cities.length)&&s.disabled]} onPress={()=>openCatalogueDraft(undefined,true)}><Text style={s.ctaText}>Create experience draft</Text></TouchableOpacity>
         <TextInput style={s.input} value={adminSearch} onChangeText={setAdminSearch} placeholder="Search by title or city"/>
@@ -3192,9 +3200,11 @@ export default function App() {
           <View style={s.myListChipRow}><Text style={s.adminStatus}>{row.publication_status}</Text><Text style={s.adminStatus}>{row.verification_status}</Text>{row.is_official_city_list&&<Text style={s.adminStatus}>Official city list</Text>}</View>
           {!!row.description&&<Text style={s.profileCopy}>{row.description}</Text>}
           {isEditableCatalogueDraft(row)&&<TouchableOpacity accessibilityRole="button" disabled={busy} style={s.questButton} onPress={()=>openCatalogueDraft(row,true)}><Text style={s.questButtonText}>Edit private draft →</Text></TouchableOpacity>}
+          {row.publication_status==='published'&&<TouchableOpacity accessibilityRole="button" disabled={busy} style={s.questButton} onPress={()=>openPublishedCorrection(row,true)}><Text style={s.questButtonText}>Edit published experience →</Text></TouchableOpacity>}
+          <TouchableOpacity accessibilityRole="button" disabled={busy} style={s.questButton} onPress={()=>void openPublishedCorrectionHistory(row,true)}><Text style={s.questButtonText}>Edit history →</Text></TouchableOpacity>
         </View>)}
       </>}
-      {!editor&&<TouchableOpacity accessibilityRole="button" disabled={busy||scopedSubmissionLoading} style={s.backLink} onPress={()=>{refreshScopedExperiences();setAdminRoleRefresh(v=>v+1);}}><Text style={s.backText}>Refresh assigned experiences</Text></TouchableOpacity>}
+      {!editor&&!correction&&!history&&<TouchableOpacity accessibilityRole="button" disabled={busy||scopedSubmissionLoading} style={s.backLink} onPress={()=>{refreshScopedExperiences();setAdminRoleRefresh(v=>v+1);}}><Text style={s.backText}>Refresh assigned experiences</Text></TouchableOpacity>}
     </View>;
   }
   function openScopedNominations(userId:string,focusId?:string){
@@ -3924,9 +3934,10 @@ export default function App() {
     setAdminCorrection(null);setAdminCorrectionError('');setAdminCorrectionHistory(null);
   }
 
-  function openPublishedCorrection(row:AdminActivityRow){
-    if(!catalogueAdminAllowed||!currentUserId||currentUserIdRef.current!==currentUserId||!adminScreenActiveRef.current||
-      adminDashboard?.userId!==currentUserId||adminDraftPendingRef.current||row.publication_status!=='published')return;
+  function openPublishedCorrection(row:AdminActivityRow,scoped=false){
+    const data=scoped?scopedSubmissionData:adminDashboard;
+    const allowed=scoped?scopedExperiencesActive&&administrationAllowed&&!!ownGeographicAccess?.city_ids.includes(row.city_id):catalogueAdminAllowed&&adminScreenActiveRef.current;
+    if(!allowed||!currentUserId||currentUserIdRef.current!==currentUserId||data?.userId!==currentUserId||!data.activities.some(a=>a.id===row.id)||adminDraftPendingRef.current||row.publication_status!=='published')return;
     closeCorrectionViews();setAdminDraftFeedback('');
     setAdminCorrection({userId:currentUserId,original:row,values:correctionFormValues(row),reason:'',review:null});
   }
@@ -3937,23 +3948,27 @@ export default function App() {
     setAdminCorrectionError('');
   }
 
-  function reviewPublishedCorrection(){
-    if(!adminCorrection||!adminDashboard||adminCorrection.userId!==currentUserId||adminDashboard.userId!==currentUserId||
-       !catalogueAdminAllowed||adminDraftPendingRef.current)return;
+  function reviewPublishedCorrection(scoped=false){
+    const data=scoped?scopedSubmissionData:adminDashboard;
+    const allowed=scoped?scopedExperiencesActive&&administrationAllowed&&!!adminCorrection&&!!ownGeographicAccess?.city_ids.includes(adminCorrection.original.city_id):catalogueAdminAllowed;
+    if(!adminCorrection||!data||adminCorrection.userId!==currentUserId||data.userId!==currentUserId||!allowed||adminDraftPendingRef.current)return;
     try{
-      const review=preparePublishedCorrection(adminCorrection,adminDashboard.cities,adminDashboard.activities);
+      const review=preparePublishedCorrection(adminCorrection,data.cities,data.activities);
       setAdminCorrection({...adminCorrection,review});setAdminCorrectionError('');
     }catch(error){setAdminCorrectionError(error instanceof Error?error.message:'Could not review correction.');}
   }
 
-  async function confirmPublishedCorrection(){
+  async function confirmPublishedCorrection(scoped=false){
     const editor=adminCorrection,userId=currentUserId,client=supabase;
-    if(!client||!userId||!catalogueAdminAllowed||currentUserIdRef.current!==userId||!adminScreenActiveRef.current||
+    const allowed=scoped?scopedExperiencesActive&&administrationAllowed&&!!editor&&!!ownGeographicAccess?.city_ids.includes(editor.original.city_id):catalogueAdminAllowed&&adminScreenActiveRef.current;
+    if(!client||!userId||!allowed||currentUserIdRef.current!==userId||
       !editor?.review||editor.userId!==userId||adminDraftPendingRef.current)return;
     const operation={userId};adminDraftPendingRef.current=operation;setAdminDraftPending(operation);setAdminCorrectionError('');setAdminDraftFeedback('');
     const ownerCurrent=()=>currentUserIdRef.current===userId&&adminDraftPendingRef.current===operation;
+    const visit=scopedSubmissionVisit.current;
+    const screenCurrent=()=>scoped?(scopedExperiencesActiveRef.current&&scopedSubmissionVisit.current===visit):adminScreenActiveRef.current;
     try{
-      const row=await savePublishedCorrection(client,editor,()=>ownerCurrent()&&adminScreenActiveRef.current);
+      const row=await savePublishedCorrection(client,editor,()=>ownerCurrent()&&screenCurrent(),scoped);
       if(!ownerCurrent())return;
       // Refresh existing read models; update only canonical display fields, never journal data or list order.
       setAllActivities((current)=>current.map((item)=>correctedActivityDetails(item,row)));
@@ -3964,12 +3979,13 @@ export default function App() {
       setViewedProfileMemories((current)=>current.map((item)=>correctedActivityDetails(item,row)));
       setCatalogueLoading(true);setCatalogueRefresh((value)=>value+1);
       setSavedListRefresh((value)=>value+1);setCollectionRefresh((value)=>value+1);setCommunityFeedRefresh((value)=>value+1);
-      if(!adminScreenActiveRef.current)return;
+      if(!screenCurrent())return;
       closeCorrectionViews();setAdminDraftFeedback('Published experience updated. Its existing saves, Memories and history are unchanged.');
+      if(scoped){setAdminFilter('published');setAdminCityFilter(row.city_id);setAdminSearch('');refreshScopedExperiences();return;}
       setAdminView('experiences');setAdminFilter('published');setAdminCityFilter(row.city_id);setAdminSearch('');
       setAdminDashboardLoading(true);setAdminDashboardRefresh((value)=>value+1);
     }catch(error){
-      if(ownerCurrent()&&adminScreenActiveRef.current)setAdminCorrectionError(error&&typeof error==='object'&&'message'in error&&typeof error.message==='string'?error.message:'Could not save the correction.');
+      if(ownerCurrent()&&screenCurrent())setAdminCorrectionError(error&&typeof error==='object'&&'message'in error&&typeof error.message==='string'?error.message:'Could not save the correction.');
     }finally{
       if(adminDraftPendingRef.current===operation){adminDraftPendingRef.current=null;setAdminDraftPending(null);}
     }
@@ -4047,15 +4063,19 @@ export default function App() {
     </View>;
   }
 
-  async function openPublishedCorrectionHistory(row:Pick<AdminActivityRow,'id'|'title'>){
+  async function openPublishedCorrectionHistory(row:Pick<AdminActivityRow,'id'|'title'>,scoped=false){
     const userId=currentUserId,client=supabase;
-    if(!client||!userId||!catalogueAdminAllowed||!adminScreenActiveRef.current||adminDashboard?.userId!==userId||adminDraftPendingRef.current)return;
+    const data=scoped?scopedSubmissionData:adminDashboard;
+    const cityId=data?.activities.find(a=>a.id===row.id)?.city_id;
+    const allowed=scoped?scopedExperiencesActive&&administrationAllowed&&!!cityId&&!!ownGeographicAccess?.city_ids.includes(cityId):catalogueAdminAllowed&&adminScreenActiveRef.current;
+    if(!client||!userId||!allowed||data?.userId!==userId||adminDraftPendingRef.current)return;
     closeCorrectionViews();
     const version=++correctionHistoryVersion.current;
-    const stillCurrent=()=>currentUserIdRef.current===userId&&adminScreenActiveRef.current&&correctionHistoryVersion.current===version;
+    const visit=scopedSubmissionVisit.current;
+    const stillCurrent=()=>currentUserIdRef.current===userId&&(scoped?(scopedExperiencesActiveRef.current&&scopedSubmissionVisit.current===visit):adminScreenActiveRef.current)&&correctionHistoryVersion.current===version;
     setAdminCorrectionHistory({userId,activityId:row.id,title:row.title,rows:[],loading:true,error:''});
     try{
-      const rows=await readPublishedCorrectionHistory(client,row.id,userId,stillCurrent);
+      const rows=await readPublishedCorrectionHistory(client,row.id,userId,stillCurrent,scoped?cityId:undefined);
       if(stillCurrent())setAdminCorrectionHistory({userId,activityId:row.id,title:row.title,rows:rows??[],loading:false,error:rows?'':'Administrator access is required to view edit history.'});
     }catch(error){
       if(stillCurrent())setAdminCorrectionHistory({userId,activityId:row.id,title:row.title,rows:[],loading:false,error:error&&typeof error==='object'&&'message'in error&&typeof error.message==='string'?error.message:'Could not load edit history.'});
@@ -4070,10 +4090,10 @@ export default function App() {
     </View>);
   }
 
-  function renderPublishedCorrection(editor:PublishedCorrectionEditor,data:AdminDashboard){
+  function renderPublishedCorrection(editor:PublishedCorrectionEditor,data:AdminDashboard,scoped=false){
     const row=editor.original,values=editor.values,review=editor.review;
     const city=data.cities.find((item)=>item.id===row.city_id);
-    const busy=adminDraftPending?.userId===currentUserId,disabled=!!adminDraftPending||!catalogueAdminAllowed;
+    const busy=adminDraftPending?.userId===currentUserId,disabled=!!adminDraftPending||!(scoped?scopedExperiencesActive&&administrationAllowed&&!!ownGeographicAccess?.city_ids.includes(row.city_id):catalogueAdminAllowed);
     const categories=[...new Set(['',...catalogueDraftCategories,row.category??''])];
     return <View style={s.adminRecord}>
       <Text style={s.sectionTitle}>{review?'Review published correction':'Edit published experience'}</Text>
@@ -4102,17 +4122,17 @@ export default function App() {
         <TextInput style={[s.input,s.storyInput]} value={editor.reason} maxLength={500} multiline editable={!disabled} accessibilityLabel="Reason for correction" placeholder="What changed and why?" onChangeText={(reason)=>{if(!adminDraftPendingRef.current){setAdminCorrection((current)=>current?.userId===currentUserId?{...current,reason,review:null}:current);setAdminCorrectionError('');}}}/>
       </>}
       {!!adminCorrectionError&&<Text style={s.catalogueError} accessibilityRole="alert">{adminCorrectionError}</Text>}
-      {review&&!!adminCorrectionError&&<TouchableOpacity accessibilityRole="button" disabled={disabled} style={s.secondaryButton} onPress={()=>{closeCorrectionViews();setAdminDashboardLoading(true);setAdminDashboardRefresh((value)=>value+1);}}><Text style={s.secondaryButtonText}>Refresh catalogue and start again</Text></TouchableOpacity>}
-      <TouchableOpacity accessibilityRole="button" disabled={disabled||!editor.reason.trim()||!values.title.trim()} style={[s.cta,(disabled||!editor.reason.trim()||!values.title.trim())&&s.disabled]} onPress={()=>review?void confirmPublishedCorrection():reviewPublishedCorrection()}><Text style={s.ctaText}>{busy?'Saving…':review?'Confirm correction to published experience':'Review changes'}</Text></TouchableOpacity>
+      {review&&!!adminCorrectionError&&<TouchableOpacity accessibilityRole="button" disabled={disabled} style={s.secondaryButton} onPress={()=>{if(scoped){refreshScopedExperiences();setAdminRoleRefresh(v=>v+1);}else{closeCorrectionViews();setAdminDashboardLoading(true);setAdminDashboardRefresh((value)=>value+1);}}}><Text style={s.secondaryButtonText}>Refresh catalogue and start again</Text></TouchableOpacity>}
+      <TouchableOpacity accessibilityRole="button" disabled={disabled||!editor.reason.trim()||!values.title.trim()} style={[s.cta,(disabled||!editor.reason.trim()||!values.title.trim())&&s.disabled]} onPress={()=>review?void confirmPublishedCorrection(scoped):reviewPublishedCorrection(scoped)}><Text style={s.ctaText}>{busy?'Saving…':review?'Confirm correction to published experience':'Review changes'}</Text></TouchableOpacity>
       <TouchableOpacity accessibilityRole="button" disabled={disabled} style={s.secondaryButton} onPress={()=>{if(review){setAdminCorrection({...editor,review:null});setAdminCorrectionError('');}else closeCorrectionViews();}}><Text style={s.secondaryButtonText}>{review?'Back to editing':'Cancel'}</Text></TouchableOpacity>
     </View>;
   }
 
-  function renderPublishedCorrectionHistory(history:CorrectionHistory){
+  function renderPublishedCorrectionHistory(history:CorrectionHistory,scoped=false){
     return <View style={s.adminRecord}>
       <Text style={s.sectionTitle}>Edit history</Text><Text style={s.activityTitle}>{history.title}</Text>
       <Text style={s.sub}>Private catalogue administrator record.</Text>
-      {history.loading?<ActivityIndicator color="#C96E4F"/>:history.error?<><Text style={s.catalogueError} accessibilityRole="alert">{history.error}</Text><TouchableOpacity accessibilityRole="button" style={s.secondaryButton} onPress={()=>void openPublishedCorrectionHistory({id:history.activityId,title:history.title})}><Text style={s.secondaryButtonText}>Try again</Text></TouchableOpacity></>:history.rows.length===0?<Text style={s.sub}>No published edits or availability changes recorded yet.</Text>:history.rows.map((entry)=><View key={entry.id} style={s.adminRecord}>
+      {history.loading?<ActivityIndicator color="#C96E4F"/>:history.error?<><Text style={s.catalogueError} accessibilityRole="alert">{history.error}</Text><TouchableOpacity accessibilityRole="button" style={s.secondaryButton} onPress={()=>void openPublishedCorrectionHistory({id:history.activityId,title:history.title},scoped)}><Text style={s.secondaryButtonText}>Try again</Text></TouchableOpacity></>:history.rows.length===0?<Text style={s.sub}>No published edits or availability changes recorded yet.</Text>:history.rows.map((entry)=><View key={entry.id} style={s.adminRecord}>
         <Text style={s.activityTitle}>{entry.reason}</Text><Text style={s.sub}>{entry.editorName} · {new Date(entry.edited_at).toLocaleString()}</Text>
         {entry.before_content.publication_status!==entry.after_content.publication_status&&<View style={s.questComposer}><Text style={s.memoryFieldLabel}>Availability</Text><Text style={s.sub}>Before: {entry.before_content.publication_status}</Text><Text style={s.profileCopy}>After: {entry.after_content.publication_status}</Text></View>}
         {renderCorrectionChanges(entry.before_content,entry.after_content)}
