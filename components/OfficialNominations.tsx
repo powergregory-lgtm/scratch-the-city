@@ -9,7 +9,7 @@ import type {OfficialNomination,NominationActivity,NominationDecision,Nomination
 type MemberActivity={id:string;cityId:string;title:string;publicationStatus?:string;officialCityList?:boolean};
 type City={id:string;name:string;country:string};
 type Props={userId:string;mode:'detail'|'member'|'admin';activity?:MemberActivity;activities?:MemberActivity[];cities:City[];
-  focusId?:string|null;isAdmin?:boolean;onOpenActivity?:(id:string)=>void;onAccepted?:(activityId:string)=>void};
+  focusId?:string|null;isAdmin?:boolean;scopedAdmin?:boolean;onOpenActivity?:(id:string)=>void;onAccepted?:(activityId:string)=>void};
 type Form={kind:'save';row?:OfficialNomination;activityId:string;cityId:string;reason:string}
   |{kind:'withdraw';row:OfficialNomination}
   |{kind:'review';row:OfficialNomination;activity:NominationActivity;action:NominationDecision|null;notes:string};
@@ -23,7 +23,7 @@ function Action({label,onPress,disabled=false,primary=false,selected=false}:{lab
   </TouchableOpacity>;
 }
 
-export function OfficialNominations({userId,mode,activity,activities=[],cities,focusId=null,isAdmin=false,onOpenActivity,onAccepted}:Props){
+export function OfficialNominations({userId,mode,activity,activities=[],cities,focusId=null,isAdmin=false,scopedAdmin=false,onOpenActivity,onAccepted}:Props){
   const [expanded,setExpanded]=useState(mode!=='detail');
   const [rows,setRows]=useState<OfficialNomination[]>([]);
   const [page,setPage]=useState(0);
@@ -31,6 +31,7 @@ export function OfficialNominations({userId,mode,activity,activities=[],cities,f
   const [filter,setFilter]=useState<AdminFilter>(focusId?'all':'pending');
   const [focused,setFocused]=useState(!!focusId);
   const [cityFilter,setCityFilter]=useState('');
+  const [authorizedCityIds,setAuthorizedCityIds]=useState<string[]>([]);
   const [refresh,setRefresh]=useState(0);
   const [loading,setLoading]=useState(true);
   const [loadError,setLoadError]=useState('');
@@ -39,7 +40,7 @@ export function OfficialNominations({userId,mode,activity,activities=[],cities,f
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');
   const [notice,setNotice]=useState('');
-  const scope=mode+':'+userId+':'+(activity?.id??'');
+  const scope=mode+':'+userId+':'+(activity?.id??'')+':'+(scopedAdmin?'scoped':'standard');
   const scopeRef=useRef(scope);scopeRef.current=scope;
   const mounted=useRef(false);
   const operation=useRef<object|null>(null);
@@ -50,6 +51,20 @@ export function OfficialNominations({userId,mode,activity,activities=[],cities,f
   const memberActivity=(id:string)=>activity?.id===id?activity:activities.find(a=>a.id===id);
   const availableOwnActivity=(row:OfficialNomination)=>memberActivity(row.activity_id);
   const unavailable=busy||loading||!!loadError;
+  const visibleCities=scopedAdmin?cities.filter(city=>authorizedCityIds.includes(city.id)):cities;
+  async function checkReviewAccess(client:NonNullable<typeof supabase>,cityId?:string):Promise<string[]>{
+    const {data,error}=await client.rpc('read_my_catalogue_admin_access');
+    if(error)throw error;
+    if(!current()||data?.user_id!==userId||typeof data.is_global!=='boolean'||!Array.isArray(data.scopes)||!Array.isArray(data.city_ids)||data.city_ids.some((id:unknown)=>typeof id!=='string')||
+      (!data.is_global&&(!scopedAdmin||!data.scopes.length))||(cityId&&!data.city_ids.includes(cityId)))throw new Error('Administrator access is required for this city. Refresh your assignments.');
+    return data.city_ids as string[];
+  }
+  function hideUnauthorizedData(e:unknown){
+    if(nominationError(e).includes('Administrator access is required')){
+      setRows([]);setForm(null);setHistory(null);setAuthorizedCityIds([]);setMore(false);
+      setLoadError('Administrator access is required. Refresh your assignments.');
+    }
+  }
 
   useEffect(()=>{
     if(!expanded)return;
@@ -62,7 +77,17 @@ export function OfficialNominations({userId,mode,activity,activities=[],cities,f
       const auth=await client.auth.getSession();
       if(!valid())return;
       if(auth.error||auth.data.session?.user.id!==userId)throw new Error('Please sign in again.');
+      const allowed=mode==='admin'?await checkReviewAccess(client):null;
+      if(!valid())return;
+      if(scopedAdmin&&allowed){
+        setAuthorizedCityIds(allowed);
+        if(!allowed.length||(cityFilter&&!allowed.includes(cityFilter))){
+          if(focused&&focusId)throw new Error('This nomination is no longer available to your account.');
+          setLoading(false);return;
+        }
+      }
       let query=client.from('catalogue_official_nominations').select(nominationFields);
+      if(scopedAdmin&&allowed)query=query.in('city_id',allowed);
       if(mode!=='admin')query=query.eq('nominator_id',userId);
       if(mode==='detail'&&activity)query=query.eq('activity_id',activity.id);
       if(focused&&focusId)query=query.eq('id',focusId);
@@ -73,11 +98,17 @@ export function OfficialNominations({userId,mode,activity,activities=[],cities,f
       if(!valid())return;
       if(result.error)throw result.error;
       const all=(result.data??[]).map(parseNomination);
+      if(mode==='admin'){
+        const latest=await checkReviewAccess(client);
+        if(!valid())return;
+        if(scopedAdmin)setAuthorizedCityIds(latest);
+        if(all.some(row=>!latest.includes(row.city_id)))throw new Error('Administrator access is required for this city. Refresh your assignments.');
+      }
       if(mode!=='admin'&&all.some(r=>r.nominator_id!==userId||(mode==='detail'&&r.activity_id!==activity?.id)))throw new Error('Could not confirm nomination ownership.');
       if(focused&&focusId&&(all.length!==1||all[0].id!==focusId))throw new Error('This nomination is no longer available to your account.');
       setRows(all.slice(0,NOMINATION_PAGE_SIZE));setMore(all.length>NOMINATION_PAGE_SIZE);setLoading(false);
     }
-    void read().catch(e=>{if(valid()){setLoadError(nominationError(e));setLoading(false);}});
+    void read().catch(e=>{if(valid()){hideUnauthorizedData(e);setLoadError(nominationError(e));setLoading(false);}});
     return()=>{version.current++;};
   },[scope,expanded,filter,cityFilter,page,refresh,focused,focusId]);
 
@@ -131,13 +162,17 @@ export function OfficialNominations({userId,mode,activity,activities=[],cities,f
     try{
       const client=await checkedClient();
       if(!current())return;
-      const result=await client.from('activities').select(nominationActivityFields).eq('id',row.activity_id).maybeSingle();
+      await checkReviewAccess(client,row.city_id);
+      if(!current())return;
+      const result=await client.from('activities').select(nominationActivityFields).eq('id',row.activity_id).eq('city_id',row.city_id).maybeSingle();
       if(!current())return;
       if(result.error)throw result.error;
       const a=result.data as NominationActivity|null;
       if(!a||a.id!==row.activity_id||a.city_id!==row.city_id)throw new Error('The canonical experience or city is unavailable. Refresh and review again.');
+      await checkReviewAccess(client,row.city_id);
+      if(!current())return;
       setForm({kind:'review',row,activity:a,action:null,notes:''});
-    }catch(e){if(current())setError(nominationError(e));}finally{finish(marker);}
+    }catch(e){if(current()){hideUnauthorizedData(e);setError(nominationError(e));}}finally{finish(marker);}
   }
   async function readHistory(row:OfficialNomination,next=false){
     if(unavailable||operation.current||(!next&&history?.id===row.id)){if(!operation.current&&history?.id===row.id)setHistory(null);return;}
@@ -149,6 +184,8 @@ export function OfficialNominations({userId,mode,activity,activities=[],cities,f
     try{
       const client=await checkedClient();
       if(!current())return;
+      if(mode==='admin')await checkReviewAccess(client,row.city_id);
+      if(!current())return;
       const result=await client.from('catalogue_official_nomination_events').select('id,nomination_id,action,from_status,to_status,note,created_at,official_action')
         .eq('nomination_id',row.id).order('created_at',{ascending:false}).order('id',{ascending:false})
         .range(previous.length,previous.length+NOMINATION_PAGE_SIZE);
@@ -156,8 +193,10 @@ export function OfficialNominations({userId,mode,activity,activities=[],cities,f
       if(result.error)throw result.error;
       const all=result.data as NominationEvent[];
       if(!Array.isArray(all)||all.some(r=>r.nomination_id!==row.id||!Object.prototype.hasOwnProperty.call(nominationEventLabels,r.action)))throw new Error('Could not validate nomination history.');
+      if(mode==='admin')await checkReviewAccess(client,row.city_id);
+      if(!current())return;
       setHistory({id:row.id,rows:[...previous,...all.slice(0,NOMINATION_PAGE_SIZE)],more:all.length>NOMINATION_PAGE_SIZE,loading:false,error:''});
-    }catch(e){if(current())setHistory({id:row.id,rows:previous,more:false,loading:false,error:nominationError(e)});}finally{finish(marker);}
+    }catch(e){if(current()){setHistory({id:row.id,rows:previous,more:false,loading:false,error:nominationError(e)});hideUnauthorizedData(e);}}finally{finish(marker);}
   }
   async function submit(){
     const f=form;
@@ -178,17 +217,19 @@ export function OfficialNominations({userId,mode,activity,activities=[],cities,f
         if(result.error)throw result.error;
         next=nominationResult(result.data,{id:f.row.id,activityId:f.row.activity_id,cityId:f.row.city_id,ownerId:userId,status:'withdrawn'});
       }else{
+        await checkReviewAccess(client,f.row.city_id);
+        if(!current())return;
         const action=f.action!;
         const target:NominationStatus=action==='accept'?'accepted':action==='decline'?'declined':'changes_requested';
         const result=await client.rpc('review_official_nomination',reviewNominationArgs(f.row,action,f.notes,f.activity));
         if(result.error)throw result.error;
         next=nominationResult(result.data,{id:f.row.id,activityId:f.row.activity_id,cityId:f.row.city_id,ownerId:f.row.nominator_id,status:target});
-        if(next.status==='accepted')onAccepted?.(next.activity_id);
+        if(current()&&next.status==='accepted')onAccepted?.(next.activity_id);
       }
       if(!current())return;
       setNotice(nominationConfirmation(next));setForm(null);setHistory(null);
       setLoading(true);setRows([]);setPage(0);setRefresh(v=>v+1);
-    }catch(e){if(current())setError(nominationError(e));}finally{finish(marker);}
+    }catch(e){if(current()){hideUnauthorizedData(e);setError(nominationError(e));}}finally{finish(marker);}
   }
 
   const active=rows.some(isActiveNomination);
@@ -280,8 +321,8 @@ export function OfficialNominations({userId,mode,activity,activities=[],cities,f
       {mode==='admin'&&!focused&&<>
         <View style={styles.actions}>{([['pending','Awaiting review'],['changes_requested','Changes requested'],['all','All nominations']] as const).map(([value,label])=>
           <Action key={value} label={label} disabled={busy} selected={filter===value} onPress={()=>switchFilter(value)}/>)}</View>
-        <View style={styles.actions}><Action label="All cities" selected={!cityFilter} disabled={busy} onPress={()=>switchCity('')}/>
-          {cities.map(city=><Action key={city.id} label={city.name} selected={cityFilter===city.id} disabled={busy} onPress={()=>switchCity(city.id)}/>)}
+        <View style={styles.actions}><Action label={scopedAdmin?'All assigned cities':'All cities'} selected={!cityFilter} disabled={busy} onPress={()=>switchCity('')}/>
+          {visibleCities.map(city=><Action key={city.id} label={city.name} selected={cityFilter===city.id} disabled={busy} onPress={()=>switchCity(city.id)}/>)}
         </View>
       </>}
       <View style={styles.actions}><Action label="Refresh nominations" disabled={busy} onPress={()=>reload()}/></View>
