@@ -22,6 +22,9 @@ import { memberSubmissionActions, visibleMemberSubmissions, approvalLabel, appro
 import type { SubmissionStatus, ApprovalAction, SubmissionManagementAction } from './lib/submissionLifecycle';
 import { EXPLORE_INTEREST_PAGE_SIZE, EXPLORE_REGION_PAGE_SIZE, exploreSearchKey, exploreCountryOptions, exploreCityMatches, exploreRegionOptions, linkExploreRegions, exploreInterestOptions, exploreInterestMatches } from './lib/exploreDiscovery';
 import type { ExploreRegion } from './lib/exploreDiscovery';
+import { CatalogueShareDialog } from './components/CatalogueShareDialog';
+import { catalogueShareKey, catalogueShareLabel, isCatalogueUuid, parseCatalogueShare, recipientLabel, uniqueCatalogueShares } from './lib/catalogueMessageShares';
+import type { CatalogueShareKind, CatalogueSharePreview, CatalogueShareReference, SentCatalogueShare, ShareRecipient } from './lib/catalogueMessageShares';
 
 type Tab = 'Explore' | 'My Lists' | 'Community' | 'Profile';
 type GeographicAdminScope = {scope_type:'country'|'region'|'city';country_id:string|null;region_id:string|null;city_id:string|null};
@@ -1365,7 +1368,57 @@ type ProfileConnection = { id: string; display_name: string | null; username: st
 type Badge = { badge_key: string; name: string; description: string; icon: string; earned_at: string };
 type PointTransaction = { id: string; points: number; reason: string; created_at: string };
 type DirectConversation = { id: string; peerId: string; peerName: string; peerUsername: string | null; lastMessage: string; updatedAt: string; unread: number };
-type DirectMessage = { id: string; sender_id: string; body: string; created_at: string; read_at: string | null };
+type DirectMessage = { id: string; sender_id: string; body: string; created_at: string; read_at: string | null; share:CatalogueShareReference|null };
+type ActiveDirectConversation={id:string;peerId:string;peerName:string;userId:string};
+type SharedCatalogueTarget={kind:'experience';activity:Activity;city:CityIdentity}|{kind:'city';city:CityIdentity}|{kind:'collection';collection:CatalogueCollection};
+type DirectThread={userId:string;conversationId:string;messages:DirectMessage[];targets:Map<string,SharedCatalogueTarget>;targetError:string};
+const DIRECT_MESSAGE_FIELDS='id,sender_id,body,created_at,read_at,direct_message_catalogue_shares(target_kind,target_id)';
+
+function directMessageFromRow(row:any):DirectMessage {
+  return {id:row.id,sender_id:row.sender_id,body:row.body,created_at:row.created_at,read_at:row.read_at??null,share:parseCatalogueShare(row.direct_message_catalogue_shares)};
+}
+function activityShareIcon(activity:Activity):string{
+  return activity.category==='Food & Drink'?'🍜':activity.category==='Culture'?'🏛️':activity.category==='Outdoors'?'🌿':'🌇';
+}
+function messageTargetPreview(target:SharedCatalogueTarget):CatalogueSharePreview {
+  if(target.kind==='experience')return {kind:'experience',id:target.activity.id,title:target.activity.title,subtitle:[target.activity.cityName,target.activity.country].filter(Boolean).join(' · '),icon:activityShareIcon(target.activity)};
+  if(target.kind==='city')return {kind:'city',id:target.city.id,title:target.city.name,subtitle:target.city.country,icon:cityVisuals[target.city.slug]?.icon??'📍'};
+  return {kind:'collection',id:target.collection.id,title:target.collection.title,subtitle:target.collection.category??'Curated collection',icon:'🧭'};
+}
+// Resolve only public catalogue entries. In particular, an archived record
+// accessible through the recipient's own historical saves is not a share target.
+async function readSharedCatalogueTargets(client:NonNullable<typeof supabase>,references:readonly (CatalogueShareReference|null)[]):Promise<Map<string,SharedCatalogueTarget>> {
+  const targets=new Map<string,SharedCatalogueTarget>();
+  const unique=uniqueCatalogueShares(references);
+  const jobs:Promise<void>[]=[];
+  for(const kind of ['experience','city','collection'] as const){
+    const ids=unique.filter(ref=>ref.kind===kind).map(ref=>ref.id);
+    for(let offset=0;offset<ids.length;offset+=80){
+      const batch=ids.slice(offset,offset+80),allowed=new Set(batch);
+      jobs.push((async()=>{
+        if(kind==='city'){
+          const result=await client.from('cities').select('id,name,country,slug').in('id',batch);
+          if(result.error)throw result.error;
+          for(const city of result.data??[])if(allowed.has(city.id))targets.set(catalogueShareKey({kind,id:city.id}),{kind,city});
+        }else if(kind==='experience'){
+          const result=await client.from('activities').select('id,city_id,title,description,category,estimated_minutes,address,website_url,publication_status,is_official_city_list,cities(id,name,country,slug)').in('id',batch).eq('publication_status','published');
+          if(result.error)throw result.error;
+          for(const row of result.data??[]){
+            const city=oneRelated<CityIdentity>(row.cities as unknown as CityIdentity|CityIdentity[]|null);
+            if(!allowed.has(row.id)||row.publication_status!=='published'||!city||city.id!==row.city_id)continue;
+            const activity:Activity={id:row.id,cityId:row.city_id,title:row.title,description:row.description,category:row.category,estimated_minutes:row.estimated_minutes,address:row.address??null,websiteUrl:row.website_url??null,cityName:city.name,country:city.country,publicationStatus:'published',officialCityList:row.is_official_city_list===true};
+            targets.set(catalogueShareKey({kind,id:row.id}),{kind,activity,city});
+          }
+        }else{
+          const result=await client.from('catalogue_collections').select('id,title,description,category,publication_status').in('id',batch).eq('publication_status','published');
+          if(result.error)throw result.error;
+          for(const row of result.data??[])if(allowed.has(row.id)&&row.publication_status==='published')targets.set(catalogueShareKey({kind,id:row.id}),{kind,collection:collectionFromRow(row)});
+        }
+      })());
+    }
+  }
+  await Promise.all(jobs);return targets;
+}
 type SavedListGrouping = 'continent' | 'country' | 'interest' | 'all';
 type IdeasSection = 'cities' | 'collections' | 'quests' | 'experiences';
 const defaultIdeasSections:IdeasSection[]=['cities','collections','quests','experiences'];
@@ -1729,13 +1782,23 @@ export default function App() {
   const [settingsScreen, setSettingsScreen] = useState(false);
   const [notificationError, setNotificationError] = useState('');
   const [messagesScreen, setMessagesScreen] = useState(false);
-  const [conversations, setConversations] = useState<DirectConversation[]>([]);
+  const [conversationData,setConversationData]=useState<{userId:string;rows:DirectConversation[]}|null>(null);
   const [messagesLoading, setMessagesLoading] = useState(false);
   const [messagesError, setMessagesError] = useState('');
-  const [activeConversation, setActiveConversation] = useState<{id:string; peerId:string; peerName:string} | null>(null);
-  const [directMessages, setDirectMessages] = useState<DirectMessage[]>([]);
+  const [activeConversationState,setActiveConversation]=useState<ActiveDirectConversation|null>(null);
+  const [threadSnapshot,setThreadSnapshot]=useState<DirectThread|null>(null);
+  const [threadLoading,setThreadLoading]=useState(false);
+  const [threadError,setThreadError]=useState('');
+  const [threadRefresh,setThreadRefresh]=useState(0);
+  const conversationListVersion=useRef(0);
+  const conversationOpenVersion=useRef(0);
   const [messageDraft, setMessageDraft] = useState('');
   const [sendingMessage, setSendingMessage] = useState(false);
+  const sendMessageRef=useRef<{userId:string;conversationId:string}|null>(null);
+  const [catalogueShareDraft,setCatalogueShareDraft]=useState<{userId:string;preview:CatalogueSharePreview}|null>(null);
+  const [sharedCatalogueReturn,setSharedCatalogueReturn]=useState<(CatalogueShareReference&{userId:string;conversationId:string})|null>(null);
+  const [openingSharedCatalogue,setOpeningSharedCatalogue]=useState<string|null>(null);
+  const sharedOpenRef=useRef<{userId:string;conversationId:string;key:string}|null>(null);
   const [communityFeed, setCommunityFeed] = useState<CommunityPost[]>([]);
   const [communityTargetPostId, setCommunityTargetPostId] = useState<string | null>(null);
   const [communityLikeBusyId, setCommunityLikeBusyId] = useState<string | null>(null);
@@ -1870,6 +1933,13 @@ export default function App() {
   const currentUserId = session?.user.id ?? null;
   const currentUserIdRef = useRef(currentUserId);
   currentUserIdRef.current = currentUserId;
+  const activeConversation=activeConversationState?.userId===currentUserId?activeConversationState:null;
+  const conversations=conversationData&&conversationData.userId===currentUserId?conversationData.rows:[];
+  const visibleThread=threadSnapshot&&threadSnapshot.userId===currentUserId&&threadSnapshot.conversationId===activeConversation?.id?threadSnapshot:null;
+  const directMessages=visibleThread?.messages??[];
+  const activeConversationRef=useRef(activeConversation);activeConversationRef.current=activeConversation;
+  const messagesScreenRef=useRef(messagesScreen);messagesScreenRef.current=messagesScreen;
+  const ownCatalogueShareDraft=catalogueShareDraft?.userId===currentUserId?catalogueShareDraft:null;
   const visibleNotificationData=notificationData?.userId===currentUserId?notificationData:null;
   const notifications=visibleNotificationData?.rows??[];
   const hasUnreadNotifications=(visibleNotificationData?.unreadCount??0)>0;
@@ -2386,7 +2456,7 @@ export default function App() {
       return;
     }
     // If a mutation was finishing on another tab, reload the next time city membership is visible.
-    if (tab !== 'Explore' && tab !== 'My Lists') return;
+    if (tab !== 'Explore' && tab !== 'My Lists' && !messagesScreen) return;
     const userId = currentUserId;
     const client = supabase;
     const version = cityMembershipVersion.current;
@@ -2418,7 +2488,7 @@ export default function App() {
     }
     void loadCityMembership();
     return () => { active = false; };
-  }, [tab,currentUserId,cityMembershipRefresh]);
+  }, [tab,currentUserId,cityMembershipRefresh,messagesScreen]);
 
   // Collections have their own owner-scoped state. They never write list_activities.
   useEffect(() => {
@@ -2606,6 +2676,7 @@ export default function App() {
   }
 
   function backFromCollectionActivity(fallback:'city' | 'profile') {
+    if(selectedActivity&&isSharedDestination('experience',selectedActivity.id)){returnToSharedConversation();return;}
     if (activityCollectionReturnId) {
       setSelectedCollectionId(activityCollectionReturnId);
       setActivityCollectionReturnId(null);
@@ -5143,7 +5214,7 @@ export default function App() {
   function renderCollectionDetail() {
     const collection = publishedCollections.find((item) => item.id === selectedCollectionId)
       || (selectedCollectionId ? savedCollectionMap.get(selectedCollectionId)?.collection : undefined);
-    const back = <TouchableOpacity accessibilityRole="button" onPress={() => {setScreen('home');setSelectedCollectionId(null);setTab(collectionReturnTab);}} style={s.backLink}><Text style={s.backText}>← Back to {collectionReturnTab === 'My Lists' ? 'My Ideas' : 'Explore'}</Text></TouchableOpacity>;
+    const back = <TouchableOpacity accessibilityRole="button" onPress={() => {if(selectedCollectionId&&isSharedDestination('collection',selectedCollectionId)){returnToSharedConversation();return;}setScreen('home');setSelectedCollectionId(null);setTab(collectionReturnTab);}} style={s.backLink}><Text style={s.backText}>← Back to {selectedCollectionId&&isSharedDestination('collection',selectedCollectionId)?'conversation':collectionReturnTab === 'My Lists' ? 'My Ideas' : 'Explore'}</Text></TouchableOpacity>;
     if (!collection) return <>{back}{renderCollectionLoadError()}
       {collectionLoading || !collectionDataReady && !collectionLoadError ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading collection…</Text></View> :
         !collectionLoadError && <Text style={s.sub}>This collection is no longer available.</Text>}</>;
@@ -5158,6 +5229,7 @@ export default function App() {
       <View style={s.cityHero}>
         <View style={s.collectionCardRow}><View style={{flex:1}}><Text style={s.cityHeroIcon}>🧭</Text><Text style={s.cityHeroTitle}>{collection.title}</Text></View>{renderCollectionBucket(collection)}</View>
         {!!collection.description && <Text style={s.cityDescription}>{collection.description}</Text>}
+        {renderPrivateCatalogueShare('collection',collection.id)}
         <Text style={s.sub}>{record ? 'Saved to My Ideas' : 'Save this collection independently of its experiences.'}</Text>
         {renderCollectionProgress(collection)}
         {collection.publicationStatus==='published'&&canConfirmChecklist&&savedListReady&&!listsLoading&&!listsError&&!collectionLoading&&!collectionLoadError&&
@@ -5315,6 +5387,7 @@ export default function App() {
         {renderBucketButton(activity)}
       </View>
       {renderBucketError(activity)}
+      {renderPrivateCatalogueShare('experience',activity.id,true)}
     </View>;
   }
 
@@ -5871,105 +5944,238 @@ export default function App() {
     return()=>{active=false;clearInterval(timer);};
   },[currentUserId,notificationRefresh,notificationLimit]);
 
-  async function loadConversations() {
-    if (!supabase || !session?.user) return;
-    setMessagesLoading(true); setMessagesError('');
-    try {
-      const result = await supabase.from('conversations').select('id, participant_one, participant_two, updated_at').order('updated_at', { ascending: false });
-      if (result.error) throw result.error;
-      const rows = result.data || [];
-      const peerIds = rows.map((row:any) => row.participant_one === session.user.id ? row.participant_two : row.participant_one);
-      const [profilesResult, messagesResult] = await Promise.all([
-        peerIds.length ? supabase.from('profiles').select('id, display_name, username').in('id', peerIds) : Promise.resolve({data:[],error:null} as any),
-        rows.length ? supabase.from('messages').select('id, conversation_id, sender_id, body, created_at, read_at').in('conversation_id', rows.map((row:any)=>row.id)).order('created_at',{ascending:false}) : Promise.resolve({data:[],error:null} as any)
+  async function loadConversations(showLoading=true) {
+    if(!supabase||!currentUserId)return;
+    const client=supabase,userId=currentUserId,version=++conversationListVersion.current;
+    const stillCurrent=()=>currentUserIdRef.current===userId&&conversationListVersion.current===version;
+    if(showLoading){setMessagesLoading(true);setMessagesError('');}
+    try{
+      const result=await client.from('conversations').select('id, participant_one, participant_two, updated_at').order('updated_at',{ascending:false});
+      if(result.error)throw result.error;
+      const rows=(result.data??[]).filter((row:any)=>row.participant_one===userId||row.participant_two===userId) as {id:string;participant_one:string;participant_two:string;updated_at:string}[];
+      const peerIds=rows.map(row=>row.participant_one===userId?row.participant_two:row.participant_one);
+      const [profilesResult,messagesResult]=await Promise.all([
+        peerIds.length?client.from('profiles').select('id, display_name, username').in('id',peerIds):Promise.resolve({data:[],error:null} as any),
+        rows.length?client.from('messages').select('id, conversation_id, sender_id, body, created_at, read_at').in('conversation_id',rows.map(row=>row.id)).order('created_at',{ascending:false}):Promise.resolve({data:[],error:null} as any)
       ]);
-      if (profilesResult.error) throw profilesResult.error;
-      if (messagesResult.error) throw messagesResult.error;
-      const profiles = new Map((profilesResult.data || []).map((p:any)=>[p.id,p]));
-      const latest = new Map<string,any>(); const unread = new Map<string,number>();
-      for (const m of messagesResult.data || []) {
-        if (!latest.has(m.conversation_id)) latest.set(m.conversation_id,m);
-        if (m.sender_id !== session.user.id && !m.read_at) unread.set(m.conversation_id,(unread.get(m.conversation_id)||0)+1);
+      if(profilesResult.error)throw profilesResult.error;
+      if(messagesResult.error)throw messagesResult.error;
+      const profiles=new Map((profilesResult.data??[]).map((p:any)=>[p.id,p]));
+      const latest=new Map<string,any>(),unread=new Map<string,number>();
+      for(const m of messagesResult.data??[]){
+        if(!latest.has(m.conversation_id))latest.set(m.conversation_id,m);
+        if(m.sender_id!==userId&&!m.read_at)unread.set(m.conversation_id,(unread.get(m.conversation_id)||0)+1);
       }
-      setConversations(rows.map((row:any) => {
-        const peerId = row.participant_one === session.user.id ? row.participant_two : row.participant_one;
-        const p:any = profiles.get(peerId); const last:any = latest.get(row.id);
-        return {id:row.id,peerId,peerName:p?.display_name || p?.username || 'Explorer',peerUsername:p?.username || null,lastMessage:last?.body || 'Start your conversation',updatedAt:row.updated_at,unread:unread.get(row.id)||0};
-      }));
-    } catch(error) { setMessagesError(error instanceof Error ? error.message : 'Could not load messages.'); }
-    finally { setMessagesLoading(false); }
+      if(stillCurrent()){
+        setConversationData({userId,rows:rows.map(row=>{
+          const peerId=row.participant_one===userId?row.participant_two:row.participant_one;
+          const p:any=profiles.get(peerId),last:any=latest.get(row.id);
+          return {id:row.id,peerId,peerName:p?.display_name||p?.username||'Explorer',peerUsername:p?.username||null,lastMessage:last?.body||'Start your conversation',updatedAt:row.updated_at,unread:unread.get(row.id)||0};
+        })});
+        setMessagesError('');
+      }
+    }catch(error){if(stillCurrent())setMessagesError(error instanceof Error?error.message:'Could not load messages.');}
+    finally{if(stillCurrent())setMessagesLoading(false);}
   }
 
-  useEffect(() => {
-    if (!session?.user) { setConversations([]); return; }
+  useEffect(()=>{
+    conversationListVersion.current++;conversationOpenVersion.current++;
+    setConversationData(null);setActiveConversation(null);setThreadSnapshot(null);setMessagesScreen(false);setMessageDraft('');
+    setMessagesError('');setThreadError('');setCatalogueShareDraft(null);setSharedCatalogueReturn(null);
+    setOpeningSharedCatalogue(null);sharedOpenRef.current=null;sendMessageRef.current=null;setSendingMessage(false);
+    if(!currentUserId){setMessagesLoading(false);return;}
     void loadConversations();
-    const refreshId = setInterval(() => { void loadConversations(); }, 15000);
-    return () => clearInterval(refreshId);
-  }, [session?.user?.id]);
+    const timer=setInterval(()=>void loadConversations(false),15000);
+    return()=>{clearInterval(timer);conversationListVersion.current++;conversationOpenVersion.current++;};
+  },[currentUserId]);
 
-  useEffect(() => {
-    if (!supabase || !session?.user || !activeConversation?.id) return;
-    const conversationId = activeConversation.id;
-    const channel = supabase
-      .channel('direct-messages-' + conversationId)
-      .on('postgres_changes', {
-        event: 'INSERT',
-        schema: 'public',
-        table: 'messages',
-        filter: 'conversation_id=eq.' + conversationId,
-      }, async (payload) => {
-        const incoming = payload.new as DirectMessage;
-        if (!incoming?.id) return;
-        const isIncoming = incoming.sender_id !== session.user.id;
-        const readAt = isIncoming ? new Date().toISOString() : incoming.read_at;
-        setDirectMessages((current) => current.some((message) => message.id === incoming.id)
-          ? current
-          : [...current, { ...incoming, read_at: readAt }]);
-        if (isIncoming) {
-          const { error } = await supabase!.from('messages').update({ read_at: readAt }).eq('id', incoming.id);
-          if (error) setMessagesError(error.message);
+  // Load the committed message and attachment in the same read, including
+  // following Realtime events. Polling also covers reconnects and catalogue
+  // publication changes. Never treat a message arriving in a hidden chat as read.
+  useEffect(()=>{
+    if(!supabase||!currentUserId||!messagesScreen||!activeConversation)return;
+    const client=supabase,userId=currentUserId,conversationId=activeConversation.id;
+    let active=true,running=false,queued=false,initial=true;
+    const stillCurrent=()=>active&&currentUserIdRef.current===userId&&messagesScreenRef.current&&activeConversationRef.current?.id===conversationId;
+    async function refresh(){
+      if(!stillCurrent())return;
+      if(running){queued=true;return;}
+      running=true;
+      if(initial)setThreadLoading(true);
+      try{
+        const rows=await readCataloguePages<any>((from,to)=>client.from('messages').select(DIRECT_MESSAGE_FIELDS).eq('conversation_id',conversationId).order('created_at').order('id').range(from,to));
+        if(!stillCurrent())return;
+        const messages=rows.map(directMessageFromRow);
+        let targets=new Map<string,SharedCatalogueTarget>(),targetError='';
+        try{targets=await readSharedCatalogueTargets(client,messages.map(message=>message.share));}
+        catch{targetError='Could not verify shared catalogue entries. Refresh to try again.';}
+        if(!stillCurrent())return;
+        setThreadSnapshot({userId,conversationId,messages,targets,targetError});
+        setThreadError('');
+        const unread=messages.filter(message=>message.sender_id!==userId&&!message.read_at).map(message=>message.id);
+        if(unread.length){
+          const readAt=new Date().toISOString();
+          for(let offset=0;offset<unread.length;offset+=80){
+            if(!stillCurrent())return;
+            const result=await client.from('messages').update({read_at:readAt}).eq('conversation_id',conversationId).in('id',unread.slice(offset,offset+80)).is('read_at',null);
+            if(result.error)throw result.error;
+          }
+          if(stillCurrent())void loadConversations(false);
         }
-        void loadConversations();
-      })
-      .subscribe();
-    return () => {
-      void supabase!.removeChannel(channel);
-    };
-  }, [session?.user?.id, activeConversation?.id]);
-
-  async function openConversation(peerId:string, peerName:string) {
-    if (!supabase || !session?.user) return;
-    setMessagesError(''); setMessagesLoading(true);
-    try {
-      const started = await supabase.rpc('start_direct_conversation',{p_other_user_id:peerId});
-      if (started.error) throw started.error;
-      const conversationId = started.data as string;
-      setActiveConversation({id:conversationId,peerId,peerName});
-      setMessagesScreen(true);
-      const result = await supabase.from('messages').select('id, sender_id, body, created_at, read_at').eq('conversation_id',conversationId).order('created_at',{ascending:true});
-      if (result.error) throw result.error;
-      const unreadIds = (result.data || []).filter((m:any)=>m.sender_id!==session.user.id && !m.read_at).map((m:any)=>m.id);
-      if (unreadIds.length) {
-        const read = await supabase.from('messages').update({read_at:new Date().toISOString()}).in('id',unreadIds);
-        if (read.error) throw read.error;
+      }catch(error){
+        if(stillCurrent()){
+          setThreadError(error instanceof Error?error.message:'Could not refresh this conversation.');
+          setThreadSnapshot(current=>current&&current.userId===userId&&current.conversationId===conversationId?{...current,targets:new Map(),targetError:'Could not verify shared catalogue entries.'}:null);
+        }
+      }finally{
+        running=false;initial=false;
+        if(stillCurrent()){
+          setThreadLoading(false);
+          if(queued){queued=false;void refresh();}
+        }
       }
-      setDirectMessages((result.data || []).map((m:any)=>({...m,read_at:m.sender_id!==session.user.id && !m.read_at ? new Date().toISOString() : m.read_at})));
-      await loadConversations();
-    } catch(error) { setMessagesError(error instanceof Error ? error.message : 'Could not open this conversation.'); }
-    finally { setMessagesLoading(false); }
+    }
+    const channel=client.channel('direct-messages-'+conversationId+'-'+userId)
+      .on('postgres_changes',{event:'INSERT',schema:'public',table:'messages',filter:'conversation_id=eq.'+conversationId},()=>{void refresh();})
+      .subscribe(status=>{if(status==='SUBSCRIBED')void refresh();});
+    void refresh();
+    const timer=setInterval(()=>void refresh(),15000);
+    return()=>{active=false;clearInterval(timer);void client.removeChannel(channel);};
+  },[currentUserId,messagesScreen,activeConversation?.id,threadRefresh]);
+
+  function showDirectConversation(conversationId:string,peerId:string,peerName:string) {
+    if(!currentUserId||currentUserIdRef.current!==currentUserId||!isCatalogueUuid(conversationId))return;
+    conversationOpenVersion.current++;
+    setSharedCatalogueReturn(null);setCatalogueShareDraft(null);setThreadSnapshot(null);setThreadError('');setThreadLoading(true);
+    setMessageDraft('');setActiveConversation({id:conversationId,peerId,peerName,userId:currentUserId});
+    setNotificationScreen(false);setSettingsScreen(false);setShowAccountMenu(false);
+    closeSubmissionScreen();setAdminScreenOwner(null);setMessagesScreen(true);setMessagesError('');
+    setCollectionRefresh(value=>value+1);setCityMembershipRefresh(value=>value+1);setSavedListRefresh(value=>value+1);
+    setThreadRefresh(value=>value+1);
+  }
+
+  async function openConversation(peerId:string,peerName:string) {
+    if(!supabase||!currentUserId)return;
+    const existing=conversations.find(conversation=>conversation.peerId===peerId);
+    if(existing){showDirectConversation(existing.id,peerId,peerName);return;}
+    const userId=currentUserId,client=supabase,version=++conversationOpenVersion.current;
+    const stillCurrent=()=>currentUserIdRef.current===userId&&conversationOpenVersion.current===version;
+    setMessagesError('');setMessagesLoading(true);
+    try{
+      const started=await client.rpc('start_direct_conversation',{p_other_user_id:peerId});
+      if(started.error)throw started.error;
+      if(!isCatalogueUuid(started.data))throw new Error('Could not open this conversation.');
+      if(stillCurrent())showDirectConversation(started.data,peerId,peerName);
+    }catch(error){
+      if(stillCurrent()){
+        const message=error&&typeof error==='object'&&'message' in error&&typeof error.message==='string'?error.message:'Could not open this conversation.';
+        setMessagesError(message);Alert.alert('Messages',message);
+      }
+    }finally{if(currentUserIdRef.current===userId)setMessagesLoading(false);}
   }
 
   async function sendDirectMessage() {
     const body=messageDraft.trim();
-    if (!supabase || !session?.user || !activeConversation || !body || sendingMessage) return;
-    setSendingMessage(true); setMessagesError('');
-    try {
-      const result=await supabase.from('messages').insert({conversation_id:activeConversation.id,sender_id:session.user.id,body}).select('id,sender_id,body,created_at,read_at').single();
-      if(result.error) throw result.error;
-      setDirectMessages(current=>[...current,result.data as DirectMessage]); setMessageDraft('');
-      await loadConversations();
-    } catch(error) { setMessagesError(error instanceof Error ? error.message : 'Could not send this message.'); }
-    finally { setSendingMessage(false); }
+    if(!supabase||!currentUserId||!activeConversation||!visibleThread||!body||sendMessageRef.current)return;
+    const client=supabase,userId=currentUserId,conversationId=activeConversation.id;
+    const operation={userId,conversationId};sendMessageRef.current=operation;setSendingMessage(true);setThreadError('');
+    const stillCurrent=()=>sendMessageRef.current===operation&&currentUserIdRef.current===userId&&activeConversationRef.current?.id===conversationId&&messagesScreenRef.current;
+    try{
+      const result=await client.from('messages').insert({conversation_id:conversationId,sender_id:userId,body}).select('id,sender_id,body,created_at,read_at').single();
+      if(result.error)throw result.error;
+      if(stillCurrent()){
+        const message=directMessageFromRow(result.data);
+        setThreadSnapshot(current=>current&&current.userId===userId&&current.conversationId===conversationId&&!current.messages.some(row=>row.id===message.id)?{...current,messages:[...current.messages,message]}:current);
+        setMessageDraft(current=>current.trim()===body?'':current);
+        setThreadRefresh(value=>value+1);void loadConversations(false);
+      }
+    }catch(error){if(stillCurrent())setThreadError(error&&typeof error==='object'&&'message' in error&&typeof error.message==='string'?error.message:'Could not send this message.');}
+    finally{if(sendMessageRef.current===operation){sendMessageRef.current=null;setSendingMessage(false);}}
+  }
+
+  function renderPrivateCatalogueShare(kind:CatalogueShareKind,id:string,compact=false){
+    if(!currentUserId)return null;
+    let preview:CatalogueSharePreview|null=null;
+    if(kind==='experience'&&!catalogueLoading&&!catalogueError){
+      const activity=publishedActivities.find(item=>item.id===id);
+      if(activity)preview={kind,id,title:activity.title,subtitle:[activity.cityName,activity.country].filter(Boolean).join(' · '),icon:activityShareIcon(activity)};
+    }else if(kind==='city'&&!catalogueLoading&&!catalogueError){
+      const city=cities.find(item=>item.id===id);
+      if(city)preview=messageTargetPreview({kind,city});
+    }else if(kind==='collection'&&!collectionLoading&&!collectionLoadError){
+      const collection=publishedCollections.find(item=>item.id===id);
+      if(collection)preview=messageTargetPreview({kind,collection});
+    }
+    if(!preview)return null;
+    const share=preview,userId=currentUserId;
+    return <TouchableOpacity accessibilityRole="button" accessibilityLabel={'Send '+share.title+' privately to an explorer'}
+      style={compact?s.privateShareCompact:s.privateShareButton} onPress={()=>setCatalogueShareDraft({userId,preview:share})}>
+      <Text style={s.privateShareButtonText}>↗  Send to explorer</Text>
+    </TouchableOpacity>;
+  }
+
+  function isSharedDestination(kind:CatalogueShareKind,id:string):boolean{
+    return !!sharedCatalogueReturn&&sharedCatalogueReturn.userId===currentUserId&&sharedCatalogueReturn.conversationId===activeConversation?.id&&sharedCatalogueReturn.kind===kind&&sharedCatalogueReturn.id===id;
+  }
+  function returnToSharedConversation(){
+    setSharedCatalogueReturn(null);setScreen('home');setTab('Explore');setMessagesScreen(true);setThreadRefresh(value=>value+1);
+  }
+
+  async function openSharedCatalogue(ref:CatalogueShareReference){
+    if(!supabase||!currentUserId||!activeConversation||sharedOpenRef.current)return;
+    const client=supabase,userId=currentUserId,conversationId=activeConversation.id,key=catalogueShareKey(ref);
+    const operation={userId,conversationId,key};sharedOpenRef.current=operation;setOpeningSharedCatalogue(key);setThreadError('');
+    const stillCurrent=()=>sharedOpenRef.current===operation&&currentUserIdRef.current===userId&&activeConversationRef.current?.id===conversationId&&messagesScreenRef.current;
+    try{
+      const targets=await readSharedCatalogueTargets(client,[ref]);
+      if(!stillCurrent())return;
+      const target=targets.get(key);
+      if(!target){
+        setThreadSnapshot(current=>{
+          if(!current||current.userId!==userId||current.conversationId!==conversationId)return current;
+          const next=new Map(current.targets);next.delete(key);return {...current,targets:next};
+        });
+        setThreadError('This catalogue entry is no longer available.');return;
+      }
+      setSharedCatalogueReturn({...ref,userId,conversationId});
+      setMessagesScreen(false);setViewedProfileId(null);setViewedProfile(null);
+      if(target.kind==='city')openCity(target.city,'Explore');
+      else if(target.kind==='collection')openCollection(target.collection,'Explore');
+      else{
+        setActivityCityReturnId(null);setActivityCollectionReturnId(null);setSelectedActivity(target.activity);
+        setSaveMessage('');setCompletionMessage('');setShowMemoryComposer(false);
+        setCatalogueRefresh(value=>value+1);setTab('Explore');setScreen('activity');
+      }
+    }catch{
+      if(stillCurrent())setThreadError('Could not open this catalogue entry. Refresh and try again.');
+    }finally{
+      if(sharedOpenRef.current===operation){sharedOpenRef.current=null;setOpeningSharedCatalogue(null);}
+    }
+  }
+
+  function renderDirectMessage(message:DirectMessage){
+    const mine=message.sender_id===currentUserId,ref=message.share;
+    const key=ref?catalogueShareKey(ref):'';
+    const target=ref&&visibleThread?visibleThread.targets.get(key):undefined;
+    const preview=target?messageTargetPreview(target):null;
+    return <View key={message.id} style={[s.messageBubble,mine?s.messageMine:s.messageTheirs,!!ref&&s.messageWithShare]}>
+      <Text style={[s.messageBody,mine?s.messageMineText:s.messageTheirsText]}>{message.body}</Text>
+      {ref&&<View style={s.directShareCard}>
+        {preview&&target?<><View style={s.directShareRow}>
+          <View style={s.directShareIcon}><Text style={{fontSize:26}}>{preview.icon}</Text></View>
+          <View style={{flex:1,minWidth:0}}><Text style={s.tag}>Shared {catalogueShareLabel(ref.kind)}</Text><Text style={s.activityTitle}>{preview.title}</Text>{!!preview.subtitle&&<Text style={s.sub}>{preview.subtitle}</Text>}</View>
+        </View>
+        <View style={s.directShareActions}>
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel={'View '+preview.title} disabled={!!openingSharedCatalogue} onPress={()=>void openSharedCatalogue(ref)} style={s.directShareOpen}>
+            <Text style={s.privateShareButtonText}>{openingSharedCatalogue===key?'Opening…':'View '+catalogueShareLabel(ref.kind)+' →'}</Text>
+          </TouchableOpacity>
+          {target.kind==='experience'?renderBucketButton(target.activity):target.kind==='city'?renderCityBucket(target.city):renderCollectionBucket(target.collection)}
+        </View>
+        {target.kind==='experience'?renderBucketError(target.activity):target.kind==='city'?renderCityError(target.city):renderCollectionActionError(target.collection)}
+        </>:<><Text style={s.activityTitle}>Shared {catalogueShareLabel(ref.kind)}</Text><Text style={s.sub}>{visibleThread?.targetError?'Could not verify availability. Refresh the conversation.':'This catalogue entry is no longer available.'}</Text></>}
+      </View>}
+      <Text style={[s.messageTime,mine?s.messageMineText:s.messageTheirsText]}>{new Date(message.created_at).toLocaleString()}</Text>
+    </View>;
   }
 
   function beginNotificationOperation(kind:NotificationOperation['kind'],noticeId?:string):NotificationOperation|null{
@@ -7200,7 +7406,7 @@ export default function App() {
             <Text style={s.kicker}>YOUR NEXT STORY STARTS HERE</Text>
           </View>
           <View style={{flexDirection:'row',alignItems:'center',gap:12}}>
-            <TouchableOpacity style={s.notificationBell} onPress={() => { closeSubmissionScreen();setAdminScreenOwner(null); setNotificationScreen(false);setSettingsScreen(false);setShowAccountMenu(false);setMessagesScreen(true); setActiveConversation(null); loadConversations(); }}>
+            <TouchableOpacity style={s.notificationBell} onPress={() => { closeSubmissionScreen();setAdminScreenOwner(null); setNotificationScreen(false);setSettingsScreen(false);setShowAccountMenu(false);setMessagesScreen(true); conversationOpenVersion.current++;setSharedCatalogueReturn(null);setActiveConversation(null);setThreadSnapshot(null);setMessageDraft('');loadConversations(); }}>
               <Text style={s.notificationBellText}>✉</Text>
               {conversations.some((item)=>item.unread>0) && <View style={s.notificationDot} />}
             </TouchableOpacity>
@@ -7253,16 +7459,19 @@ export default function App() {
             </View>
             <TouchableOpacity style={[s.secondaryButton,{alignSelf:'flex-start'}]} onPress={() => void signOut()}><Text style={s.secondaryButtonText}>Sign out</Text></TouchableOpacity>
           </View> : messagesScreen ? <View style={s.listPage}>
-            <TouchableOpacity onPress={() => { if(activeConversation){setActiveConversation(null);setDirectMessages([]);loadConversations();} else setMessagesScreen(false); }} style={s.backLink}><Text style={s.backText}>← {activeConversation ? 'All messages' : 'Back'}</Text></TouchableOpacity>
+            <TouchableOpacity onPress={() => {conversationOpenVersion.current++;setSharedCatalogueReturn(null);if(activeConversation){setActiveConversation(null);setThreadSnapshot(null);setMessageDraft('');void loadConversations();}else setMessagesScreen(false);}} style={s.backLink}><Text style={s.backText}>← {activeConversation ? 'All messages' : 'Back'}</Text></TouchableOpacity>
             {activeConversation ? <>
-              <Text style={s.sectionTitle}>{activeConversation.peerName}</Text>
-              <Text style={s.sub}>Private conversation</Text>
-              {!!messagesError && <Text style={s.catalogueError}>{messagesError}</Text>}
-              {messagesLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading conversation…</Text></View> : <View style={{gap:10,marginTop:14}}>
-                {directMessages.length===0 && <View style={s.profileEmptyCard}><Text style={s.profileCopy}>Say hello and start the conversation.</Text></View>}
-                {directMessages.map((m)=><View key={m.id} style={[s.messageBubble,m.sender_id===session?.user.id?s.messageMine:s.messageTheirs]}><Text style={[s.messageBody,m.sender_id===session?.user.id?s.messageMineText:s.messageTheirsText]}>{m.body}</Text><Text style={[s.messageTime,m.sender_id===session?.user.id?s.messageMineText:s.messageTheirsText]}>{new Date(m.created_at).toLocaleString()}</Text></View>)}
+              <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center',gap:12}}>
+                <View style={{flex:1}}><Text style={s.sectionTitle}>{activeConversation.peerName}</Text><Text style={s.sub}>Private conversation</Text></View>
+                <TouchableOpacity accessibilityRole="button" disabled={threadLoading} style={{padding:8}} onPress={()=>setThreadRefresh(value=>value+1)}><Text style={s.seeAll}>{threadLoading?'Refreshing…':'Refresh'}</Text></TouchableOpacity>
+              </View>
+              {!!threadError&&<Text style={s.catalogueError} accessibilityRole="alert">{threadError}</Text>}
+              {!!visibleThread?.targetError&&<Text style={s.catalogueError}>{visibleThread.targetError}</Text>}
+              {threadLoading&&!visibleThread ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading conversation…</Text></View> : <View style={{gap:10,marginTop:14}}>
+                {!!visibleThread&&directMessages.length===0&&<View style={s.profileEmptyCard}><Text style={s.profileCopy}>Say hello and start the conversation.</Text></View>}
+                {directMessages.map(renderDirectMessage)}
               </View>}
-              <View style={s.messageComposer}><TextInput style={s.messageInput} value={messageDraft} onChangeText={setMessageDraft} placeholder="Write a message…" multiline={false} returnKeyType="send" blurOnSubmit={false} onSubmitEditing={sendDirectMessage} maxLength={4000}/><TouchableOpacity style={s.messageSend} onPress={sendDirectMessage} disabled={!messageDraft.trim()||sendingMessage}><Text style={s.messageSendText}>{sendingMessage?'…':'Send'}</Text></TouchableOpacity></View>
+              <View style={s.messageComposer}><TextInput style={s.messageInput} value={messageDraft} onChangeText={setMessageDraft} placeholder="Write a message…" multiline={false} returnKeyType="send" blurOnSubmit={false} onSubmitEditing={sendDirectMessage} maxLength={4000}/><TouchableOpacity accessibilityRole="button" style={[s.messageSend,(!visibleThread||!messageDraft.trim()||sendingMessage)&&s.disabled]} onPress={sendDirectMessage} disabled={!visibleThread||!messageDraft.trim()||sendingMessage}><Text style={s.messageSendText}>{sendingMessage?'…':'Send'}</Text></TouchableOpacity></View>
             </> : <>
               <Text style={s.sectionTitle}>Messages</Text><Text style={s.sub}>Your private conversations with other explorers.</Text>
               {!!messagesError && <Text style={s.catalogueError}>{messagesError}</Text>}
@@ -7326,13 +7535,14 @@ export default function App() {
               </View>
             </> : null}
           </View> : tab === 'Explore' ? screen === 'collection' ? renderCollectionDetail() : screen === 'city' && selectedCity ? <>
-            <TouchableOpacity onPress={() => {setScreen('home');if(cityReturnTab==='My Lists')setTab('My Lists');}} style={s.backLink}><Text style={s.backText}>← Back to {cityReturnTab==='My Lists'?'My Ideas':'Explore'}</Text></TouchableOpacity>
+            <TouchableOpacity onPress={() => {if(isSharedDestination('city',selectedCity.id)){returnToSharedConversation();return;}setScreen('home');if(cityReturnTab==='My Lists')setTab('My Lists');}} style={s.backLink}><Text style={s.backText}>← Back to {isSharedDestination('city',selectedCity.id)?'conversation':cityReturnTab==='My Lists'?'My Ideas':'Explore'}</Text></TouchableOpacity>
             <View style={s.cityHero}>
               <Text style={s.cityHeroIcon}>{cityVisuals[selectedCity.slug]?.icon || '📍'}</Text>
               <Text style={s.cityHeroTitle}>{selectedCity.name}</Text>
               <Text style={s.sub}>{[(cities.find(city=>city.id===selectedCity.id)??selectedCity).regionName,selectedCity.country].filter(Boolean).join(' · ')}{catalogueLoading || catalogueError ? '' : ` · ${cities.find((city) => city.id===selectedCity.id)?.activityCount ?? officialCityItems(allActivities,selectedCity.id).length} official experiences`}</Text>
               <Text style={s.cityDescription}>Find experiences worth adding to your story.</Text>
               {renderCityActions(selectedCity)}
+              {renderPrivateCatalogueShare('city',selectedCity.id)}
             </View>
             {renderCityExperienceLists(selectedCity)}
             <View style={s.adminRecord}>
@@ -7342,7 +7552,7 @@ export default function App() {
             </View>
           </> : screen === 'activity' && selectedActivity ? <>
             {completedActivities.some((item) => item.id === selectedActivity.id) ? <>
-              <TouchableOpacity onPress={() => backFromCollectionActivity('profile')} style={s.backLink}><Text style={s.backText}>← Back to {activityCollectionReturnId ? 'collection' : activityCityReturnId ? selectedActivity.cityName : 'Profile'}</Text></TouchableOpacity>
+              <TouchableOpacity onPress={() => backFromCollectionActivity('profile')} style={s.backLink}><Text style={s.backText}>← Back to {isSharedDestination('experience',selectedActivity.id)?'conversation':activityCollectionReturnId ? 'collection' : activityCityReturnId ? selectedActivity.cityName : 'Profile'}</Text></TouchableOpacity>
               {(() => {
                 const memory = completedActivities.find((item) => item.id === selectedActivity.id)!;
                 return <View style={s.memoryDetail}>
@@ -7373,7 +7583,7 @@ export default function App() {
                 </View>;
               })()}
             </> : <>
-              <TouchableOpacity onPress={() => backFromCollectionActivity('city')} style={s.backLink}><Text style={s.backText}>← Back to {activityCollectionReturnId ? 'collection' : selectedActivity.cityName}</Text></TouchableOpacity>
+              <TouchableOpacity onPress={() => backFromCollectionActivity('city')} style={s.backLink}><Text style={s.backText}>← Back to {isSharedDestination('experience',selectedActivity.id)?'conversation':activityCollectionReturnId ? 'collection' : selectedActivity.cityName}</Text></TouchableOpacity>
               <View style={s.detailHero}>
                 <Text style={s.detailEmoji}>{selectedActivity.category === 'Food & Drink' ? '🍜' : selectedActivity.category === 'Culture' ? '🏛️' : selectedActivity.category === 'Outdoors' ? '🌳' : '🌇'}</Text>
                 <Text style={s.tag}>{(selectedActivity.category || 'EXPERIENCE').toUpperCase()}</Text>
@@ -7406,6 +7616,7 @@ export default function App() {
             {!!selectedActivity.websiteUrl&&<Text selectable style={s.sub}>Official website: {selectedActivity.websiteUrl}</Text>}
             {renderPublicRatingPanel(selectedActivity)}
             {renderWrittenExperienceReviews(selectedActivity)}
+            {!showMemoryComposer&&renderPrivateCatalogueShare('experience',selectedActivity.id)}
 
             {!!saveMessage && <Text style={(saveMessage === 'Saved to My Lists!' || saveMessage === 'Removed from My Lists.') ? s.successMessage : s.catalogueError}>{saveMessage}</Text>}
             {!!completionMessage && <Text style={completionMessage.startsWith('Experience completed!') || completionMessage.startsWith('Memory saved') || completionMessage.startsWith('Memory revealed!') || completionMessage.startsWith('This experience is already') ? s.successMessage : s.catalogueError}>{completionMessage}</Text>}
@@ -7434,7 +7645,7 @@ export default function App() {
                 <TouchableOpacity style={s.cancelComposer} disabled={completingActivity} onPress={() => {setPublicRatingConsent(null);setShowMemoryComposer(false);}}><Text style={s.secondaryButtonText}>Cancel</Text></TouchableOpacity>
               </View>}
             </> : <>
-              <TouchableOpacity onPress={() => backFromCollectionActivity('profile')} style={s.viewListsLink}><Text style={s.backText}>← Back to {activityCollectionReturnId ? 'collection' : activityCityReturnId ? selectedActivity.cityName : 'Profile'}</Text></TouchableOpacity>
+              <TouchableOpacity onPress={() => backFromCollectionActivity('profile')} style={s.viewListsLink}><Text style={s.backText}>← Back to {isSharedDestination('experience',selectedActivity.id)?'conversation':activityCollectionReturnId ? 'collection' : activityCityReturnId ? selectedActivity.cityName : 'Profile'}</Text></TouchableOpacity>
               {!!completedActivities.find((item) => item.id === selectedActivity.id)?.revealedAt && <TouchableOpacity style={[s.cta, s.saveButton]} onPress={shareSelectedMemory}>
                 <Text style={s.ctaText}>↗  Share this memory</Text>
               </TouchableOpacity>}
@@ -8423,9 +8634,14 @@ export default function App() {
             </View>
           </View>
         </View>}
+        {ownCatalogueShareDraft&&<CatalogueShareDialog key={ownCatalogueShareDraft.userId+':'+catalogueShareKey(ownCatalogueShareDraft.preview)}
+          userId={ownCatalogueShareDraft.userId} target={ownCatalogueShareDraft.preview}
+          isCurrentUser={()=>currentUserIdRef.current===ownCatalogueShareDraft.userId}
+          onClose={()=>setCatalogueShareDraft(null)} onSent={()=>void loadConversations(false)}
+          onViewConversation={(sent:SentCatalogueShare,recipient:ShareRecipient)=>showDirectConversation(sent.conversationId,recipient.id,recipientLabel(recipient))}/>}
         <View style={s.tabs}>
           {([['Explore','⌕'],['My Lists','♡'],['Community','◎'],['Profile','◯']] as [Tab,string][]).map(([name,icon]) =>
-            <TouchableOpacity key={name} style={s.tab} onPress={() => { closeSubmissionScreen();setAdminScreenOwner(null); if (name === 'Profile') { setMessagesScreen(false); setActiveConversation(null); setDirectMessages([]); setNotificationScreen(false); setViewedProfileId(null); setViewedProfile(null); setViewedProfileMemories([]); setConnectionListType(null); setScreen('home'); } setNotificationScreen(false);setTab(name); }}>
+            <TouchableOpacity key={name} style={s.tab} onPress={() => { closeSubmissionScreen();setAdminScreenOwner(null);conversationOpenVersion.current++;setMessagesScreen(false);setActiveConversation(null);setThreadSnapshot(null);setMessageDraft('');if(messagesScreen||sharedCatalogueReturn)setScreen('home');setSharedCatalogueReturn(null);if (name === 'Profile') {setNotificationScreen(false);setViewedProfileId(null);setViewedProfile(null);setViewedProfileMemories([]);setConnectionListType(null);setScreen('home');}setNotificationScreen(false);setTab(name); }}>
               <Text style={[s.tabIcon, tab === name && s.active]}>{icon}</Text>
               <Text style={[s.tabLabel, tab === name && s.active]}>{name}</Text>
             </TouchableOpacity>
@@ -8657,6 +8873,15 @@ const s = StyleSheet.create({
   memoryDetailStory:{color:'#4D514B',fontSize:14,lineHeight:23,marginTop:18},
   memoryPointsRow:{flexDirection:'row',justifyContent:'space-between',alignItems:'center',borderTopWidth:1,borderTopColor:'#EEEAE3',marginTop:20,paddingTop:16},
   messageBubble:{maxWidth:'84%',borderRadius:16,padding:12,marginBottom:4},messageMine:{alignSelf:'flex-end',backgroundColor:'#263B35'},messageTheirs:{alignSelf:'flex-start',backgroundColor:'#FFF',borderWidth:1,borderColor:'#EEEAE3'},messageBody:{fontSize:13,lineHeight:19},messageMineText:{color:'#FFF9F1'},messageTheirsText:{color:'#282B27'},messageTime:{fontSize:8,marginTop:6,opacity:0.7},messageComposer:{flexDirection:'row',alignItems:'flex-end',gap:8,marginTop:16,paddingTop:10,borderTopWidth:1,borderTopColor:'#EEEAE3'},messageInput:{flex:1,minHeight:44,maxHeight:110,backgroundColor:'#FFF',borderWidth:1,borderColor:'#E8E1D8',borderRadius:14,padding:12,color:'#282B27'},messageSend:{backgroundColor:'#263B35',borderRadius:14,paddingVertical:13,paddingHorizontal:16},messageSendText:{color:'#FFF9F1',fontSize:12,fontWeight:'800'},messageUnread:{backgroundColor:'#C96E4F',borderRadius:12,minWidth:22,height:22,alignItems:'center',justifyContent:'center'},messageUnreadText:{color:'#FFF',fontSize:10,fontWeight:'800'},
+  privateShareButton:{alignSelf:'flex-start',paddingVertical:10,paddingHorizontal:14,borderWidth:1,borderColor:'#DCE5DD',borderRadius:12,backgroundColor:'#F6F8F3',marginVertical:9},
+  privateShareCompact:{alignSelf:'flex-start',paddingVertical:8,marginTop:4},
+  privateShareButtonText:{fontSize:12,fontWeight:'800',color:'#397454'},
+  messageWithShare:{width:320,maxWidth:'92%'},
+  directShareCard:{marginTop:9,padding:11,borderRadius:12,backgroundColor:'#FFFDF8',borderWidth:1,borderColor:'#DFE5DC',gap:8},
+  directShareRow:{flexDirection:'row',alignItems:'center',gap:10},
+  directShareIcon:{width:50,height:50,borderRadius:12,backgroundColor:'#E5EDE2',alignItems:'center',justifyContent:'center'},
+  directShareActions:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:8},
+  directShareOpen:{flex:1,minHeight:40,borderRadius:10,backgroundColor:'#EDF2E9',justifyContent:'center',paddingHorizontal:11},
   memoryPointsLabel:{color:'#898C85',fontSize:8,fontWeight:'800',letterSpacing:1},
   memoryPointsValue:{color:'#397454',fontSize:19,fontWeight:'900',marginTop:4},
   memoryBonusHint:{color:'#A16B50',fontSize:10,fontWeight:'700',maxWidth:120,textAlign:'right'},
