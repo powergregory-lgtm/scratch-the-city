@@ -7298,6 +7298,7 @@ export default function App() {
             <View style={[s.hero,isWideExplore&&s.heroWide]}>
               <View style={[s.heroMedia,isWideExplore&&s.heroMediaWide]}>
                 <Image source={require('./assets/explore-hero.jpg')} resizeMode="cover" style={s.heroImage} accessible={false}/>
+                <Image source={{uri:isWideExplore?'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAABCAYAAAAxWXB3AAAAIGNIUk0AAHomAACAhAAA+gAAAIDoAAB1MAAA6mAAADqYAAAXcJy6UTwAAAAGYktHRAD/AP8A/6C9p5MAAAAHdElNRQfrAQIDEikfPvY8AAAAG0lEQVQ4y2NU8fP5z8DAMIpH8SgeYfjOpi3/ASUKAhHFCZgqAAAAJXRFWHRkYXRlOmNyZWF0ZQAyMDI3LTAxLTAyVDAzOjE4OjQxKzAwOjAwdKkLPQAAACV0RVh0ZGF0ZTptb2RpZnkAMjAyNy0wMS0wMlQwMzoxODo0MSswMDowMAX0s4EAAAAodEVYdGRhdGU6dGltZXN0YW1wADIwMjctMDEtMDJUMDM6MTg6NDErMDA6MDBS4ZJeAAAAAElFTkSuQmCC':'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAEACAYAAAByPhyYAAAAIGNIUk0AAHomAACAhAAA+gAAAIDoAAB1MAAA6mAAADqYAAAXcJy6UTwAAAAGYktHRAD/AP8A/6C9p5MAAAAfSURBVDjLY2BgYGBgUPHzYWRiYGAYJUaJUWKUGDkEACDZA7pF3JOlAAAAJXRFWHRkYXRlOmNyZWF0ZQAyMDI3LTAxLTAyVDAzOjE4OjQxKzAwOjAwdKkLPQAAACV0RVh0ZGF0ZTptb2RpZnkAMjAyNy0wMS0wMlQwMzoxODo0MSswMDowMAX0s4EAAAAodEVYdGRhdGU6dGltZXN0YW1wADIwMjctMDEtMDJUMDM6MTg6NDErMDA6MDBS4ZJeAAAAAElFTkSuQmCC'}} resizeMode="stretch" style={isWideExplore?s.heroFadeWide:s.heroFadeMobile} accessible={false}/>
               </View>
               <View style={[s.heroCopy,isWideExplore&&s.heroCopyWide]}>
                 <Text style={s.eyebrow}>YOUR WORLD. YOUR BUCKET LIST.</Text>
@@ -8253,12 +8254,14 @@ const s = StyleSheet.create({
   avatarText:{color:'#C56D4D',fontSize:22},content:{width:'100%',maxWidth:1240,alignSelf:'center',paddingHorizontal:22,paddingBottom:28},
   exploreSectionsRow:{flexDirection:'row',alignItems:'stretch',gap:16},
   hero:{borderRadius:24,backgroundColor:'#244E4C',overflow:'hidden'},
-  heroWide:{flexDirection:'row-reverse',minHeight:316},
+  heroWide:{flexDirection:'row',minHeight:316},
   heroMedia:{height:196,position:'relative',backgroundColor:'#D5BDA0',overflow:'hidden'},
-  heroMediaWide:{height:undefined,minHeight:316,flex:1.2,alignSelf:'stretch'},
+  heroMediaWide:{position:'absolute',right:0,top:0,bottom:0,width:'85%',height:undefined,backgroundColor:'#244E4C'},
   heroImage:{position:'absolute',left:0,right:0,top:0,bottom:0,width:'100%',height:'100%'},
   heroCopy:{padding:24,justifyContent:'center'},
-  heroCopyWide:{flex:1,padding:32},
+  heroCopyWide:{width:'48%',padding:32,zIndex:1},
+  heroFadeWide:{position:'absolute',left:0,top:0,bottom:0,width:'64%',height:'100%'},
+  heroFadeMobile:{position:'absolute',left:0,right:0,bottom:0,width:'100%',height:84},
   eyebrow:{color:'#F2C477',fontSize:10,fontWeight:'800',letterSpacing:2},
   heroTitle:{color:'#FFF9F0',fontSize:39,lineHeight:42,fontWeight:'800',letterSpacing:-1.5,marginTop:14},
   heroBody:{color:'#DCE8E0',fontSize:14,lineHeight:21,maxWidth:310,marginTop:13},
