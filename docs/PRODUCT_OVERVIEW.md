@@ -40,3 +40,15 @@ The Figma file is the design reference, not a live backend. Saving, publishing, 
 ### Little Traveller introductory version
 
 The Travel Plans upgrade and its calendar/time wheel interface passed user testing. The first Little Traveller is an original starter character on the owner's profile, appearing near their identity, reusing the existing earned points and 250-point explorer levels. It adds no database writes or new points. The initial artwork is provisional; future options include customizable outfits/accessories, a souvenir fridge (magnets), a shelf (trophies), and a suitcase/briefcase (stickers), with authentic exploration milestones earned rather than purchased. Cosmetic purchases and unlocks, travel-page integration and collectible displays are separate later milestones.
+
+
+### Little Traveller — creative direction (future milestone)
+
+- Prefer original, expressive, stylized cartoon characters with oversized, playful proportions and personality rather than limiting the design to realistic human avatars. The reference supplied on January 2 illustrates the desired broad animation feel only; do not reproduce its character, art, interface, or assets.
+- Let explorers choose original human and animal companions (initial ideas: a penguin, a moose, and other fun animals), with compatible outfits, accessories and expressions. Preserve the existing earned progression, identity and genuine accomplishment rules.
+- Later introduce a miniature companion on Explore: it may briefly wander into a safe corner, wave hello, walk off screen, then return occasionally in another suitable position. Keep it optional, non-blocking, respectful of reduced-motion preferences, and away from text, navigation, scroll gestures and other controls. No pressure, pop-up interruption, fake achievement or purchase requirement.
+- Keep this a later creative milestone; the current starter profile character remains in place while the larger product roadmap moves forward.
+
+### Community presentation milestone
+
+Make the chronological story feed the primary Community experience, with an original illustrative travel photograph, compact expandable composer retaining unsent drafts, readable stories with optional photo enlargement, and a separate searchable directory of real public explorers. Preserve existing earned context, audience rules, linked catalogue references, private shares, comments, reactions and profile-based post management. Community spotlight categories such as Top Travellers, Local Legends and Globe Trotters should return when they can be supported by meaningful, transparent data, not placeholder rankings. No database migration is required for this presentation step. Validate the web typecheck, narrow-screen layout and two-account privacy/social regression checks before continuing.
