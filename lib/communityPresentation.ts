@@ -19,3 +19,17 @@ export function communityStoryHasMore(body: string): boolean {
 export function communityAudienceLabel(visibility: 'public' | 'followers' | 'private'): string {
   return visibility === 'private' ? 'Only me' : visibility === 'followers' ? 'Followers' : 'Public';
 }
+
+export function publicExplorerKey(viewerId: string | null, explorerId: string | null, tab: string): string | null {
+  return viewerId && explorerId && tab === 'Community' ? JSON.stringify([viewerId, explorerId]) : null;
+}
+
+export function publicExplorerViewState(
+  requestedKey: string | null, loadedKey: string | null,
+  loading: boolean, hasProfile: boolean
+): 'closed' | 'loading' | 'available' | 'unavailable' {
+  if (!requestedKey) return 'closed';
+  if (loading || requestedKey !== loadedKey) return 'loading';
+  if (hasProfile) return 'available';
+  return 'unavailable';
+}
