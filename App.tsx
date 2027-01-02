@@ -1400,6 +1400,49 @@ function linkedCatalogueActivityId(row: { activity_id?: string | null; personal_
   return !row.personal_experience_id && typeof row.activity_id === 'string' && row.activity_id.length > 0 ? row.activity_id : null;
 }
 
+// Search the entire already-authorized city set, not just the first viewport.
+// Keep the selected city visible even when its label is filtered out.
+function draftCitySearchKey(value:string):string {
+  return value.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+}
+function matchingDraftCities(cities:CityIdentity[],search:string):CityIdentity[] {
+  const terms=draftCitySearchKey(search).trim().split(/\s+/).filter(Boolean);
+  return cities.filter(city=>{
+    const label=draftCitySearchKey(city.name+' '+city.country);
+    return terms.every(term=>label.includes(term));
+  });
+}
+function DraftCityPicker({cities,cityId,disabled,locked,onSelect}:{
+  cities:CityIdentity[];cityId:string;disabled:boolean;locked:boolean;onSelect:(id:string)=>void;
+}) {
+  const [query,setQuery]=useState('');
+  const [limit,setLimit]=useState(16);
+  const selected=cities.find(city=>city.id===cityId);
+  const matches=matchingDraftCities(cities,query);
+  return <View style={{gap:8}}>
+    <Text style={s.memoryFieldLabel}>City (required)</Text>
+    <Text style={selected?s.profileCopy:s.sub}>{selected?'Selected: '+selected.name+' · '+selected.country:'Select a city below.'}</Text>
+    {locked?<Text style={s.sub}>Existing drafts cannot be moved by a scoped administrator.</Text>:<>
+      <TextInput style={[s.input,{marginTop:0}]} value={query} maxLength={160} editable={!disabled}
+        autoCorrect={false} accessibilityLabel="Search draft cities" placeholder="Search city or country"
+        onChangeText={value=>{setQuery(value);setLimit(16);}}/>
+      <Text style={s.sub}>{matches.length} matching {matches.length===1?'city':'cities'}</Text>
+      <View style={s.myListChipRow}>
+        {matches.slice(0,limit).map(city=><TouchableOpacity key={city.id} accessibilityRole="button"
+          accessibilityState={{selected:cityId===city.id,disabled}} disabled={disabled} onPress={()=>onSelect(city.id)}
+          style={[s.myListChip,cityId===city.id&&s.myListChipActive]}>
+          <Text style={[s.myListChipText,cityId===city.id&&s.myListChipTextActive]}>{city.name} · {city.country}</Text>
+        </TouchableOpacity>)}
+      </View>
+      {matches.length===0&&<Text style={s.sub}>No matching cities. Try another city or country name.</Text>}
+      {matches.length>limit&&<TouchableOpacity accessibilityRole="button" disabled={disabled}
+        style={[s.secondaryButton,disabled&&s.disabled]} onPress={()=>setLimit(v=>v+16)}>
+        <Text style={s.secondaryButtonText}>Show more cities ({matches.length-limit} remaining)</Text>
+      </TouchableOpacity>}
+    </>}
+  </View>;
+}
+
 export default function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [authReady, setAuthReady] = useState(false);
@@ -3912,12 +3955,10 @@ export default function App() {
     return <View style={s.adminRecord}>
       <Text style={s.sectionTitle}>{editor.original?'Edit private draft':'Create experience draft'}</Text>
       <Text style={s.sub}>Draft · Unverified · Outside official city list. Only catalogue administrators can see it.</Text>
-      <Text style={s.memoryFieldLabel}>City (required)</Text>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{gap:7,paddingVertical:6}}>
-        {data.cities.filter(city=>!scoped||!editor.original||city.id===editor.original.city_id).map((city)=><TouchableOpacity key={city.id} accessibilityRole="button" accessibilityState={{selected:values.cityId===city.id,disabled:disabled||!!(scoped&&editor.original)}}
-          disabled={disabled||!!(scoped&&editor.original)} onPress={()=>editCatalogueDraftField('cityId',city.id)}
-          style={[s.myListChip,values.cityId===city.id&&s.myListChipActive]}><Text style={[s.myListChipText,values.cityId===city.id&&s.myListChipTextActive]}>{city.name} · {city.country}</Text></TouchableOpacity>)}
-      </ScrollView>
+      <DraftCityPicker key={editor.userId+':'+(editor.original?.id??'new')} cityId={values.cityId} disabled={disabled}
+        locked={!!(scoped&&editor.original)}
+        cities={data.cities.filter(city=>!scoped||(ownGeographicAccess?.city_ids.includes(city.id)&&(!editor.original||city.id===editor.original.city_id)))}
+        onSelect={id=>editCatalogueDraftField('cityId',id)}/>
       <Text style={s.memoryFieldLabel}>Experience title (required)</Text>
       <TextInput style={s.input} value={values.title} maxLength={160} editable={!disabled} accessibilityLabel="Experience title" placeholder="What should explorers experience?" onChangeText={(value)=>editCatalogueDraftField('title',value)}/>
       <Text style={s.memoryFieldLabel}>Description</Text>
@@ -6879,7 +6920,7 @@ export default function App() {
             <TouchableOpacity onPress={() => { closeSubmissionScreen();setShowAccountMenu(false); setAdminScreenOwner(null); void signOut(); }} style={{padding:11,borderRadius:9}}><Text style={{fontSize:12,fontWeight:'800',color:'#A45F48'}}>Sign out</Text></TouchableOpacity>
           </View>
         </>}
-        <ScrollView contentContainerStyle={s.content} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps={tab==='Explore'&&screen==='city'?'handled':undefined}>
+        <ScrollView contentContainerStyle={s.content} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps={administrationActive||adminScreenActive||(tab==='Explore'&&screen==='city')?'handled':undefined}>
           {administrationActive ? renderAdministration() : adminScreenActive ? renderCatalogueAdmin() : submissionScreenActive ? renderMemberSubmissions() : settingsScreen ? <View style={s.listPage}>
             <TouchableOpacity onPress={() => setSettingsScreen(false)} style={s.backLink}><Text style={s.backText}>← Back</Text></TouchableOpacity>
             <Text style={s.sectionTitle}>Settings</Text>
