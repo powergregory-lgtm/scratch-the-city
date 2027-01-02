@@ -22,6 +22,9 @@ import { memberSubmissionActions, visibleMemberSubmissions, approvalLabel, appro
 import type { SubmissionStatus, ApprovalAction, SubmissionManagementAction } from './lib/submissionLifecycle';
 import { EXPLORE_INTEREST_PAGE_SIZE, EXPLORE_REGION_PAGE_SIZE, exploreSearchKey, exploreCountryOptions, exploreCityMatches, exploreRegionOptions, linkExploreRegions, exploreInterestOptions, exploreInterestMatches } from './lib/exploreDiscovery';
 import type { ExploreRegion } from './lib/exploreDiscovery';
+import { TravelLogisticsEditor } from './components/TravelLogisticsEditor';
+import { PLAN_EXPERIENCE_FIELDS, PLAN_LOGISTICS_FIELDS, daySnapshot, dayReferences, orderedDayRows, itineraryRows, itineraryKey, itineraryDates, movedDayRows, nextItineraryPosition, emptyLogisticsDraft, draftFromLogistics, formatItineraryTime, logisticsLabel } from './lib/travelPlanItinerary';
+import type { PlanExperience, PlanLogistics, LogisticsDraft, LogisticsPayload, ItineraryRow } from './lib/travelPlanItinerary';
 import { CatalogueShareDialog } from './components/CatalogueShareDialog';
 import { catalogueShareKey, catalogueShareLabel, isCatalogueUuid, parseCatalogueShare, recipientLabel, uniqueCatalogueShares } from './lib/catalogueMessageShares';
 import type { CatalogueShareKind, CatalogueSharePreview, CatalogueShareReference, SentCatalogueShare, ShareRecipient } from './lib/catalogueMessageShares';
@@ -2111,9 +2114,25 @@ export default function App() {
   const [newPlanDestination, setNewPlanDestination] = useState('');
   const [creatingPlan, setCreatingPlan] = useState(false);
   const [deletingTravelPlan, setDeletingTravelPlan] = useState(false);
-  const [activeTravelPlan, setActiveTravelPlan] = useState<TravelPlan | null>(null);
+  const [travelPlanSelection,setTravelPlanSelection] = useState<{userId:string;plan:TravelPlan}|null>(null);
+  const activeTravelPlan = travelPlanSelection&&travelPlanSelection.userId===currentUserId?travelPlanSelection.plan:null;
+  const setActiveTravelPlan = (plan:TravelPlan|null)=>setTravelPlanSelection(plan&&currentUserId?{userId:currentUserId,plan}:null);
+  const [travelPlanListOwner,setTravelPlanListOwner]=useState<string|null>(null);
   const [travelPlanAreas, setTravelPlanAreas] = useState<{id:string;name:string;position:number}[]>([]);
-  const [travelPlanItems, setTravelPlanItems] = useState<{id:string;activity_id:string;area_id:string|null;planned_date:string|null;planned_time:string|null;position:number}[]>([]);
+  const [travelPlanItems,setTravelPlanItems]=useState<PlanExperience[]>([]);
+  const [travelPlanLogistics,setTravelPlanLogistics]=useState<PlanLogistics[]>([]);
+  const [travelPlanDetailKey,setTravelPlanDetailKey]=useState<string|null>(null);
+  const [travelPlanDetailError,setTravelPlanDetailError]=useState('');
+  const [travelPlanDetailRevision,setTravelPlanDetailRevision]=useState(0);
+  const [logisticsEditor,setLogisticsEditor]=useState<{id:string|null;anchor:string;initial:LogisticsDraft;updatedAt?:string}|null>(null);
+  const [travelItineraryBusyKey,setTravelItineraryBusyKey]=useState<string|null>(null);
+  const travelItineraryWriteRef=useRef<{scope:string}|null>(null);
+  const travelPlanScopeKey=activeTravelPlan&&currentUserId&&tab==='My Lists'&&myListSection==='plans'?currentUserId+':'+activeTravelPlan.id:null;
+  const travelPlanScopeRef=useRef(travelPlanScopeKey);travelPlanScopeRef.current=travelPlanScopeKey;
+  const travelPlanDetailReady=!!travelPlanScopeKey&&travelPlanDetailKey===travelPlanScopeKey;
+  const travelItineraryBusy=!!travelPlanScopeKey&&travelItineraryBusyKey===travelPlanScopeKey;
+  const mixedItinerary=itineraryRows(travelPlanItems,travelPlanLogistics);
+  const itineraryDays=itineraryDates(mixedItinerary);
   const [travelPlanDetailLoading, setTravelPlanDetailLoading] = useState(false);
   const [newAreaName, setNewAreaName] = useState('');
   const [addingArea, setAddingArea] = useState(false);
@@ -5419,18 +5438,30 @@ export default function App() {
     </View> : null;
   }
 
+  useEffect(()=>{
+    setTravelPlanSelection(null);setTravelPlanListOwner(null);setTravelPlans([]);setPendingPlanInvitations([]);
+    setTravelPlanItems([]);setTravelPlanAreas([]);setTravelPlanLogistics([]);setTravelPlanDetailKey(null);setLogisticsEditor(null);setNewAreaName('');setNewPlanName('');setNewPlanDestination('');setTravelPlanInviteUsername('');
+    setShowManageTravelGroup(false);setTravelPlanInviteMessage('');setTravelPlansError('');
+  },[currentUserId]);
+
   useEffect(() => {
     if (tab !== 'My Lists' || myListSection !== 'plans' || !session?.user || !supabase) return;
     let active = true;
     const client = supabase;
+    const userId=session.user.id;
     setTravelPlansLoading(true);
     setTravelPlansError('');
     const loadPlans = async () => {
       try {
-        const { data, error } = await client.from('travel_plans').select('id, owner_id, name, destination_name, destination_country, description, start_date, end_date, created_at').order('created_at', { ascending: false });
-        if (error) throw error;
-        if (!active) return;
-        setTravelPlans((data || []) as TravelPlan[]);
+        const [plans,memberships]=await Promise.all([
+          client.from('travel_plans').select('id, owner_id, name, destination_name, destination_country, description, start_date, end_date, created_at').order('created_at',{ascending:false}),
+          client.from('travel_plan_members').select('plan_id').eq('user_id',userId).eq('status','accepted'),
+        ]);
+        if(plans.error)throw plans.error;if(memberships.error)throw memberships.error;
+        if(!active||currentUserIdRef.current!==userId)return;
+        const accepted=new Set((memberships.data||[]).map(row=>row.plan_id));
+        setTravelPlans((plans.data||[]).filter(row=>row.owner_id===userId||accepted.has(row.id)) as TravelPlan[]);
+        setTravelPlanListOwner(userId);
       } catch (error) {
         if (!active) return;
         setTravelPlansError(error instanceof Error ? error.message : 'Could not load your travel plans.');
@@ -5464,27 +5495,211 @@ export default function App() {
     return () => { active = false; };
   }, [tab, myListSection, session, travelPlanRefresh]);
 
-  useEffect(() => {
-    if (!activeTravelPlan || !supabase) return;
-    let active = true;
-    setTravelPlanDetailLoading(true);
-    Promise.all([
-      supabase.from('travel_plan_areas').select('id, name, position').eq('plan_id', activeTravelPlan.id).order('position'),
-      supabase.from('travel_plan_activities').select('id, activity_id, area_id, planned_date, planned_time, position').eq('plan_id', activeTravelPlan.id).order('position'),
-    ]).then(([areasResult, itemsResult]) => {
-      if (!active) return;
-      if (areasResult.error) throw areasResult.error;
-      if (itemsResult.error) throw itemsResult.error;
-      setTravelPlanAreas((areasResult.data || []) as {id:string;name:string;position:number}[]);
-      setTravelPlanItems((itemsResult.data || []) as {id:string;activity_id:string;area_id:string|null;planned_date:string|null;planned_time:string|null;position:number}[]);
-      setTravelPlanDetailLoading(false);
-    }).catch((error) => {
-      if (!active) return;
-      setTravelPlansError(error instanceof Error ? error.message : 'Could not load this plan.');
-      setTravelPlanDetailLoading(false);
+  async function readTravelItinerary(client:NonNullable<typeof supabase>,planId:string) {
+    const [items,logistics]=await Promise.all([
+      readCataloguePages<PlanExperience>((from,to)=>client.from('travel_plan_activities').select(PLAN_EXPERIENCE_FIELDS).eq('plan_id',planId).order('position').order('id').range(from,to)),
+      readCataloguePages<PlanLogistics>((from,to)=>client.from('travel_plan_logistics').select(PLAN_LOGISTICS_FIELDS).eq('plan_id',planId).order('position').order('id').range(from,to)),
+    ]);
+    return {items,logistics};
+  }
+  const travelError=(error:unknown,fallback:string)=>error&&typeof error==='object'&&'message' in error&&typeof error.message==='string'?error.message:fallback;
+  useEffect(()=>{
+    setLogisticsEditor(null);setOpenDatePickerItemId(null);setTimePicker(null);setDayTimePickerItemId(null);
+    setCollapsedTravelPlanAreas([]);setCollapsedTravelPlanDays([]);setEditingAreaId(null);setShowPlanIdeas(false);setAddingPlanActivity(null);
+    draggedTravelPlanItemId.current=null;draggedTravelPlanAreaId.current=null;setDraggingTravelPlanItemId(null);setDraggingTravelPlanAreaId(null);
+  },[travelPlanScopeKey]);
+  useEffect(()=>{
+    if(Platform.OS!=='web'||typeof window==='undefined'||!travelPlanScopeKey)return;
+    const release=()=>{draggedTravelPlanItemId.current=null;draggedTravelPlanAreaId.current=null;setDraggingTravelPlanItemId(null);setDraggingTravelPlanAreaId(null);};
+    window.addEventListener('mouseup',release);window.addEventListener('blur',release);
+    return()=>{window.removeEventListener('mouseup',release);window.removeEventListener('blur',release);};
+  },[travelPlanScopeKey]);
+  useEffect(()=>{
+    setTravelPlanDetailKey(null);setTravelPlanDetailError('');setTravelPlanDetailLoading(false);
+    if(!activeTravelPlan||!supabase||!travelPlanScopeKey||!currentUserId)return;
+    const client=supabase,scope=travelPlanScopeKey,plan=activeTravelPlan,userId=currentUserId;
+    let active=true;
+    const stillCurrent=()=>active&&travelPlanScopeRef.current===scope;
+    setTravelPlanDetailLoading(true);setTravelPlanAreas([]);setTravelPlanItems([]);setTravelPlanLogistics([]);
+    const load=async()=>{
+      try{
+        if(plan.owner_id!==userId){
+          const {data,error}=await client.from('travel_plan_members').select('plan_id').eq('plan_id',plan.id).eq('user_id',userId).eq('status','accepted').maybeSingle();
+          if(error)throw error;
+          if(!data)throw new Error('Accept your invitation before opening this itinerary. Access may have changed.');
+        }
+        const [planAccess,areas,itinerary]=await Promise.all([
+          client.from('travel_plans').select('id').eq('id',plan.id).maybeSingle(),
+          readCataloguePages<{id:string;name:string;position:number}>((from,to)=>client.from('travel_plan_areas').select('id, name, position').eq('plan_id',plan.id).order('position').order('id').range(from,to)),
+          readTravelItinerary(client,plan.id),
+        ]);
+        if(planAccess.error)throw planAccess.error;if(!planAccess.data)throw new Error('This plan is no longer available.');
+        if(!stillCurrent())return;
+        setTravelPlanAreas(areas);setTravelPlanItems(itinerary.items);setTravelPlanLogistics(itinerary.logistics);setTravelPlanDetailKey(scope);
+      }catch(error){if(stillCurrent())setTravelPlanDetailError(travelError(error,'Could not load this plan.'));}
+      finally{if(stillCurrent())setTravelPlanDetailLoading(false);}
+    };
+    void load();
+    return()=>{active=false;};
+  },[travelPlanScopeKey,travelPlanDetailRevision]);
+
+  // Serialize itinerary writes locally; the RPC additionally rejects stale concurrent ordering.
+  async function withItineraryWrite(task:(client:NonNullable<typeof supabase>,planId:string,scope:string)=>Promise<void>,form=false) {
+    if(!supabase||!activeTravelPlan||!travelPlanScopeKey||travelPlanScopeRef.current!==travelPlanScopeKey||!travelPlanDetailReady||travelPlanDetailLoading||travelItineraryWriteRef.current?.scope===travelPlanScopeKey){
+      if(form)throw new Error('Wait for this plan to finish updating.');return;
+    }
+    const client=supabase,planId=activeTravelPlan.id,scope=travelPlanScopeKey,token={scope};
+    travelItineraryWriteRef.current=token;setTravelItineraryBusyKey(scope);setTravelPlansError('');
+    try{await task(client,planId,scope);}
+    catch(error){
+      const message=travelError(error,'Could not update this itinerary.');
+      if(travelPlanScopeRef.current===scope){
+        setTravelPlansError(message+' Refresh the itinerary before retrying.');
+        // Re-read before another ordering attempt, including partial successes.
+        if(!form)setTravelPlanDetailRevision(value=>value+1);
+      }
+      if(form)throw new Error(message);
+    }finally{
+      if(travelItineraryWriteRef.current===token){travelItineraryWriteRef.current=null;setTravelItineraryBusyKey(null);}
+    }
+  }
+
+  async function publishItineraryRows(client:NonNullable<typeof supabase>,planId:string,scope:string){
+    if(travelPlanScopeRef.current!==scope)return;
+    const latest=await readTravelItinerary(client,planId);
+    if(travelPlanScopeRef.current===scope){setTravelPlanItems(latest.items);setTravelPlanLogistics(latest.logistics);}
+  }
+
+  async function persistTravelDay(client:NonNullable<typeof supabase>,planId:string,scope:string,rows:ItineraryRow[],day:string,order=orderedDayRows(rows,day)){
+    if(travelPlanScopeRef.current!==scope)return;
+    const {error}=await client.rpc('set_travel_plan_day_order',{p_plan_id:planId,p_planned_date:day,p_expected:daySnapshot(rows,day),p_order:dayReferences(order)});
+    if(error)throw error;
+  }
+
+  function startLogisticsEditor(anchor:string,entry?:PlanLogistics,areaId:string|null=null,day:string|null=null){
+    if(!travelPlanDetailReady||travelItineraryBusy)return;
+    setTravelPlansError('');
+    setLogisticsEditor({id:entry?.id??null,anchor,initial:entry?draftFromLogistics(entry):emptyLogisticsDraft(areaId,day),updatedAt:entry?.updated_at});
+  }
+
+  async function saveTravelLogistics(payload:LogisticsPayload){
+    if(!logisticsEditor||!currentUserId)throw new Error('Open an itinerary entry first.');
+    const editor=logisticsEditor,userId=currentUserId;
+    await withItineraryWrite(async(client,planId,scope)=>{
+      const existing=editor.id?travelPlanLogistics.find(item=>item.id===editor.id):null;
+      if(editor.id&&!existing)throw new Error('This entry is no longer available.');
+      const scheduleChanged=existing?.planned_date!==payload.planned_date||existing?.planned_time!==payload.planned_time;
+      let saved:PlanLogistics;
+      if(editor.id){
+        const {data,error}=await client.from('travel_plan_logistics').update(payload).eq('plan_id',planId).eq('id',editor.id).eq('updated_at',editor.updatedAt??'').select(PLAN_LOGISTICS_FIELDS).maybeSingle();
+        if(error)throw error;if(!data)throw new Error('This entry changed or access was removed. Reopen it to check the latest details.');
+        saved=data as PlanLogistics;
+      }else{
+        const {data,error}=await client.from('travel_plan_logistics').insert({...payload,plan_id:planId,added_by:userId,position:nextItineraryPosition(mixedItinerary)}).select(PLAN_LOGISTICS_FIELDS).single();
+        if(error)throw error;saved=data as PlanLogistics;
+      }
+      if(travelPlanScopeRef.current!==scope)return;
+      // Save the entry first, then normalize a scheduled day using the exact snapshot.
+      setLogisticsEditor(null);
+      const logistics=existing?travelPlanLogistics.map(row=>row.id===saved.id?saved:row):[...travelPlanLogistics,saved];
+      setTravelPlanLogistics(logistics);
+      try{
+        if(saved.planned_date&&(!existing||scheduleChanged))await persistTravelDay(client,planId,scope,itineraryRows(travelPlanItems,logistics),saved.planned_date);
+        await publishItineraryRows(client,planId,scope);
+      }catch(error){
+        if(travelPlanScopeRef.current===scope){setTravelPlansError('Entry saved. The itinerary changed while arranging it, so we are refreshing the day. '+travelError(error,''));setTravelPlanDetailRevision(value=>value+1);}
+      }
+    },true);
+  }
+  function confirmRemoveLogistics(entry:PlanLogistics){
+    if(activeTravelPlan?.owner_id!==currentUserId||!travelPlanDetailReady||travelItineraryBusy)return;
+    const scope=travelPlanScopeKey;
+    const remove=()=>{if(travelPlanScopeRef.current!==scope)return;void withItineraryWrite(async(client,planId,key)=>{
+      const {data,error}=await client.from('travel_plan_logistics').delete().eq('id',entry.id).eq('plan_id',planId).select('id').maybeSingle();
+      if(error)throw error;if(!data)throw new Error('This entry could not be removed.');
+      if(travelPlanScopeRef.current===key){setTravelPlanLogistics(rows=>rows.filter(row=>row.id!==entry.id));setLogisticsEditor(current=>current?.id===entry.id?null:current);}
+    });};
+    const message='Remove “'+entry.title+'” from this shared itinerary?';
+    if(Platform.OS==='web'){if(typeof window!=='undefined'&&window.confirm(message))remove();}
+    else Alert.alert('Remove itinerary entry?',message,[{text:'Cancel',style:'cancel'},{text:'Remove',style:'destructive',onPress:remove}]);
+  }
+
+  function renderLogisticsEditor(anchor:string,id:string|null){
+    const editor=logisticsEditor;
+    if(!editor||editor.anchor!==anchor||editor.id!==id)return null;
+    const content=<TravelLogisticsEditor key={anchor+':'+(id??'new')} initial={editor.initial} editing={!!id} areas={travelPlanAreas} days={itineraryDays} busy={travelItineraryBusy} onCancel={()=>setLogisticsEditor(null)} onSave={saveTravelLogistics}/>;
+    return Platform.OS==='web'?React.createElement('div' as any,{'data-no-day-drag':true,'data-no-area-drag':true},content):content;
+  }
+
+  function renderLogisticsBody(entry:PlanLogistics,anchor:string,dayRow=false){
+    const category=logisticsLabel(entry.entry_kind),area=travelPlanAreas.find(row=>row.id===entry.area_id);
+    const date=entry.planned_date?new Date(entry.planned_date+'T12:00:00').toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'}):null;
+    const dateTime=[dayRow?null:date||'Unscheduled',entry.planned_time?formatItineraryTime(entry.planned_time):null].filter(Boolean).join(' · ');
+    return <View style={[s.travelLogisticsBody,dayRow&&{marginVertical:1}]}>
+      <View style={{flexDirection:'row',alignItems:'flex-start',gap:10}}>
+        <View style={s.travelLogisticsIcon}><Text style={{fontSize:21}}>{category.icon}</Text></View>
+        <View style={{flex:1,minWidth:0,gap:3}}>
+          <Text style={s.travelLogisticsKind}>{category.label.toUpperCase()}</Text>
+          <Text style={s.travelLogisticsTitle}>{entry.title}</Text>
+          {!!entry.location&&<Text style={s.travelLogisticsMeta}>{entry.location}</Text>}
+          <Text style={s.travelLogisticsMeta}>{[area?.name||'No neighbourhood',dateTime||(!dayRow?'Unscheduled':null)].filter(Boolean).join(' · ')}</Text>
+        </View>
+      </View>
+      {!!entry.booking_reference&&<View style={s.travelLogisticsReference}><Text style={s.travelLogisticsMeta}>Booking reference</Text><Text selectable style={s.travelLogisticsTitle}>{entry.booking_reference}</Text></View>}
+      {!!entry.notes&&<Text selectable style={s.travelLogisticsNote}>{entry.notes}</Text>}
+      <View style={s.travelLogisticsActions}>
+        <TouchableOpacity accessibilityRole="button" accessibilityLabel={'Edit '+entry.title} disabled={travelItineraryBusy} onPress={()=>startLogisticsEditor(anchor,entry)} style={s.travelLogisticsAction}><Text style={s.travelPlanBackText}>Edit</Text></TouchableOpacity>
+        {activeTravelPlan?.owner_id===currentUserId&&<TouchableOpacity accessibilityRole="button" accessibilityLabel={'Remove '+entry.title} disabled={travelItineraryBusy} onPress={()=>confirmRemoveLogistics(entry)} style={s.travelLogisticsAction}><Text style={{fontSize:12,color:'#A45F48',fontWeight:'800'}}>Remove</Text></TouchableOpacity>}
+      </View>
+    </View>;
+  }
+  function renderLogisticsEntry(entry:PlanLogistics,anchor:string){
+    const content=<>{renderLogisticsBody(entry,anchor)}{renderLogisticsEditor(anchor,entry.id)}</>;
+    return Platform.OS==='web'?React.createElement('div' as any,{key:entry.id,'data-no-area-drag':true},content):<View key={entry.id}>{content}</View>;
+  }
+  function renderAddLogistics(anchor:string,areaId:string|null=null,day:string|null=null){
+    return <>
+      <TouchableOpacity accessibilityRole="button" disabled={travelItineraryBusy} style={[s.travelLogisticsAdd,travelItineraryBusy&&s.disabled]} onPress={()=>startLogisticsEditor(anchor,undefined,areaId,day)}><Text style={s.travelPlanBackText}>＋ Add itinerary entry</Text></TouchableOpacity>
+      {renderLogisticsEditor(anchor,null)}
+    </>;
+  }
+
+  function renderDayMoveButtons(row:ItineraryRow,ordered:ItineraryRow[]){
+    const key=itineraryKey(row);
+    return <View style={{flexDirection:'row',alignItems:'center',justifyContent:'flex-end',gap:6}}>
+      {([-1,1] as const).map(direction=>{
+        const disabled=travelItineraryBusy||!movedDayRows(ordered,key,direction);
+        return <TouchableOpacity key={direction} accessibilityRole="button" accessibilityLabel={direction===-1?'Move itinerary entry up':'Move itinerary entry down'} disabled={disabled} style={[s.travelDayMove,disabled&&{opacity:0.35}]} onPress={()=>void moveTravelPlanItem(key,direction)}>
+          <Text style={{fontSize:16,fontWeight:'800',color:'#39758A'}}>{direction===-1?'↑':'↓'}</Text>
+        </TouchableOpacity>;
+      })}
+    </View>;
+  }
+  function renderDayDragRow(row:ItineraryRow,ordered:ItineraryRow[],rowContent:React.ReactNode,editor:React.ReactNode){
+    const key=itineraryKey(row),dragging=draggingTravelPlanItemId===key;
+    const content=<View style={{opacity:dragging?0.6:1}}>{rowContent}{renderDayMoveButtons(row,ordered)}</View>;
+    if(Platform.OS==='web')return React.createElement('div' as any,{
+      key,title:'Drag or use the arrows to reorder',
+      onMouseDown:(event:any)=>{
+        if(travelItineraryBusy||event.button!==0||event.target?.closest?.('button,input,textarea,[role="button"],[data-no-day-drag]'))return;
+        event.preventDefault();draggedTravelPlanItemId.current=key;setDraggingTravelPlanItemId(key);
+      },
+      onMouseUp:(event:any)=>{
+        const source=draggedTravelPlanItemId.current;if(!source)return;
+        draggedTravelPlanItemId.current=null;setDraggingTravelPlanItemId(null);if(source===key)return;
+        event.preventDefault();const from=ordered.findIndex(item=>itineraryKey(item)===source),to=ordered.findIndex(item=>itineraryKey(item)===key);
+        if(from>=0&&to>=0)void moveTravelPlanItem(source,to-from);
+      },style:{cursor:dragging?'grabbing':travelItineraryBusy?'default':'grab'}
+    },<>{content}{React.createElement('div' as any,{'data-no-day-drag':true},editor)}</>);
+    const responder=PanResponder.create({
+      onStartShouldSetPanResponder:()=>false,
+      onMoveShouldSetPanResponderCapture:(_event,gesture)=>!travelItineraryBusy&&Math.abs(gesture.dy)>8&&Math.abs(gesture.dy)>Math.abs(gesture.dx),
+      onPanResponderGrant:()=>setDraggingTravelPlanItemId(key),
+      onPanResponderTerminate:()=>setDraggingTravelPlanItemId(null),
+      onPanResponderRelease:(_event,gesture)=>{setDraggingTravelPlanItemId(null);const offset=Math.round(gesture.dy/76);if(offset)void moveTravelPlanItem(key,offset);},
     });
-    return () => { active = false; };
-  }, [activeTravelPlan]);
+    return <View key={key}><View {...responder.panHandlers}>{content}</View>{editor}</View>;
+  }
 
   async function moveTravelPlanArea(areaId: string, targetAreaId: string) {
     if (!supabase || !activeTravelPlan || areaId === targetAreaId) return;
@@ -5526,8 +5741,9 @@ export default function App() {
   async function removeTravelPlanArea(areaId: string) {
     if (!supabase || !activeTravelPlan) return;
     const experiences = travelPlanItems.filter((item) => item.area_id === areaId).length;
-    if (experiences > 0) {
-      const message = 'Move or remove all experiences from this neighbourhood before deleting it.';
+    const practicalEntries=travelPlanLogistics.filter(item=>item.area_id===areaId).length;
+    if (experiences > 0 || practicalEntries > 0) {
+      const message = 'Move or remove all experiences and practical entries from this neighbourhood before deleting it.';
       if (Platform.OS === 'web') {
         if (typeof window !== 'undefined') window.alert(message);
       } else {
@@ -5549,7 +5765,7 @@ export default function App() {
   }
 
   async function deleteEmptyTravelPlanArea(areaId: string) {
-    if (!supabase || !activeTravelPlan) return;
+    if (!supabase || !activeTravelPlan || !travelPlanDetailReady || travelItineraryBusy || travelPlanScopeRef.current!==travelPlanScopeKey) return;
     const { error } = await supabase.from('travel_plan_areas').delete().eq('id', areaId).eq('plan_id', activeTravelPlan.id);
     if (error) { setTravelPlansError(error.message); return; }
     setTravelPlanAreas((areas) => areas.filter((area) => area.id !== areaId));
@@ -5573,125 +5789,78 @@ export default function App() {
     } finally { setAddingArea(false); }
   }
 
-  async function addActivityToPlan(activity: Activity, areaId: string) {
-    if (!supabase || !session?.user || !activeTravelPlan || activity.publicationStatus!=='published') return;
-    setAddingPlanActivity(activity.id);
-    try {
-      const { data, error } = await supabase.from('travel_plan_activities').insert({
-        plan_id: activeTravelPlan.id, area_id: areaId, activity_id: activity.id, added_by: session.user.id, position: travelPlanItems.length
-      }).select('id, activity_id, area_id, planned_date, planned_time, position').single();
-      if (error) throw error;
-      setTravelPlanItems((current) => [...current, data as {id:string;activity_id:string;area_id:string|null;planned_date:string|null;planned_time:string|null;position:number}]);
-    } catch (error) {
-      setTravelPlansError(error instanceof Error ? error.message : 'Could not add this experience.');
-    } finally { setAddingPlanActivity(null); }
+  async function addActivityToPlan(activity:Activity,areaId:string){
+    if(!currentUserId||activity.publicationStatus!=='published'||travelItineraryBusy)return;
+    const userId=currentUserId;
+    await withItineraryWrite(async(client,planId,scope)=>{
+      setAddingPlanActivity(activity.id);
+      try{
+        const {data,error}=await client.from('travel_plan_activities').insert({plan_id:planId,area_id:areaId,activity_id:activity.id,added_by:userId,position:nextItineraryPosition(mixedItinerary)}).select(PLAN_EXPERIENCE_FIELDS).single();
+        if(error)throw error;
+        if(travelPlanScopeRef.current===scope)setTravelPlanItems(rows=>[...rows,data as PlanExperience]);
+      }finally{if(travelPlanScopeRef.current===scope)setAddingPlanActivity(null);}
+    });
   }
 
-  async function updateTravelPlanActivityDate(itemId: string, plannedDate: string | null) {
-    if (!supabase || !activeTravelPlan) return;
-    setTravelPlansError('');
-    const { error } = await supabase.from('travel_plan_activities').update({ planned_date: plannedDate }).eq('id', itemId).eq('plan_id', activeTravelPlan.id);
-    if (error) { setTravelPlansError(error.message); return; }
-    const updatedItems = travelPlanItems.map((item) => item.id === itemId ? { ...item, planned_date: plannedDate } : item);
-    if (plannedDate) {
-      const dayItems = updatedItems.filter((item) => item.planned_date === plannedDate).sort((a,b) => a.position - b.position);
-      const timedSlots = dayItems.map((item,index) => item.planned_time ? index : -1).filter((index) => index >= 0);
-      const timedItems = dayItems.filter((item) => item.planned_time).sort((a,b) => (a.planned_time || '').localeCompare(b.planned_time || '') || a.position - b.position);
-      timedSlots.forEach((slot,index) => { dayItems[slot] = timedItems[index]; });
-      const ordered = dayItems.map((item,index) => ({...item,position:index}));
-      for (let index = 0; index < ordered.length; index++) {
-        const { error: positionError } = await supabase.from('travel_plan_activities').update({ position: 100000 + index }).eq('id', ordered[index].id).eq('plan_id', activeTravelPlan.id);
-        if (positionError) { setTravelPlansError(positionError.message); return; }
-      }
-      for (let index = 0; index < ordered.length; index++) {
-        const { error: positionError } = await supabase.from('travel_plan_activities').update({ position: index }).eq('id', ordered[index].id).eq('plan_id', activeTravelPlan.id);
-        if (positionError) { setTravelPlansError(positionError.message); return; }
-      }
-      const positions = new Map(ordered.map((item) => [item.id,item.position]));
-      setTravelPlanItems(updatedItems.map((item) => positions.has(item.id) ? {...item,position:positions.get(item.id)!} : item));
-    } else setTravelPlanItems(updatedItems);
-    setOpenDatePickerItemId(null);
+  async function updateTravelPlanExperienceSchedule(itemId:string,patch:{planned_date?:string|null;planned_time?:string|null}){
+    await withItineraryWrite(async(client,planId,scope)=>{
+      const {data,error}=await client.from('travel_plan_activities').update(patch).eq('id',itemId).eq('plan_id',planId).select(PLAN_EXPERIENCE_FIELDS).maybeSingle();
+      if(error)throw error;if(!data)throw new Error('This experience is no longer editable.');
+      if(travelPlanScopeRef.current!==scope)return;
+      const saved=data as PlanExperience,items=travelPlanItems.map(row=>row.id===saved.id?saved:row);
+      setTravelPlanItems(items);setOpenDatePickerItemId(null);setTimePicker(null);setDayTimePickerItemId(null);
+      if(saved.planned_date)await persistTravelDay(client,planId,scope,itineraryRows(items,travelPlanLogistics),saved.planned_date);
+      await publishItineraryRows(client,planId,scope);
+    });
   }
 
-  async function moveTravelPlanItem(itemId: string, offset: number) {
-    if (!supabase || !activeTravelPlan) return;
-    const current = travelPlanItems.find((item) => item.id === itemId);
-    if (!current?.planned_date) return;
-    const dayItems = travelPlanItems.filter((item) => item.planned_date === current.planned_date).sort((a, b) => a.position - b.position);
-    const fromIndex = dayItems.findIndex((item) => item.id === itemId);
-    const toIndex = Math.max(0, Math.min(dayItems.length - 1, fromIndex + offset));
-    if (fromIndex === toIndex) return;
-    const reordered = [...dayItems];
-    const [moved] = reordered.splice(fromIndex, 1);
-    reordered.splice(toIndex, 0, moved);
-    const timedSlots = reordered.map((item,index) => item.planned_time ? index : -1).filter((index) => index >= 0);
-    const timedItems = reordered.filter((item) => item.planned_time).sort((a,b) => (a.planned_time || '').localeCompare(b.planned_time || '') || a.position - b.position);
-    timedSlots.forEach((slot,index) => { reordered[slot] = timedItems[index]; });
-    setTravelPlansError('');
-    for (let index = 0; index < reordered.length; index++) {
-      const { error } = await supabase.from('travel_plan_activities').update({ position: 100000 + index }).eq('id', reordered[index].id).eq('plan_id', activeTravelPlan.id);
-      if (error) { setTravelPlansError(error.message); return; }
-    }
-    for (let index = 0; index < reordered.length; index++) {
-      const { error } = await supabase.from('travel_plan_activities').update({ position: index }).eq('id', reordered[index].id).eq('plan_id', activeTravelPlan.id);
-      if (error) { setTravelPlansError(error.message); return; }
-    }
-    const positions = new Map(reordered.map((item, index) => [item.id, index]));
-    setTravelPlanItems((items) => items.map((item) => positions.has(item.id) ? { ...item, position: positions.get(item.id)! } : item));
+  async function updateTravelPlanActivityDate(itemId:string,plannedDate:string|null){
+    await updateTravelPlanExperienceSchedule(itemId,{planned_date:plannedDate});
   }
 
-  async function saveTravelPlanActivityTime(itemId: string) {
-    if (!supabase || !activeTravelPlan || !timePicker || timePicker.itemId !== itemId) return;
-    const hour24 = (timePicker.hour % 12) + (timePicker.period === 'PM' ? 12 : 0);
-    const normalized = `${String(hour24).padStart(2,'0')}:${String(timePicker.minute).padStart(2,'0')}:00`;
-    const { error } = await supabase.from('travel_plan_activities').update({ planned_time: normalized }).eq('id', itemId).eq('plan_id', activeTravelPlan.id);
-    if (error) { setTravelPlansError(error.message); return; }
-    const updatedItems = travelPlanItems.map((item) => item.id === itemId ? { ...item, planned_time: normalized } : item);
-    const changed = updatedItems.find((item) => item.id === itemId);
-    if (changed?.planned_date) {
-      const dayItems = updatedItems.filter((item) => item.planned_date === changed.planned_date).sort((a,b) => a.position - b.position);
-      const timedSlots = dayItems.map((item,index) => item.planned_time ? index : -1).filter((index) => index >= 0);
-      const timedItems = dayItems.filter((item) => item.planned_time).sort((a,b) => (a.planned_time || '').localeCompare(b.planned_time || '') || a.position - b.position);
-      timedSlots.forEach((slot,index) => { dayItems[slot] = timedItems[index]; });
-      const ordered = dayItems.map((item,index) => ({...item,position:index}));
-      for (let index = 0; index < ordered.length; index++) {
-        const { error: positionError } = await supabase.from('travel_plan_activities').update({ position: 100000 + index }).eq('id', ordered[index].id).eq('plan_id', activeTravelPlan.id);
-        if (positionError) { setTravelPlansError(positionError.message); return; }
-      }
-      for (let index = 0; index < ordered.length; index++) {
-        const { error: positionError } = await supabase.from('travel_plan_activities').update({ position: index }).eq('id', ordered[index].id).eq('plan_id', activeTravelPlan.id);
-        if (positionError) { setTravelPlansError(positionError.message); return; }
-      }
-      const positions = new Map(ordered.map((item) => [item.id,item.position]));
-      setTravelPlanItems(updatedItems.map((item) => positions.has(item.id) ? {...item,position:positions.get(item.id)!} : item));
-    } else setTravelPlanItems(updatedItems);
-    setTravelPlansError('');
-    setTimePicker(null);
-    setDayTimePickerItemId(null);
+  async function moveTravelPlanItem(key:string,offset:number){
+    const current=mixedItinerary.find(row=>itineraryKey(row)===key);
+    if(!current?.planned_date)return;
+    const day=current.planned_date,ordered=orderedDayRows(mixedItinerary,day),moved=movedDayRows(ordered,key,offset);
+    if(!moved)return;
+    await withItineraryWrite(async(client,planId,scope)=>{
+      await persistTravelDay(client,planId,scope,mixedItinerary,day,moved);
+      await publishItineraryRows(client,planId,scope);
+    });
   }
 
-  function getTravelPlanDeletionBlockMessage(items = travelPlanItems) {
-    if (items.length === 0) return null;
+  async function saveTravelPlanActivityTime(itemId:string){
+    if(!timePicker||timePicker.itemId!==itemId)return;
+    const hour24=(timePicker.hour%12)+(timePicker.period==='PM'?12:0);
+    const normalized=`${String(hour24).padStart(2,'0')}:${String(timePicker.minute).padStart(2,'0')}:00`;
+    await updateTravelPlanExperienceSchedule(itemId,{planned_time:normalized});
+  }
+
+  function getTravelPlanDeletionBlockMessage(items:Pick<PlanExperience,'area_id'>[]=travelPlanItems,logistics:Pick<PlanLogistics,'area_id'>[]=travelPlanLogistics) {
+    if (items.length === 0 && logistics.length===0) return null;
     const counts = new Map<string, number>();
-    items.forEach((item) => {
+    [...items,...logistics].forEach((item) => {
       const key = item.area_id || 'unassigned';
       counts.set(key, (counts.get(key) || 0) + 1);
     });
     const details = Array.from(counts.entries()).map(([areaId, count]) => {
       const area = travelPlanAreas.find((entry) => entry.id === areaId);
-      return `• ${area?.name || (areaId === 'unassigned' ? 'Unassigned experiences' : 'Neighbourhood')}: ${count} ${count === 1 ? 'idea' : 'ideas'}`;
+      return `• ${area?.name || (areaId === 'unassigned' ? 'No neighbourhood' : 'Neighbourhood')}: ${count} ${count === 1 ? 'entry' : 'entries'}`;
     });
-    return `This Travel Plan still contains ideas. Remove all planned ideas from their neighbourhoods before deleting the trip.\\n\\n${details.join('\\n')}`;
+    return `This Travel Plan still contains itinerary entries. Remove all experiences and practical entries before deleting the trip.\\n\\n${details.join('\\n')}`;
   }
 
   async function deleteTravelPlan() {
-    if (!supabase || !activeTravelPlan || !session?.user || activeTravelPlan.owner_id !== session.user.id || deletingTravelPlan || travelPlanDetailLoading) return;
+    if (!supabase || !activeTravelPlan || !session?.user || activeTravelPlan.owner_id !== session.user.id || deletingTravelPlan || travelPlanDetailLoading || !travelPlanDetailReady || travelItineraryBusy) return;
     setDeletingTravelPlan(true);
     setTravelPlansError('');
     try {
-      const { data: remainingItems, error: itemsError } = await supabase.from('travel_plan_activities').select('id, area_id').eq('plan_id', activeTravelPlan.id);
-      if (itemsError) throw itemsError;
-      const blockMessage = getTravelPlanDeletionBlockMessage((remainingItems || []).map((item) => ({...item, activity_id:'', planned_date:null, planned_time:null, position:0})));
+      const [remainingItems,remainingLogistics]=await Promise.all([
+        supabase.from('travel_plan_activities').select('id, area_id').eq('plan_id',activeTravelPlan.id),
+        supabase.from('travel_plan_logistics').select('id, area_id').eq('plan_id',activeTravelPlan.id),
+      ]);
+      if(remainingItems.error)throw remainingItems.error;if(remainingLogistics.error)throw remainingLogistics.error;
+      const blockMessage=getTravelPlanDeletionBlockMessage(remainingItems.data||[],remainingLogistics.data||[]);
       if (blockMessage) {
         if (Platform.OS === 'web') {
           if (typeof window !== 'undefined') window.alert(blockMessage);
@@ -5700,12 +5869,13 @@ export default function App() {
         }
         return;
       }
-      const { error } = await supabase.from('travel_plans').delete().eq('id', activeTravelPlan.id).eq('owner_id', session.user.id);
-      if (error) throw error;
+      const { data:deletedPlan,error } = await supabase.from('travel_plans').delete().eq('id', activeTravelPlan.id).eq('owner_id', session.user.id).select('id').maybeSingle();
+      if (error) throw error;if(!deletedPlan)throw new Error('This Travel Plan was not removed. Refresh the itinerary and check your access.');
+      if(travelPlanScopeRef.current!==travelPlanScopeKey)return;
       setTravelPlans((plans) => plans.filter((plan) => plan.id !== activeTravelPlan.id));
       setActiveTravelPlan(null);
       setTravelPlanAreas([]);
-      setTravelPlanItems([]);
+      setTravelPlanItems([]);setTravelPlanLogistics([]);setLogisticsEditor(null);
       setCollapsedTravelPlanAreas([]);
       setCollapsedTravelPlanDays([]);
       setEditingAreaId(null);
@@ -5721,7 +5891,7 @@ export default function App() {
   }
 
   function confirmDeleteTravelPlan() {
-    if (!activeTravelPlan || !session?.user || activeTravelPlan.owner_id !== session.user.id || deletingTravelPlan || travelPlanDetailLoading) return;
+    if (!activeTravelPlan || !session?.user || activeTravelPlan.owner_id !== session.user.id || deletingTravelPlan || travelPlanDetailLoading || !travelPlanDetailReady || travelItineraryBusy) return;
     const blockMessage = getTravelPlanDeletionBlockMessage();
     if (blockMessage) {
       if (Platform.OS === 'web') {
@@ -5742,12 +5912,13 @@ export default function App() {
     ]);
   }
 
-  async function removeTravelPlanItem(itemId: string) {
-    if (!supabase || !activeTravelPlan || activeTravelPlan.owner_id !== session?.user?.id) return;
-    const { error } = await supabase.from('travel_plan_activities').delete().eq('id', itemId).eq('plan_id', activeTravelPlan.id);
-    if (error) { setTravelPlansError(error.message); return; }
-    setTravelPlanItems((items) => items.filter((item) => item.id !== itemId));
-    if (openDatePickerItemId === itemId) setOpenDatePickerItemId(null);
+  async function removeTravelPlanItem(itemId:string){
+    if(activeTravelPlan?.owner_id!==currentUserId)return;
+    await withItineraryWrite(async(client,planId,scope)=>{
+      const {data,error}=await client.from('travel_plan_activities').delete().eq('id',itemId).eq('plan_id',planId).select('id').maybeSingle();
+      if(error)throw error;if(!data)throw new Error('This experience could not be removed.');
+      if(travelPlanScopeRef.current===scope){setTravelPlanItems(items=>items.filter(item=>item.id!==itemId));if(openDatePickerItemId===itemId)setOpenDatePickerItemId(null);}
+    });
   }
 
   function confirmRemoveTravelPlanItem(itemId: string, title: string) {
@@ -5830,7 +6001,7 @@ export default function App() {
         .limit(1)
         .single();
       if (readBackError) throw readBackError;
-      setTravelPlans((current) => [data as TravelPlan, ...current]);
+      setTravelPlans((current) => [data as TravelPlan, ...current]);setTravelPlanListOwner(session.user.id);
       setActiveTravelPlan(data as TravelPlan);
       setShowManageTravelGroup(true);
       setTravelPlanAreas([]); setTravelPlanItems([]);
@@ -8254,7 +8425,8 @@ export default function App() {
                   <Text style={s.travelPlanCardEyebrow}>YOUR TRIP, YOUR WAY</Text>
                   <Text style={s.travelPlanDetailTitle}>{activeTravelPlan.name}</Text>
                   <Text style={s.travelPlanCardDestination}>⌖  {activeTravelPlan.destination_name}{activeTravelPlan.destination_country ? ', ' + activeTravelPlan.destination_country : ''}</Text>
-                  <Text style={s.travelPlanDetailSub}>{travelPlanAreas.length} neighbourhoods · {travelPlanItems.length} experiences</Text>
+                  {travelPlanDetailReady&&<Text style={s.travelPlanDetailSub}>{travelPlanAreas.length} neighbourhoods · {travelPlanItems.length} experiences · {travelPlanLogistics.length} practical entries</Text>}
+                  <TouchableOpacity accessibilityRole="button" disabled={travelPlanDetailLoading||travelItineraryBusy} onPress={()=>{setTravelPlansError('');setLogisticsEditor(null);setTravelPlanDetailRevision(value=>value+1);}} style={{alignSelf:'flex-start',marginTop:12,paddingVertical:9,paddingHorizontal:12,borderRadius:9,backgroundColor:'#E8F0EF'}}><Text style={s.travelPlanBackText}>↻ Refresh itinerary</Text></TouchableOpacity>
                   {activeTravelPlan.owner_id === session?.user?.id && <TouchableOpacity onPress={() => { setShowManageTravelGroup((value) => !value); setTravelPlanInviteMessage(''); }} style={{alignSelf:'flex-start',marginTop:14,paddingVertical:9,paddingHorizontal:12,backgroundColor:'#E8F0EF',borderRadius:9}}><Text style={{fontSize:11,color:'#174B65',fontWeight:'900'}}>{showManageTravelGroup ? 'Close travel group' : '＋ Manage Travel Group'}</Text></TouchableOpacity>}
                   {showManageTravelGroup && activeTravelPlan.owner_id === session?.user?.id && <View style={{marginTop:12,padding:13,backgroundColor:'#FFFFFF',borderRadius:13,borderWidth:1,borderColor:'#E8E1D6'}}>
                     <Text style={{fontSize:13,fontWeight:'900',color:'#263238'}}>Invite an explorer</Text><Text style={s.sub}>Enter their Scratch the City username. They’ll receive an invitation in their Travel Plans. For now, invitations are available to explorers with a public profile.</Text>
@@ -8262,13 +8434,20 @@ export default function App() {
                     <TouchableOpacity style={[s.profileSaveButton,{alignSelf:'flex-start'},sendingPlanInvitation&&s.disabled]} onPress={sendTravelPlanInvitation} disabled={sendingPlanInvitation||!travelPlanInviteUsername.trim()}><Text style={s.profileSaveText}>{sendingPlanInvitation?'Sending…':'Send invitation'}</Text></TouchableOpacity>
                     {!!travelPlanInviteMessage && <Text style={travelPlanInviteMessage.startsWith('Invitation sent')?s.profileMessage:s.catalogueError}>{travelPlanInviteMessage}</Text>}
                   </View>}
-                  {activeTravelPlan.owner_id === session?.user?.id && <TouchableOpacity disabled={deletingTravelPlan} onPress={confirmDeleteTravelPlan} style={{alignSelf:'flex-start',marginTop:16,paddingVertical:9,paddingHorizontal:12,borderWidth:1,borderColor:'#D9B8AA',borderRadius:9,opacity:deletingTravelPlan?0.55:1}}>
+                  {activeTravelPlan.owner_id === session?.user?.id && <TouchableOpacity disabled={deletingTravelPlan||!travelPlanDetailReady||travelItineraryBusy} onPress={confirmDeleteTravelPlan} style={{alignSelf:'flex-start',marginTop:16,paddingVertical:9,paddingHorizontal:12,borderWidth:1,borderColor:'#D9B8AA',borderRadius:9,opacity:deletingTravelPlan?0.55:1}}>
                     <Text style={{fontSize:11,color:'#A45F48',fontWeight:'900'}}>{deletingTravelPlan ? 'Deleting…' : 'Delete Travel Plan'}</Text>
                   </TouchableOpacity>}
                 </View>
-                {travelPlanDetailLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Opening your plan…</Text></View> : <>
+                {!!travelPlansError&&<View style={s.catalogueStatus}><Text accessibilityRole="alert" style={s.catalogueError}>{travelPlansError}</Text></View>}
+                {travelPlanDetailError?<View style={s.catalogueStatus}><Text accessibilityRole="alert" style={s.catalogueError}>{travelPlanDetailError}</Text><TouchableOpacity onPress={()=>setTravelPlanDetailRevision(value=>value+1)}><Text style={s.seeAll}>Try again</Text></TouchableOpacity></View>:travelPlanDetailLoading||!travelPlanDetailReady ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Opening your plan…</Text></View> : <>
+                  <View style={s.travelPlanForm}>
+                    <Text style={s.travelPlanSectionTitle}>Trip essentials</Text>
+                    <Text style={s.sub}>Keep stays, transport, reservations and notes together. Only accepted travel group members can see these practical entries.</Text>
+                    {renderAddLogistics('essentials')}
+                    {travelPlanLogistics.length===0?<Text style={s.sub}>No practical entries yet.</Text>:[...travelPlanLogistics].sort((a,b)=>(a.planned_date||'9999-12-31').localeCompare(b.planned_date||'9999-12-31')||(a.planned_time||'24:00:00').localeCompare(b.planned_time||'24:00:00')||a.position-b.position).map(entry=>renderLogisticsEntry(entry,'essentials'))}
+                  </View>
                   <Text style={s.travelPlanSectionTitle}>Your neighbourhoods</Text>
-                  <Text style={s.sub}>Group experiences by the areas you want to explore. You can add ideas from My Ideas to each one.</Text>
+                  <Text style={s.sub}>Group experiences and practical details by the areas you want to explore. Add experiences from My Ideas or create a practical entry.</Text>
                   {travelPlanAreas.map((area) => {
                     const areaCardContent = <>
                     <View style={s.travelPlanAreaHeader}>
@@ -8276,7 +8455,7 @@ export default function App() {
                         {editingAreaId === area.id ? <TextInput autoFocus style={[s.input,{marginBottom:7}]} value={editingAreaName} onChangeText={setEditingAreaName} placeholder="Neighbourhood name" /> : <TouchableOpacity onPress={() => setCollapsedTravelPlanAreas((current) => current.includes(area.id) ? current.filter((id) => id !== area.id) : [...current, area.id])} style={{alignSelf:'flex-start'}}>
                           <Text style={s.travelPlanAreaName}>{area.name}  {collapsedTravelPlanAreas.includes(area.id) ? '＋' : '−'}</Text>
                         </TouchableOpacity>}
-                        <Text style={s.travelPlanAreaCount}>{travelPlanItems.filter((item) => item.area_id === area.id).length} experiences · {collapsedTravelPlanAreas.includes(area.id) ? 'Tap to expand' : 'Tap name to collapse'}</Text>
+                        <Text style={s.travelPlanAreaCount}>{travelPlanItems.filter((item) => item.area_id === area.id).length} experiences · {travelPlanLogistics.filter(item=>item.area_id===area.id).length} practical · {collapsedTravelPlanAreas.includes(area.id) ? 'Tap to expand' : 'Tap name to collapse'}</Text>
                       </View>
                       {editingAreaId === area.id ? <View style={{alignItems:'flex-end',gap:7}}>
                         <TouchableOpacity disabled={!editingAreaName.trim() || savingAreaName} onPress={() => void saveTravelPlanAreaName(area.id)}><Text style={{fontSize:10,color:'#39758A',fontWeight:'900'}}>{savingAreaName ? 'Saving…' : 'Save'}</Text></TouchableOpacity>
@@ -8311,7 +8490,7 @@ export default function App() {
                           }} style={{paddingVertical:9,paddingHorizontal:12,backgroundColor:item.planned_time?'#E7F0EF':'#F7F5ED',borderRadius:9,borderWidth:1,borderColor:'#E8E1D6'}}>
                             <Text style={{fontSize:11,color:'#39758A',fontWeight:'800'}}>{item.planned_time ? (() => { const [h,m]=item.planned_time!.slice(0,5).split(':').map(Number); return `${h%12||12}:${String(m).padStart(2,'0')} ${h>=12?'PM':'AM'}`; })() : '＋ Add time'}</Text>
                           </TouchableOpacity>
-                          {item.planned_time && <TouchableOpacity onPress={() => {void supabase?.from('travel_plan_activities').update({planned_time:null}).eq('id',item.id).eq('plan_id',activeTravelPlan.id).then(({error})=>{if(error)setTravelPlansError(error.message);else setTravelPlanItems((items)=>items.map((entry)=>entry.id===item.id?{...entry,planned_time:null}:entry));});}}><Text style={{fontSize:10,color:'#A45F48',fontWeight:'800'}}>Clear time</Text></TouchableOpacity>}
+                          {item.planned_time && <TouchableOpacity disabled={travelItineraryBusy} onPress={()=>void updateTravelPlanExperienceSchedule(item.id,{planned_time:null})}><Text style={{fontSize:10,color:'#A45F48',fontWeight:'800'}}>Clear time</Text></TouchableOpacity>}
                         </View>
                         {timePicker?.itemId === item.id && dayTimePickerItemId !== item.id && <View style={{marginTop:10,padding:12,backgroundColor:'#F7F5ED',borderRadius:13,borderWidth:1,borderColor:'#E8E1D6'}}>
                           <Text style={{fontSize:11,fontWeight:'900',color:'#263238',marginBottom:8}}>Choose a time</Text>
@@ -8387,7 +8566,7 @@ export default function App() {
                           </View>
                           <View style={{flexDirection:'row',justifyContent:'flex-end',gap:8,marginTop:10}}>
                             <TouchableOpacity onPress={()=>{setTimePicker(null);setDayTimePickerItemId(null);}} style={{padding:9}}><Text style={{fontSize:11,color:'#78817E',fontWeight:'800'}}>Cancel</Text></TouchableOpacity>
-                            <TouchableOpacity onPress={()=>saveTravelPlanActivityTime(item.id)} style={{paddingVertical:9,paddingHorizontal:14,backgroundColor:'#174B65',borderRadius:9}}><Text style={{fontSize:11,color:'#FFFFFF',fontWeight:'900'}}>Save time</Text></TouchableOpacity>
+                            <TouchableOpacity disabled={travelItineraryBusy} onPress={()=>saveTravelPlanActivityTime(item.id)} style={{paddingVertical:9,paddingHorizontal:14,backgroundColor:'#174B65',borderRadius:9}}><Text style={{fontSize:11,color:'#FFFFFF',fontWeight:'900'}}>Save time</Text></TouchableOpacity>
                           </View>
                         </View>}
                         <TouchableOpacity
@@ -8415,20 +8594,22 @@ export default function App() {
                               const dateValue = [calendarMonth.getFullYear(),String(calendarMonth.getMonth()+1).padStart(2,'0'),String(day).padStart(2,'0')].join('-');
                               const selected = item.planned_date === dateValue;
                               const today = new Date().toISOString().slice(0,10) === dateValue;
-                              return <TouchableOpacity key={dateValue} onPress={() => updateTravelPlanActivityDate(item.id,dateValue)} style={{width:'14.2857%',height:38,alignItems:'center',justifyContent:'center',borderRadius:19,backgroundColor:selected ? '#174B65' : today ? '#E8D8C6' : 'transparent'}}>
+                              return <TouchableOpacity key={dateValue} disabled={travelItineraryBusy} onPress={() => updateTravelPlanActivityDate(item.id,dateValue)} style={{width:'14.2857%',height:38,alignItems:'center',justifyContent:'center',borderRadius:19,backgroundColor:selected ? '#174B65' : today ? '#E8D8C6' : 'transparent'}}>
                                 <Text style={{fontSize:11,fontWeight:selected || today ? '900' : '600',color:selected ? '#FFF' : '#263238'}}>{day}</Text>
                               </TouchableOpacity>;
                             })}
                           </View>
                           <View style={{flexDirection:'row',justifyContent:'space-between',alignItems:'center',marginTop:8,borderTopWidth:1,borderTopColor:'#E8E1D6',paddingTop:8}}>
-                            <TouchableOpacity onPress={() => updateTravelPlanActivityDate(item.id,null)}><Text style={{fontSize:10,color:'#A45F48',fontWeight:'800'}}>Clear date</Text></TouchableOpacity>
+                            <TouchableOpacity disabled={travelItineraryBusy} onPress={() => updateTravelPlanActivityDate(item.id,null)}><Text style={{fontSize:10,color:'#A45F48',fontWeight:'800'}}>Clear date</Text></TouchableOpacity>
                             <TouchableOpacity onPress={() => setOpenDatePickerItemId(null)}><Text style={{fontSize:10,color:'#39758A',fontWeight:'800'}}>Close calendar</Text></TouchableOpacity>
                           </View>
                         </View>}
                       </View> : null;
                     })}
+                    {travelPlanLogistics.filter(item=>item.area_id===area.id).map(entry=>renderLogisticsEntry(entry,'area:'+area.id))}
+                    {renderAddLogistics('area:'+area.id,area.id)}
                     <TouchableOpacity style={s.travelPlanAddIdeaLink} onPress={() => setShowPlanIdeas(true)}><Text style={s.travelPlanAddIdeaText}>＋ Add an idea to {area.name}</Text></TouchableOpacity>
-                    {showPlanIdeas && savedActivities.filter((activity) => activity.publicationStatus==='published'&&!travelPlanItems.some((item) => item.activity_id === activity.id)).map((activity) => <TouchableOpacity key={activity.id} style={s.travelPlanPickerItem} disabled={addingPlanActivity === activity.id} onPress={() => addActivityToPlan(activity, area.id)}><View style={{flex:1}}><Text style={s.travelPlanLinkedTitle}>{activity.title}</Text><Text style={s.sub}>{activity.cityName} · {activity.country}</Text></View><Text style={s.travelPlanPickerAction}>{addingPlanActivity === activity.id ? 'Adding…' : 'Add ＋'}</Text></TouchableOpacity>)}
+                    {showPlanIdeas && savedActivities.filter((activity) => activity.publicationStatus==='published'&&!travelPlanItems.some((item) => item.activity_id === activity.id)).map((activity) => <TouchableOpacity key={activity.id} style={s.travelPlanPickerItem} disabled={travelItineraryBusy||addingPlanActivity === activity.id} onPress={() => addActivityToPlan(activity, area.id)}><View style={{flex:1}}><Text style={s.travelPlanLinkedTitle}>{activity.title}</Text><Text style={s.sub}>{activity.cityName} · {activity.country}</Text></View><Text style={s.travelPlanPickerAction}>{addingPlanActivity === activity.id ? 'Adding…' : 'Add ＋'}</Text></TouchableOpacity>)}
                     </>}
                     </>;
                     if (Platform.OS === 'web') {
@@ -8443,37 +8624,27 @@ export default function App() {
                   })}
                   <View style={s.travelPlanForm}>
                      <Text style={s.travelPlanSectionTitle}>Plan by day</Text>
-                     <Text style={s.sub}>Drag experiences to change their order. Timed experiences arrange themselves chronologically; untimed ideas stay in your chosen positions.</Text>
-                     {[...new Set(travelPlanItems.map((item) => item.planned_date).filter((date): date is string => Boolean(date)))].sort().map((date) => <View key={date} style={{marginTop:12}}>
+                     <Text style={s.sub}>Drag or use the arrows to arrange entries. Timed entries stay in chronological order; untimed items can sit between them.</Text>
+                     {itineraryDays.map((date) => <View key={date} style={{marginTop:12}}>
                        <TouchableOpacity onPress={() => setCollapsedTravelPlanDays((current) => current.includes(date) ? current.filter((day) => day !== date) : [...current, date])} style={{alignSelf:'flex-start',paddingVertical:5}}>
                          <Text style={s.travelPlanAreaName}>{new Date(date + 'T12:00:00').toLocaleDateString(undefined,{month:'long',day:'numeric',year:'numeric'})}  {collapsedTravelPlanDays.includes(date) ? '＋' : '−'}</Text>
-                         <Text style={s.travelPlanAreaCount}>{travelPlanItems.filter((item) => item.planned_date === date).length} experiences · {collapsedTravelPlanDays.includes(date) ? 'Tap to expand' : 'Tap date to collapse'}</Text>
+                         <Text style={s.travelPlanAreaCount}>{orderedDayRows(mixedItinerary,date).length} entries · {collapsedTravelPlanDays.includes(date) ? 'Tap to expand' : 'Tap date to collapse'}</Text>
                        </TouchableOpacity>
-                       {!collapsedTravelPlanDays.includes(date) && travelPlanItems.filter((item) => item.planned_date === date).sort((a, b) => a.position - b.position).map((item) => {
+                       {!collapsedTravelPlanDays.includes(date) && orderedDayRows(mixedItinerary,date).map((row,_index,ordered) => {
+                         const anchor='day:'+date;
+                         if(row.kind==='logistics')return renderDayDragRow(row,ordered,renderLogisticsBody(row,anchor,true),renderLogisticsEditor(anchor,row.id));
+                         const item=row;
                          const activity = savedActivities.find((saved) => saved.id === item.activity_id) || allActivities.find((catalogueItem) => catalogueItem.id === item.activity_id);
-                         if (!activity) return null;
                          const area = travelPlanAreas.find((entry) => entry.id === item.area_id);
-                         const dragResponder = PanResponder.create({
-                           onStartShouldSetPanResponder: () => false,
-                           onPanResponderGrant: () => setDraggingTravelPlanItemId(item.id),
-                           onPanResponderTerminate: () => setDraggingTravelPlanItemId(null),
-                           onMoveShouldSetPanResponderCapture: (_event, gesture) => Math.abs(gesture.dy) > 6 && Math.abs(gesture.dy) > Math.abs(gesture.dx),
-                           onPanResponderMove: () => setDraggingTravelPlanItemId(item.id),
-                           onPanResponderRelease: (_event, gesture) => {
-                             const offset = Math.round(gesture.dy / 76);
-                             setDraggingTravelPlanItemId(null);
-                             if (offset !== 0) void moveTravelPlanItem(item.id, offset);
-                           }
-                         });
-                         const rowContent = <View style={[s.travelPlanLinkedItem,{flexDirection:'row',alignItems:'center',gap:10,opacity:draggingTravelPlanItemId===item.id?0.55:1,backgroundColor:draggingTravelPlanItemId===item.id?'#E7F0EF':'transparent'}]}>
+                         const rowContent = <View style={[s.travelPlanLinkedItem,{flexDirection:'row',alignItems:'center',gap:10,backgroundColor:draggingTravelPlanItemId===itineraryKey(row)?'#E7F0EF':'transparent'}]}>
                            <Text style={{fontSize:21,color:'#8A9996',paddingHorizontal:3}}>⠿</Text>
                            <View style={{flex:1}}>
-                             <Text style={s.travelPlanLinkedTitle}>{activity.title}</Text>
-                             <Text style={s.sub}>{area?.name || 'No neighbourhood assigned'} · {activity.cityName}{activity.publicationStatus==='archived'?' · Archived':''}</Text>
-                             {renderPublicRatingSummary(activity)}
+                             <Text style={s.travelPlanLinkedTitle}>{activity?.title||'Unavailable catalogue experience'}</Text>
+                             <Text style={s.sub}>{area?.name || 'No neighbourhood assigned'} · {activity?.cityName||'Catalogue item unavailable'}{activity?.publicationStatus==='archived'?' · Archived':''}</Text>
+                             {activity&&renderPublicRatingSummary(activity)}
                              {item.planned_time && <Text style={{fontSize:11,color:'#39758A',fontWeight:'800',marginTop:3}}>{(() => { const [h,m]=item.planned_time!.slice(0,5).split(':').map(Number); return `${h%12||12}:${String(m).padStart(2,'0')} ${h>=12?'PM':'AM'}`; })()}</Text>}
                            </View>
-                           {activeTravelPlan.owner_id === session?.user?.id && <TouchableOpacity onPress={() => confirmRemoveTravelPlanItem(item.id, activity.title)} style={{padding:8}}><Text style={{fontSize:10,color:'#A45F48',fontWeight:'900'}}>Remove</Text></TouchableOpacity>}
+                           {activeTravelPlan.owner_id === session?.user?.id && <TouchableOpacity onPress={() => confirmRemoveTravelPlanItem(item.id, activity?.title||'Unavailable catalogue experience')} style={{padding:8}}><Text style={{fontSize:10,color:'#A45F48',fontWeight:'900'}}>Remove</Text></TouchableOpacity>}
                          </View>;
                          const dayTimeEditor = <View style={{paddingLeft:34,paddingTop:7,paddingBottom:9}}>
                            <View style={{flexDirection:'row',alignItems:'center',gap:8,flexWrap:'wrap'}}>
@@ -8485,7 +8656,7 @@ export default function App() {
                              }} style={{paddingVertical:7,paddingHorizontal:10,backgroundColor:item.planned_time?'#E7F0EF':'#F7F5ED',borderRadius:9,borderWidth:1,borderColor:'#E8E1D6'}}>
                                <Text style={{fontSize:10,color:'#39758A',fontWeight:'800'}}>{item.planned_time ? 'Edit time' : '＋ Add time'}</Text>
                              </TouchableOpacity>
-                             {item.planned_time && <TouchableOpacity onPress={() => {void supabase?.from('travel_plan_activities').update({planned_time:null}).eq('id',item.id).eq('plan_id',activeTravelPlan.id).then(({error})=>{if(error)setTravelPlansError(error.message);else setTravelPlanItems((items)=>items.map((entry)=>entry.id===item.id?{...entry,planned_time:null}:entry));});}}><Text style={{fontSize:10,color:'#A45F48',fontWeight:'800'}}>Clear time</Text></TouchableOpacity>}
+                             {item.planned_time && <TouchableOpacity disabled={travelItineraryBusy} onPress={()=>void updateTravelPlanExperienceSchedule(item.id,{planned_time:null})}><Text style={{fontSize:10,color:'#A45F48',fontWeight:'800'}}>Clear time</Text></TouchableOpacity>}
                            </View>
                                                    {timePicker?.itemId === item.id && dayTimePickerItemId === item.id && <View style={{marginTop:10,padding:12,backgroundColor:'#F7F5ED',borderRadius:13,borderWidth:1,borderColor:'#E8E1D6'}}>
                           <Text style={{fontSize:11,fontWeight:'900',color:'#263238',marginBottom:8}}>Choose a time</Text>
@@ -8561,22 +8732,15 @@ export default function App() {
                           </View>
                           <View style={{flexDirection:'row',justifyContent:'flex-end',gap:8,marginTop:10}}>
                             <TouchableOpacity onPress={()=>{setTimePicker(null);setDayTimePickerItemId(null);}} style={{padding:9}}><Text style={{fontSize:11,color:'#78817E',fontWeight:'800'}}>Cancel</Text></TouchableOpacity>
-                            <TouchableOpacity onPress={()=>saveTravelPlanActivityTime(item.id)} style={{paddingVertical:9,paddingHorizontal:14,backgroundColor:'#174B65',borderRadius:9}}><Text style={{fontSize:11,color:'#FFFFFF',fontWeight:'900'}}>Save time</Text></TouchableOpacity>
+                            <TouchableOpacity disabled={travelItineraryBusy} onPress={()=>saveTravelPlanActivityTime(item.id)} style={{paddingVertical:9,paddingHorizontal:14,backgroundColor:'#174B65',borderRadius:9}}><Text style={{fontSize:11,color:'#FFFFFF',fontWeight:'900'}}>Save time</Text></TouchableOpacity>
                           </View>
                         </View>}
                          </View>;
-                         if (Platform.OS === 'web') {
-                           return activity ? React.createElement('div' as any, {
-                             key:item.id, draggable:false, title:'Click and drag to reorder',
-                             onMouseDown:(event:any)=>{if(event.target?.closest?.('button,input,textarea,[role="button"],[data-no-day-drag]'))return;event.preventDefault();draggedTravelPlanItemId.current=item.id;setDraggingTravelPlanItemId(item.id);},
-                             onMouseUp:(event:any)=>{event.preventDefault();const sourceId=draggedTravelPlanItemId.current;draggedTravelPlanItemId.current=null;setDraggingTravelPlanItemId(null);if(sourceId&&sourceId!==item.id){const dayItems=travelPlanItems.filter((entry)=>entry.planned_date===date).sort((a,b)=>a.position-b.position);const from=dayItems.findIndex((entry)=>entry.id===sourceId);const to=dayItems.findIndex((entry)=>entry.id===item.id);if(from>=0&&to>=0)void moveTravelPlanItem(sourceId,to-from);}},
-                             style:{cursor:draggingTravelPlanItemId===item.id?'grabbing':'grab',userSelect:'none'}
-                           },<>{rowContent}{React.createElement('div' as any, {'data-no-day-drag':true}, dayTimeEditor)}</>) : null;
-                         }
-                         return activity ? <View key={item.id}><View {...dragResponder.panHandlers}>{rowContent}</View>{dayTimeEditor}</View> : null;
+                         return renderDayDragRow(row,ordered,rowContent,dayTimeEditor);
                        })}
+                       {!collapsedTravelPlanDays.includes(date)&&renderAddLogistics('day:'+date,null,date)}
                      </View>)}
-                     {travelPlanItems.every((item) => !item.planned_date) && <Text style={s.sub}>No days planned yet. Assign dates to experiences in your neighbourhoods to build your itinerary.</Text>}
+                     {itineraryDays.length===0&&<Text style={s.sub}>No days planned yet. Assign a date to an experience or itinerary entry to build your itinerary.</Text>}
                    </View>
                   <View style={s.travelPlanForm}>
 <Text style={s.travelPlanSectionTitle}>Add a neighbourhood</Text>
@@ -8585,10 +8749,10 @@ export default function App() {
                   </View>
                   {savedActivities.length === 0 && <Text style={s.sub}>Save some experiences to My Ideas first, then you can add them to this plan.</Text>}
                 </>}
-              </View> : <>{travelPlansLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading your travel plans…</Text></View> : travelPlansError ? <Text style={s.catalogueError}>{travelPlansError}</Text> : travelPlans.length === 0 ? <View style={s.empty}>
+              </View> : <>{(travelPlansLoading||travelPlanListOwner!==currentUserId&&!travelPlansError) ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading your travel plans…</Text></View> : travelPlansError ? <Text style={s.catalogueError}>{travelPlansError}</Text> : travelPlans.length === 0 ? <View style={s.empty}>
                 <Text style={{fontSize:52, marginBottom:16}}>🧭</Text><Text style={s.emptyText}>Your next great trip starts here. Create a plan and start gathering the experiences you want to share.</Text>
                 {!showCreatePlan && <TouchableOpacity style={s.cta} onPress={() => setShowCreatePlan(true)}><Text style={s.ctaText}>Create your first plan →</Text></TouchableOpacity>}
-              </View> : travelPlans.map((plan) => <TouchableOpacity key={plan.id} style={s.travelPlanCard} onPress={() => { setActiveTravelPlan(plan); setTravelPlansError(''); }}>
+              </View> : travelPlans.map((plan) => <TouchableOpacity key={plan.id} style={s.travelPlanCard} onPress={() => { setActiveTravelPlan(plan);setShowManageTravelGroup(false);setTravelPlansError(''); }}>
                 <View style={s.travelPlanCardTop}><Text style={s.travelPlanCardEyebrow}>{plan.owner_id === session?.user?.id ? 'YOUR TRAVEL PLAN' : 'SHARED WITH YOU'}</Text><Text style={s.travelPlanCardIcon}>✈</Text></View>
                 <Text style={s.travelPlanCardTitle}>{plan.name}</Text><Text style={s.travelPlanCardDestination}>⌖  {plan.destination_name}{plan.destination_country ? ', ' + plan.destination_country : ''}</Text>
                 <Text style={s.travelPlanCardHint}>A place for your ideas, neighbourhoods and next adventures.</Text><View style={s.travelPlanCardFooter}><Text style={s.travelPlanCardStatus}>{plan.owner_id === session?.user?.id ? 'PERSONAL PLAN · READY TO ORGANISE' : 'SHARED PLAN · READY TO EXPLORE'}</Text></View>
@@ -8898,6 +9062,17 @@ const s = StyleSheet.create({
   travelPlanAddIdeaLink:{paddingVertical:12},travelPlanAddIdeaText:{color:'#A45F48',fontSize:11,fontWeight:'900'},
   travelPlanPickerItem:{flexDirection:'row',alignItems:'center',paddingVertical:10,paddingHorizontal:9,backgroundColor:'#F7F5ED',borderRadius:10,marginBottom:6},
   travelPlanPickerAction:{color:'#39758A',fontSize:10,fontWeight:'900'},
+  travelLogisticsBody:{padding:12,borderRadius:12,backgroundColor:'#F3F7F3',borderWidth:1,borderColor:'#DCE6DB',marginVertical:5,gap:9},
+  travelLogisticsIcon:{width:42,height:42,borderRadius:12,backgroundColor:'#E2EDE6',alignItems:'center',justifyContent:'center'},
+  travelLogisticsKind:{fontSize:10,fontWeight:'800',letterSpacing:0.7,color:'#577B6D'},
+  travelLogisticsTitle:{fontSize:14,fontWeight:'800',color:'#263238'},
+  travelLogisticsMeta:{fontSize:12,lineHeight:17,color:'#64766F'},
+  travelLogisticsReference:{borderRadius:8,padding:9,backgroundColor:'#FFFFFF',gap:3},
+  travelLogisticsNote:{fontSize:13,lineHeight:19,color:'#41554E'},
+  travelLogisticsActions:{flexDirection:'row',flexWrap:'wrap',alignItems:'center',gap:8},
+  travelLogisticsAction:{paddingVertical:8,paddingHorizontal:10,borderRadius:8,backgroundColor:'#FFF'},
+  travelLogisticsAdd:{alignSelf:'flex-start',paddingVertical:10,paddingHorizontal:12,borderRadius:9,backgroundColor:'#E8F0EF',marginVertical:5},
+  travelDayMove:{width:36,height:32,alignItems:'center',justifyContent:'center',backgroundColor:'#F7F5ED',borderWidth:1,borderColor:'#E8E1D6',borderRadius:8},
   myListSectionSwitch:{flexDirection:'row',backgroundColor:'#EDE9DF',borderRadius:15,padding:4,marginBottom:16},
   myListSectionTab:{flex:1,paddingVertical:11,paddingHorizontal:8,borderRadius:12,alignItems:'center'},
   myListSectionTabActive:{backgroundColor:'#174B65'},myListSectionTabText:{color:'#53636A',fontSize:13,fontWeight:'800'},

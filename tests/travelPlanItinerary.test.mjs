@@ -1,0 +1,27 @@
+import assert from 'node:assert/strict';
+import {emptyLogisticsDraft,logisticsPayload,normalizeItineraryTime,normalizeItineraryDate,formatItineraryTime,itineraryRows,itineraryKey,itineraryDates,orderedDayRows,dayReferences,daySnapshot,movedDayRows,nextItineraryPosition} from '../lib/travelPlanItinerary.ts';
+assert.equal(normalizeItineraryTime('12:15 AM'),'00:15:00');
+assert.equal(normalizeItineraryTime('12:15 PM'),'12:15:00');
+assert.equal(normalizeItineraryTime('2:25 pm'),'14:25:00');
+assert.equal(normalizeItineraryTime('14:25'),'14:25:00');
+assert.equal(formatItineraryTime('14:25:00'),'2:25 PM');
+for(const invalid of ['24:00','12:70','00:30 AM','13:00 PM','noon'])assert.throws(()=>normalizeItineraryTime(invalid));
+assert.equal(normalizeItineraryDate('2028-02-29'),'2028-02-29');
+for(const invalid of ['2027-02-29','2027-02-31','January','2027-13-01','2027-01-00'])assert.throws(()=>normalizeItineraryDate(invalid));
+const day='2027-06-01',area='a';
+assert.deepEqual(logisticsPayload({...emptyLogisticsDraft(area,day),title:'  Hotel  ',planned_time:'3:00 PM'},[area]),{entry_kind:'accommodation',title:'Hotel',location:null,booking_reference:null,notes:null,area_id:area,planned_date:day,planned_time:'15:00:00'});
+assert.throws(()=>logisticsPayload({...emptyLogisticsDraft('outside'),title:'Train'},[area]));
+assert.throws(()=>logisticsPayload({...emptyLogisticsDraft(),title:'  '},[]));
+assert.throws(()=>logisticsPayload({...emptyLogisticsDraft(),title:'x',entry_kind:'experience'},[]));
+const exp=(id,position,t,planned_date=day)=>({id,position,activity_id:'activity',planned_date,planned_time:t,area_id:area});
+const log=(id,position,t,planned_date=day)=>({id,position,planned_date,planned_time:t,area_id:null,entry_kind:'note',title:'Logistics',location:null,booking_reference:null,notes:null,plan_id:'p',added_by:'u',updated_at:'2027-01-02'});
+const rows=itineraryRows([exp('a',0,'15:00:00'),exp('b',2,null),exp('d',7,null,'2027-06-03')],[log('a',1,'09:00:00'),log('c',3,null),log('z',17,null,null)]);
+assert.deepEqual(itineraryDates(rows),[day,'2027-06-03']);
+const ordered=orderedDayRows(rows,day);
+assert.deepEqual(ordered.map(itineraryKey),['logistics:a','experience:a','experience:b','logistics:c']);
+assert.equal(movedDayRows(ordered,'logistics:a',1),null); // timed order cannot invert
+assert.deepEqual(movedDayRows(ordered,'logistics:c',-3).map(itineraryKey),['logistics:c','logistics:a','experience:a','experience:b']);
+assert.deepEqual(daySnapshot(rows,day),[{kind:'experience',id:'a',position:0,planned_time:'15:00:00'},{kind:'experience',id:'b',position:2,planned_time:null},{kind:'logistics',id:'a',position:1,planned_time:'09:00:00'},{kind:'logistics',id:'c',position:3,planned_time:null}]);
+assert.deepEqual(dayReferences(ordered),[{kind:'logistics',id:'a'},{kind:'experience',id:'a'},{kind:'experience',id:'b'},{kind:'logistics',id:'c'}]);
+assert.equal(nextItineraryPosition(rows),18);
+console.log('PASS: itinerary input validation, mixed chronological slots, untimed reorder, exact typed snapshots and independent row identities');
