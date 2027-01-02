@@ -10,7 +10,7 @@ const PERIODS=['AM','PM'];
 
 type WheelProps={label:string;values:string[];index:number;onIndex:(index:number)=>void};
 function WheelColumn({label,values,index,onIndex}:WheelProps){
-  const native=useRef<ScrollView|null>(null);
+  const native=useRef<React.ComponentRef<typeof ScrollView>|null>(null);
   const web=useRef<any>(null);
   const drag=useRef<{id:number;y:number;top:number;row:number|null;}|null>(null);
   const current=useRef(index);current.current=index;
