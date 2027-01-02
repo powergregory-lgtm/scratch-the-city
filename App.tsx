@@ -20,7 +20,8 @@ import { PROPOSAL_CATEGORIES, emptyProposal, proposalPayload, findProposalMatche
 import type { ProposalValues } from './lib/experienceProposals';
 import { memberSubmissionActions, visibleMemberSubmissions, approvalLabel, approvalMessage, managementLabels, managementDescriptions, managementFeedback, manageOwnSubmission } from './lib/submissionLifecycle';
 import type { SubmissionStatus, ApprovalAction, SubmissionManagementAction } from './lib/submissionLifecycle';
-import { EXPLORE_INTEREST_PAGE_SIZE, exploreSearchKey, exploreCountryOptions, exploreCityMatches, exploreInterestOptions, exploreInterestMatches } from './lib/exploreDiscovery';
+import { EXPLORE_INTEREST_PAGE_SIZE, EXPLORE_REGION_PAGE_SIZE, exploreSearchKey, exploreCountryOptions, exploreCityMatches, exploreRegionOptions, linkExploreRegions, exploreInterestOptions, exploreInterestMatches } from './lib/exploreDiscovery';
+import type { ExploreRegion } from './lib/exploreDiscovery';
 
 type Tab = 'Explore' | 'My Lists' | 'Community' | 'Profile';
 type GeographicAdminScope = {scope_type:'country'|'region'|'city';country_id:string|null;region_id:string|null;city_id:string|null};
@@ -33,7 +34,7 @@ function parseGeographicAdminAccess(value:unknown,userId:string):GeographicAdmin
 }
 type Explorer = { id: string; username: string | null; display_name: string | null; bio: string | null; avatar_path: string | null; followers: number; following: boolean; avatarUrl?: string | null };
 type AuthMode = 'signIn' | 'signUp';
-type City = { id: string; name: string; country: string; slug: string; activityCount: number };
+type City = { id: string; name: string; country: string; slug: string; activityCount: number; regionId?: string | null; regionName?: string | null };
 type CityIdentity = Omit<City, 'activityCount'>;
 type CityAction = 'save' | 'visit' | 'complete';
 type CityAchievement = {city:CityIdentity;completedAt:string;completedItemCount:number;completedActivityIds:string[]};
@@ -1554,6 +1555,8 @@ export default function App() {
   const [exploreInterestLimit,setExploreInterestLimit] = useState(EXPLORE_INTEREST_PAGE_SIZE);
   const [exploreCityQuery,setExploreCityQuery] = useState('');
   const [exploreCountry,setExploreCountry] = useState<string|null>(null);
+  const [exploreRegion,setExploreRegion] = useState<string|null>(null);
+  const [exploreRegionLimit,setExploreRegionLimit] = useState(EXPLORE_REGION_PAGE_SIZE);
   const [exploreCountryPickerOpen,setExploreCountryPickerOpen] = useState(false);
   const [exploreCountryQuery,setExploreCountryQuery] = useState('');
   const [exploreCountryLimit,setExploreCountryLimit] = useState(12);
@@ -1797,15 +1800,20 @@ export default function App() {
   const [editingWishlist, setEditingWishlist] = useState(false);
   const [savingWishlist, setSavingWishlist] = useState(false);
   const [cities, setCities] = useState<City[]>([]);
+  const [catalogueRegions,setCatalogueRegions] = useState<ExploreRegion[]>([]);
+  const [regionLoadError,setRegionLoadError] = useState('');
   const exploreCountries=useMemo(()=>exploreCountryOptions(cities),[cities]);
   const selectedExploreCountry=exploreCountries.find(country=>country.key===exploreCountry);
   const effectiveExploreCountry=selectedExploreCountry?.key??null;
-  const matchingExploreCities=useMemo(()=>exploreCityMatches(cities,exploreCityQuery,effectiveExploreCountry),[cities,exploreCityQuery,effectiveExploreCountry]);
+  const exploreRegions=useMemo(()=>regionLoadError?[]:exploreRegionOptions(cities,catalogueRegions,effectiveExploreCountry),[cities,catalogueRegions,effectiveExploreCountry,regionLoadError]);
+  const selectedExploreRegion=exploreRegions.find(region=>region.key===exploreRegion);
+  const effectiveExploreRegion=selectedExploreRegion?.key??null;
+  const matchingExploreCities=useMemo(()=>exploreCityMatches(cities,exploreCityQuery,effectiveExploreCountry,effectiveExploreRegion),[cities,exploreCityQuery,effectiveExploreCountry,effectiveExploreRegion]);
   const matchingExploreCountries=useMemo(()=>exploreCountries.filter(country=>country.key.includes(exploreSearchKey(exploreCountryQuery))),[exploreCountries,exploreCountryQuery]);
-  const resetExploreDestinations=()=>{setExploreCityQuery('');setExploreCountry(null);setExploreCountryPickerOpen(false);setExploreCountryQuery('');setExploreCountryLimit(12);};
-  const selectExploreCountry=(country:string|null)=>{setExploreCountry(country);setExploreCountryPickerOpen(false);setExploreCountryQuery('');setExploreCountryLimit(12);};
+  const resetExploreDestinations=()=>{setExploreCityQuery('');setExploreCountry(null);setExploreRegion(null);setExploreRegionLimit(EXPLORE_REGION_PAGE_SIZE);setExploreCountryPickerOpen(false);setExploreCountryQuery('');setExploreCountryLimit(12);};
+  const selectExploreCountry=(country:string|null)=>{if(country!==exploreCountry){setExploreRegion(null);setExploreRegionLimit(EXPLORE_REGION_PAGE_SIZE);}setExploreCountry(country);setExploreCountryPickerOpen(false);setExploreCountryQuery('');setExploreCountryLimit(12);};
   useEffect(()=>{
-    setExploreCityQuery('');setExploreCountry(null);setExploreCountryPickerOpen(false);setExploreCountryQuery('');setExploreCountryLimit(12);
+    setExploreCityQuery('');setExploreCountry(null);setExploreRegion(null);setExploreRegionLimit(EXPLORE_REGION_PAGE_SIZE);setExploreCountryPickerOpen(false);setExploreCountryQuery('');setExploreCountryLimit(12);
     setExploreCategory(null);setExploreInterestLimit(EXPLORE_INTEREST_PAGE_SIZE);
   },[session?.user?.id]);
   const [featuredActivities, setFeaturedActivities] = useState<Activity[]>([]);
@@ -2245,15 +2253,27 @@ export default function App() {
     async function loadCatalogue() {
       setCatalogueLoading(true);
       setCatalogueError('');
-      const [cityRows,activityRows] = await Promise.all([
-        readCataloguePages<CityIdentity>((from,to)=>supabase!.from('cities').select('id,name,country,slug').order('name').order('id').range(from,to)),
+      const [cityRows,activityRows,regionRows] = await Promise.all([
+        readCataloguePages<CityIdentity & {region_id:string|null}>((from,to)=>supabase!.from('cities').select('id,name,country,slug,region_id').order('name').order('id').range(from,to)),
         readCataloguePages<any>((from,to)=>supabase!.from('activities').select('id,title,description,category,estimated_minutes,address,website_url,city_id,created_at,publication_status,is_official_city_list').order('created_at').order('id').range(from,to)),
+        readCataloguePages<ExploreRegion>((from,to)=>supabase!.from('catalogue_regions').select('id,country,name,region_kind').order('country').order('name').order('id').range(from,to)).catch(()=>null),
       ]);
       if (!active) return;
       const counts = new Map<string, number>();
       activityRows.filter((activity)=>activity.publication_status==='published' && activity.is_official_city_list===true)
         .forEach((activity)=>counts.set(activity.city_id,(counts.get(activity.city_id)||0)+1));
-      setCities(cityRows.map((city)=>({...city,activityCount:counts.get(city.id)||0})));
+      try {
+        if(regionRows===null)throw new Error('Regions unavailable.');
+        const linkedCities=linkExploreRegions(cityRows,regionRows);
+        setCities(linkedCities.map(({region_id,...city})=>({...city,activityCount:counts.get(city.id)||0})));
+        setCatalogueRegions(regionRows);
+        setRegionLoadError('');
+      } catch {
+        // Never infer membership or classify cities as unassigned on a failed region read.
+        setCities(cityRows.map(({region_id,...city})=>({...city,regionId:region_id,regionName:null,activityCount:counts.get(city.id)||0})));
+        setCatalogueRegions([]);
+        setRegionLoadError('Could not load regions. City and country browsing remain available.');
+      }
       const cityById = new Map(cityRows.map((city)=>[city.id,city]));
       const mappedActivities:Activity[] = activityRows.map((activity)=>{
         const city=cityById.get(activity.city_id);
@@ -7310,7 +7330,7 @@ export default function App() {
             <View style={s.cityHero}>
               <Text style={s.cityHeroIcon}>{cityVisuals[selectedCity.slug]?.icon || '📍'}</Text>
               <Text style={s.cityHeroTitle}>{selectedCity.name}</Text>
-              <Text style={s.sub}>{selectedCity.country}{catalogueLoading || catalogueError ? '' : ` · ${cities.find((city) => city.id===selectedCity.id)?.activityCount ?? officialCityItems(allActivities,selectedCity.id).length} official experiences`}</Text>
+              <Text style={s.sub}>{[(cities.find(city=>city.id===selectedCity.id)??selectedCity).regionName,selectedCity.country].filter(Boolean).join(' · ')}{catalogueLoading || catalogueError ? '' : ` · ${cities.find((city) => city.id===selectedCity.id)?.activityCount ?? officialCityItems(allActivities,selectedCity.id).length} official experiences`}</Text>
               <Text style={s.cityDescription}>Find experiences worth adding to your story.</Text>
               {renderCityActions(selectedCity)}
             </View>
@@ -7443,14 +7463,14 @@ export default function App() {
               </View>
             </View>
             {renderSavedListError()}
-            <View style={s.heading}><View style={{flex:1}}><Text style={s.sectionTitle}>Where to next?</Text><Text style={s.sub}>Choose a city and discover its official checklist</Text></View>
+            <View style={s.heading}><View style={{flex:1}}><Text style={s.sectionTitle}>Where to next?</Text><Text style={s.sub}>Browse destinations and discover their official city checklists</Text></View>
               {!catalogueLoading&&!catalogueError&&<Text style={s.seeAll}>{matchingExploreCities.length===cities.length?cities.length:matchingExploreCities.length+' of '+cities.length} destinations</Text>}
             </View>
             {renderCityLoadError()}
             <View style={s.exploreDestinationFilters}>
               <View style={s.exploreDestinationFilterRow}>
                 <TextInput style={[s.input,s.exploreDestinationInput]} value={exploreCityQuery} onChangeText={setExploreCityQuery}
-                  placeholder="Search city or country" placeholderTextColor="#969991" autoCorrect={false} maxLength={160} accessibilityLabel="Search Explore destinations"/>
+                  placeholder="Search city, region or country" placeholderTextColor="#969991" autoCorrect={false} maxLength={160} accessibilityLabel="Search Explore destinations"/>
                 <TouchableOpacity accessibilityRole="button" accessibilityLabel="Filter destinations by country" accessibilityState={{expanded:exploreCountryPickerOpen}}
                   onPress={()=>{setExploreCountryPickerOpen(value=>!value);setExploreCountryQuery('');setExploreCountryLimit(12);}}
                   style={[s.exploreCountryButton,!!effectiveExploreCountry&&s.categoryChipActive]}>
@@ -7478,11 +7498,42 @@ export default function App() {
                 </TouchableOpacity>}
               </View>}
             </View>
+            {!catalogueLoading&&!catalogueError&&!!regionLoadError&&<View style={s.exploreRegionStatus}>
+              <Text style={[s.sub,{flex:1}]}>{regionLoadError}</Text>
+              <TouchableOpacity accessibilityRole="button" onPress={()=>setCatalogueRefresh(value=>value+1)} style={{paddingVertical:8,paddingHorizontal:4}}><Text style={s.seeAll}>Retry</Text></TouchableOpacity>
+            </View>}
+            {!catalogueLoading&&!catalogueError&&!regionLoadError&&!effectiveExploreCountry&&catalogueRegions.some(region=>cities.some(city=>city.country===region.country))&&<Text style={[s.sub,{marginBottom:12}]}>Choose a country to browse its regions.</Text>}
+            {!catalogueLoading&&!catalogueError&&!regionLoadError&&exploreRegions.length>0&&<View style={s.exploreRegionPanel}>
+              <View style={s.exploreRegionHeader}>
+                <View style={{flex:1}}>
+                  <Text style={s.exploreRegionHeading}>Explore {selectedExploreCountry?.label}</Text>
+                  <Text style={s.sub}>Browse by region</Text>
+                </View>
+                <TouchableOpacity accessibilityRole="button" accessibilityState={{selected:effectiveExploreRegion===null}}
+                  onPress={()=>setExploreRegion(null)} style={[s.categoryChip,effectiveExploreRegion===null&&s.categoryChipActive]}>
+                  <Text style={[s.categoryChipText,effectiveExploreRegion===null&&s.categoryChipTextActive]}>All cities</Text>
+                </TouchableOpacity>
+              </View>
+              <View style={s.exploreRegionGrid}>
+                {exploreRegions.slice(0,exploreRegionLimit).map(region=>{
+                  const selected=effectiveExploreRegion===region.key;
+                  return <TouchableOpacity key={region.key} accessibilityRole="button" accessibilityState={{selected}}
+                    onPress={()=>setExploreRegion(region.key)} activeOpacity={0.82} style={[s.exploreRegionCard,selected&&s.exploreRegionCardActive]}>
+                    {!!region.kind&&<Text style={[s.exploreRegionKind,selected&&s.exploreRegionKindActive]}>{region.kind}</Text>}
+                    <Text style={[s.exploreRegionName,selected&&s.exploreRegionNameActive]}>{region.label}</Text>
+                    <Text style={[s.exploreRegionMeta,selected&&s.exploreRegionMetaActive]}>{region.cityCount} {region.cityCount===1?'city':'cities'} · {region.officialCount} official {region.officialCount===1?'experience':'experiences'}</Text>
+                  </TouchableOpacity>;
+                })}
+              </View>
+              {exploreRegions.length>exploreRegionLimit&&<TouchableOpacity accessibilityRole="button" onPress={()=>setExploreRegionLimit(limit=>limit+EXPLORE_REGION_PAGE_SIZE)} style={{alignSelf:'flex-start',paddingVertical:8}}>
+                <Text style={s.seeAll}>Show more regions ({exploreRegions.length-exploreRegionLimit} remaining)</Text>
+              </TouchableOpacity>}
+            </View>}
             {catalogueError?<Text style={s.catalogueError}>Could not load destinations: {catalogueError}</Text>:
             !catalogueLoading&&matchingExploreCities.length===0?<View style={s.profileEmptyCard}>
-              <Text style={s.profileCopy}>{cities.length===0?'No cities have been added yet.':'No cities match these filters.'}</Text>
+              <Text style={s.profileCopy}>{cities.length===0?'No cities have been added yet.':selectedExploreRegion?.cityCount===0?'No cities have been added to '+selectedExploreRegion.label+' yet.':'No cities match these filters.'}</Text>
               {cities.length>0&&<TouchableOpacity accessibilityRole="button" onPress={resetExploreDestinations} style={{paddingVertical:10}}><Text style={s.seeAll}>Show all destinations</Text></TouchableOpacity>}
-            </View>:<ScrollView key={'destinations:'+exploreCityQuery+':'+(effectiveExploreCountry??'')} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.cityRow}>
+            </View>:<ScrollView key={'destinations:'+exploreCityQuery+':'+(effectiveExploreCountry??'')+':'+(effectiveExploreRegion??'')} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.cityRow}>
               {catalogueLoading && cities.length === 0 ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading cities…</Text></View> : matchingExploreCities.map((city) => {
                 const visual = cityVisuals[city.slug] || { icon: '📍', color: '#EEEAE3' };
                 const visited = visitedCityIds.has(city.id);
@@ -7501,7 +7552,7 @@ export default function App() {
                     </View>
                     <View style={s.cityInfo}>
                       <Text style={s.cityName} numberOfLines={1}>{city.name}</Text>
-                      <Text style={s.cityCountry} numberOfLines={1}>{city.country}</Text>
+                      <Text style={s.cityCountry} numberOfLines={2}>{city.regionName?city.regionName+' · ':''}{city.country}</Text>
                       <Text style={s.exploreCityCount}>{catalogueReady?city.activityCount+' official '+(city.activityCount===1?'experience':'experiences'):'Loading checklist…'}{extraCount>0?' · '+extraCount+' off-grid':''}</Text>
                       <View style={s.exploreCityPreview}>
                         {preview?<><Text style={s.exploreCityPreviewLabel}>ON THE LIST</Text><Text numberOfLines={2} style={s.exploreCityPreviewTitle}>{preview.title}</Text></>:
@@ -8502,6 +8553,19 @@ const s = StyleSheet.create({
   exploreDestinationInput:{flex:1,minWidth:155,marginTop:0,paddingVertical:11},
   exploreCountryButton:{maxWidth:'100%',borderRadius:13,borderWidth:1,borderColor:'#E7E0D7',backgroundColor:'#FFF',paddingHorizontal:14,paddingVertical:14},
   exploreCountryPanel:{padding:12,borderRadius:14,borderWidth:1,borderColor:'#E7E0D7',backgroundColor:'#FFFDF8',gap:10},
+  exploreRegionStatus:{flexDirection:'row',alignItems:'center',gap:10,marginBottom:12},
+  exploreRegionPanel:{borderRadius:18,backgroundColor:'#F2F5F0',borderWidth:1,borderColor:'#DFE8DF',padding:13,gap:11,marginBottom:16},
+  exploreRegionHeader:{flexDirection:'row',alignItems:'center',gap:10},
+  exploreRegionHeading:{color:'#263B35',fontWeight:'800',fontSize:16},
+  exploreRegionGrid:{flexDirection:'row',flexWrap:'wrap',gap:9},
+  exploreRegionCard:{flexBasis:150,flexGrow:1,minWidth:128,maxWidth:300,borderRadius:13,backgroundColor:'#FFFDF8',borderWidth:1,borderColor:'#DCE5DD',padding:12,justifyContent:'center',gap:4},
+  exploreRegionCardActive:{backgroundColor:'#263B35',borderColor:'#263B35'},
+  exploreRegionKind:{fontSize:10,fontWeight:'700',color:'#92614A',textTransform:'capitalize'},
+  exploreRegionKindActive:{color:'#F0B79C'},
+  exploreRegionName:{fontSize:15,fontWeight:'800',color:'#263B35'},
+  exploreRegionNameActive:{color:'#FFF9F1'},
+  exploreRegionMeta:{fontSize:11,lineHeight:16,color:'#59776D'},
+  exploreRegionMetaActive:{color:'#D8E8D9'},
   exploreInterestRow:{flexDirection:'row',flexWrap:'wrap',gap:8},
   city:{width:234,borderRadius:20,overflow:'hidden',backgroundColor:'#FFFDF8',borderWidth:1,borderColor:'#E4E8E3',shadowColor:'#174B65',shadowOffset:{width:0,height:5},shadowOpacity:0.08,shadowRadius:12,elevation:3},
   cityArtwork:{height:104,justifyContent:'center',alignItems:'center',overflow:'hidden'},

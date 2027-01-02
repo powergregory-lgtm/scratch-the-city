@@ -1,6 +1,9 @@
 // Local discovery over the existing, authorized catalogue read model.
 // Filters never change saved records, editorial lists or recommendation order.
-type Destination = {name:string;country:string;slug?:string};
+type Destination = {name:string;country:string;slug?:string;regionId?:string|null;regionName?:string|null;activityCount?:number};
+export type ExploreRegion = {id:string;country:string;name:string;region_kind:string};
+export type ExploreRegionOption = {key:string;label:string;kind:string|null;cityCount:number;officialCount:number};
+export const EXPLORE_REGION_PAGE_SIZE=8;
 type Experience = {category:string|null;publicationStatus?:'draft'|'published'|'archived'};
 export const EXPLORE_INTEREST_PAGE_SIZE=8;
 
@@ -17,11 +20,47 @@ export function exploreCountryOptions(cities:readonly Destination[]):{key:string
   return [...countries].map(([key,label])=>({key,label})).sort((a,b)=>a.label.localeCompare(b.label));
 }
 
-export function exploreCityMatches<T extends Destination>(cities:readonly T[],query:string,country:string|null):T[] {
+// Use only canonical memberships; never infer a region from its name or a city's location.
+export function linkExploreRegions<T extends Destination & {region_id:string|null}>(cities:readonly T[],regions:readonly ExploreRegion[]):(T & {regionId:string|null;regionName:string|null})[] {
+  const byId=new Map(regions.map(region=>[region.id,region]));
+  return cities.map(city=>{
+    const region=city.region_id===null?undefined:byId.get(city.region_id);
+    if(city.region_id!==null&&(!region||region.country!==city.country))throw new Error('Region membership could not be verified.');
+    return {...city,regionId:city.region_id,regionName:region?.name??null};
+  });
+}
+
+export function exploreRegionOptions(cities:readonly Destination[],regions:readonly ExploreRegion[],country:string|null):ExploreRegionOption[] {
+  if(country===null)return [];
+  const countryRegions=regions.filter(region=>exploreSearchKey(region.country)===country);
+  if(countryRegions.length===0)return [];
+  const members=new Map<string,{cityCount:number;officialCount:number}>();
+  const regionById=new Map(countryRegions.map(region=>[region.id,region]));
+  for(const city of cities){
+    if(exploreSearchKey(city.country)!==country)continue;
+    const region=city.regionId?regionById.get(city.regionId):undefined;
+    if(city.regionId!==null&&(!region||region.country!==city.country))continue;
+    const key=region?'region:'+region.id:'unassigned';
+    const counts=members.get(key)??{cityCount:0,officialCount:0};
+    counts.cityCount++;
+    counts.officialCount+=city.activityCount??0;
+    members.set(key,counts);
+  }
+  const options:ExploreRegionOption[]=countryRegions.map(region=>({
+    key:'region:'+region.id,label:region.name,kind:region.region_kind,
+    ...(members.get('region:'+region.id)??{cityCount:0,officialCount:0})
+  })).sort((a,b)=>a.label.localeCompare(b.label));
+  const unassigned=members.get('unassigned');
+  if(unassigned)options.push({key:'unassigned',label:'Cities without a region',kind:null,...unassigned});
+  return options;
+}
+
+export function exploreCityMatches<T extends Destination>(cities:readonly T[],query:string,country:string|null,region:string|null=null):T[] {
   const tokens=exploreSearchKey(query).split(' ').filter(Boolean);
   return cities.filter(city=>{
     if(country!==null&&exploreSearchKey(city.country)!==country)return false;
-    const haystack=exploreSearchKey([city.name,city.country,city.slug].filter(Boolean).join(' '));
+    if(region!==null&&(country===null||(region==='unassigned'?city.regionId!==null:!city.regionId||region!=='region:'+city.regionId)))return false;
+    const haystack=exploreSearchKey([city.name,city.country,city.regionName,city.slug].filter(Boolean).join(' '));
     return tokens.every(token=>haystack.includes(token));
   });
 }
