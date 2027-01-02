@@ -940,5 +940,15 @@ if [[ "$(printf '%s\n' "$BEFORE_GEOGRAPHY" | grep -v '^04 Geography management m
   exit 1
 fi
 run_sql "$ROOT/supabase/tests/catalogue_geography_management_regression.sql"
+echo "Applying editorial ordering for official city lists..."
+CITY_ORDER_CHECK="$ROOT/supabase/checks/official_city_list_order_read_only.sql"
+BEFORE_CITY_ORDER="$(docker exec -i "$CID" psql -X -Atq -v ON_ERROR_STOP=1 -U postgres -d "$DB" < "$CITY_ORDER_CHECK")"
+run_sql "$ROOT/supabase/migrations/202701010037_official_city_list_order.sql"
+AFTER_CITY_ORDER="$(docker exec -i "$CID" psql -X -Atq -v ON_ERROR_STOP=1 -U postgres -d "$DB" < "$CITY_ORDER_CHECK")"
+if [[ "$(printf '%s\n' "$BEFORE_CITY_ORDER" | grep -v '^04 City list order metadata|')" != "$(printf '%s\n' "$AFTER_CITY_ORDER" | grep -v '^04 City list order metadata|')" ]]; then
+  echo "FAIL: city list order migration altered protected data or existing permissions." >&2
+  exit 1
+fi
+run_sql "$ROOT/supabase/tests/official_city_list_order_regression.sql"
 echo "PASS: disposable catalogue migration test completed."
 echo "No main database connection was made."
