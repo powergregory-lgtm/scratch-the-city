@@ -7,6 +7,8 @@ import { AdministratorManagement } from './components/AdministratorManagement';
 import { GeographyManagement } from './components/GeographyManagement';
 import { CityListOrderManagement } from './components/CityListOrderManagement';
 import { orderedCityItems, parseCityOrder } from './lib/cityListOrder';
+import { EARNED_CITY_CONTEXT_FIELDS, earnedCityLabel, earnedCityContextFor, earnedPostContext, memoryTitle, memoryLocation, parseEarnedCityContext } from './lib/earnedCityContext';
+import type { EarnedCityContext } from './lib/earnedCityContext';
 import { ExperienceReviews, ReviewModerationQueue } from './components/ExperienceReviews';
 import { OfficialNominations } from './components/OfficialNominations';
 import { canNominateActivity } from './lib/officialNominations';
@@ -62,7 +64,7 @@ function cityMembershipFromRows(rows: { city_id: string; cities: CityIdentity | 
   }
   return [...result.values()];
 }
-type Activity = { id: string; cityId: string; title: string; description: string | null; category: string | null; estimated_minutes: number | null; address?:string|null; websiteUrl?:string|null; cityName: string; country: string; revealedAt?: string | null; rewardPoints?: number; rewardRevealedAt?: string | null; story?: string | null; photoPath?: string | null; photoUrl?: string | null; rating?: number | null; visitedOn?: string | null; sharedWithFollowers?: boolean; publicationStatus?: 'draft' | 'published' | 'archived'; officialCityList?: boolean };
+type Activity = { id: string; cityId: string; title: string; description: string | null; category: string | null; estimated_minutes: number | null; address?:string|null; websiteUrl?:string|null; cityName: string; country: string; revealedAt?: string | null; rewardPoints?: number; rewardRevealedAt?: string | null; story?: string | null; photoPath?: string | null; photoUrl?: string | null; rating?: number | null; visitedOn?: string | null; sharedWithFollowers?: boolean; publicationStatus?: 'draft' | 'published' | 'archived'; officialCityList?: boolean; earnedCityContext?:EarnedCityContext|null };
 type AdminActivityRow={id:string;city_id:string;title:string;description:string|null;category:string|null;
   estimated_minutes:number|null;publication_status:'draft'|'published'|'archived';
   verification_status:'unverified'|'verified'|'rejected';is_official_city_list:boolean;
@@ -277,6 +279,28 @@ async function readCataloguePages<T>(read: (from:number,to:number) => PromiseLik
     result.push(...data);
     if (data.length < pageSize) return result;
   }
+}
+
+// Fetch only snapshot rows belonging to records already visible to the viewer.
+// Separate enrichment keeps the base feed and memories usable during a read error.
+async function readEarnedCityContexts(client:NonNullable<typeof supabase>,source:'completion'|'post',ids:string[]):Promise<Map<string,EarnedCityContext>>{
+  const parent=source==='completion'?'completion_id':'post_id';
+  const table=source==='completion'?'completion_city_list_contexts':'community_post_city_list_contexts';
+  const contexts=new Map<string,EarnedCityContext>();
+  const distinct=[...new Set(ids)];
+  for(let offset=0;offset<distinct.length;offset+=50){
+    const batch=distinct.slice(offset,offset+50);
+    const {data,error}=await client.from(table).select(parent+','+EARNED_CITY_CONTEXT_FIELDS).in(parent,batch);
+    if(error)throw error;
+    if(!Array.isArray(data))throw new Error('Earned city context could not be read.');
+    for(const value of data as unknown[]){
+      if(!value||typeof value!=='object')throw new Error('Invalid earned city context.');
+      const row=value as Record<string,unknown>,id=row[parent],context=parseEarnedCityContext(row);
+      if(typeof id!=='string'||!batch.includes(id)||!context||contexts.has(id))throw new Error('Invalid earned city context.');
+      contexts.set(id,context);
+    }
+  }
+  return contexts;
 }
 
 type ExperienceRatingSummary = {visible:boolean;count:number|null;average:number|null};
@@ -1298,7 +1322,7 @@ function questPostPayload(draft:QuestShareDraft,imagePath:string | null) {
     personal_experience_id:draft.questId,activity_id:null,city_id:null};
 }
 
-type CommunityPost = { id: string; authorId: string; authorName: string; username: string | null; avatarUrl: string | null; postType: 'completed_experience' | 'upcoming_adventure' | 'discovery' | 'recommendation' | 'travel_story' | 'inspired_by'; title: string | null; body: string; imageUrl: string | null; visibility: 'public' | 'followers' | 'private'; createdAt: string; likesCount: number; likedByMe: boolean; commentsCount: number; linkedActivity: Activity | null; isPersonalQuest?: boolean };
+type CommunityPost = { id: string; authorId: string; authorName: string; username: string | null; avatarUrl: string | null; postType: 'completed_experience' | 'upcoming_adventure' | 'discovery' | 'recommendation' | 'travel_story' | 'inspired_by'; title: string | null; body: string; imageUrl: string | null; visibility: 'public' | 'followers' | 'private'; createdAt: string; likesCount: number; likedByMe: boolean; commentsCount: number; linkedActivity: Activity | null; isPersonalQuest?: boolean; earnedCityContext?:EarnedCityContext|null };
 type LinkedExperienceDraft = { authorId: string; activity: Activity; body: string; postType: CommunityPost['postType']; visibility: CommunityPost['visibility']; photo: ImagePicker.ImagePickerAsset | null };
 type CommunityComment = { id: string; authorId: string; authorName: string; username: string | null; body: string; createdAt: string; updatedAt: string; deletedAt: string | null };
 type PublicProfile = { id: string; display_name: string | null; username: string | null; bio: string | null; avatar_path: string | null; avatarUrl?: string | null; followers: number; followingCount: number; following: boolean };
@@ -1700,6 +1724,7 @@ export default function App() {
   const [sharingLinkedExperience, setSharingLinkedExperience] = useState(false);
   const linkedSharePendingRef = useRef(false);
   const [feedLinkedError, setFeedLinkedError] = useState(false);
+  const [feedContextError,setFeedContextError]=useState(false);
   const [feedLoading, setFeedLoading] = useState(false);
   const [feedError, setFeedError] = useState('');
   const [sharingMemoryId, setSharingMemoryId] = useState<string | null>(null);
@@ -2020,6 +2045,8 @@ export default function App() {
   const [listsLoading, setListsLoading] = useState(false);
   const [listsError, setListsError] = useState('');
   const [completedActivities, setCompletedActivities] = useState<Activity[]>([]);
+  const [memoryContextError,setMemoryContextError]=useState(false);
+  useEffect(()=>{setCompletedActivities([]);setMemoryContextError(false);setCommunityFeed([]);setFeedContextError(false);},[currentUserId]);
   const [completingActivity, setCompletingActivity] = useState(false);
   const [completionMessage, setCompletionMessage] = useState('');
   const [showMemoryComposer, setShowMemoryComposer] = useState(false);
@@ -5216,9 +5243,23 @@ export default function App() {
     </View>;
   }
 
+  function renderEarnedPostHeading(post:CommunityPost){
+    const context=post.earnedCityContext;
+    if(!context)return <Text style={s.tag}>{post.isPersonalQuest ?'PERSONAL SIDE QUEST':post.postType==='completed_experience'?"I'VE DONE THIS":post.postType==='upcoming_adventure'?'ON MY LIST':post.postType==='discovery'?'MY DISCOVERY':post.postType==='recommendation'?'RECOMMENDATION':post.postType==='inspired_by'?'INSPIRED BY':'MY ADVENTURE'}</Text>;
+    return <View style={{gap:3,marginBottom:3}}>
+      <Text style={s.earnedCityHeading}>{post.authorName} completed {earnedCityLabel(context)}</Text>
+      <Text style={s.activityTitle}>{context.activityTitle}</Text>
+    </View>;
+  }
+  function renderMemoryContextError(){
+    return memoryContextError?<View style={s.catalogueStatus}>
+      <Text style={s.sub}>Some earned experience numbers could not be loaded. Your memories are still available.</Text>
+      <TouchableOpacity accessibilityRole="button" onPress={()=>setCatalogueRefresh(v=>v+1)}><Text style={s.seeAll}>Try again</Text></TouchableOpacity>
+    </View>:null;
+  }
   function renderFeedLinkError() {
-    return feedLinkedError ? <View style={s.catalogueStatus}>
-      <Text style={s.sub}>Some linked experiences could not be loaded. Your Community posts are still available.</Text>
+    return feedLinkedError||feedContextError ? <View style={s.catalogueStatus}>
+      <Text style={s.sub}>{feedLinkedError?'Some linked experiences could not be loaded. ':''}{feedContextError?'Some earned experience numbers could not be loaded. ':''}Your Community posts are still available.</Text>
       <TouchableOpacity onPress={() => setCommunityFeedRefresh((value) => value + 1)}><Text style={s.seeAll}>Try again</Text></TouchableOpacity>
     </View> : null;
   }
@@ -6324,6 +6365,7 @@ export default function App() {
     const draft = linkedExperienceDraft?.authorId === currentUserId && linkedExperienceDraft?.activity.id === activity.id ? linkedExperienceDraft : null;
     const status = linkedShareMessage?.authorId === currentUserId && linkedShareMessage?.activityId === activity.id ? linkedShareMessage : null;
     if (!canonical) return null;
+    const sharedContext=completed?completedActivities.find(memory=>memory.id===activity.id)?.earnedCityContext:null;
     const postTypes: [CommunityPost['postType'], string][] = [['discovery', 'My discovery'], ['upcoming_adventure', 'On my list'], ['recommendation', 'A recommendation']];
     return <View style={{marginTop:12}}>
       {draft ? <View style={s.profileCard}>
@@ -6334,7 +6376,10 @@ export default function App() {
           <Text style={s.activityLocation}>{canonical.cityName} · {canonical.country}</Text>
           <Text style={s.sub}>Other explorers can save this catalogue experience from your shared post.</Text>
         </View>
-        {draft.postType === 'completed_experience' ? <Text style={[s.tag,{marginTop:8}]}>I'VE DONE THIS</Text> : <View style={{flexDirection:'row',flexWrap:'wrap',gap:7,marginTop:8}}>
+        {draft.postType === 'completed_experience' ? sharedContext?<View style={{marginTop:8}}>
+          <Text style={s.earnedCityHeading}>Completed {earnedCityLabel(sharedContext)}</Text>
+          <Text style={s.activityTitle}>{sharedContext.activityTitle}</Text>
+        </View>:<Text style={[s.tag,{marginTop:8}]}>I'VE DONE THIS</Text> : <View style={{flexDirection:'row',flexWrap:'wrap',gap:7,marginTop:8}}>
           {postTypes.map(([value,label]) => <TouchableOpacity key={value} disabled={sharingLinkedExperience} onPress={() => setLinkedExperienceDraft((current) => current ? {...current,postType:value} : current)} style={{paddingHorizontal:10,paddingVertical:8,borderRadius:18,backgroundColor:draft.postType===value?'#263B35':'#F4F1EB'}}>
             <Text style={{fontSize:10,fontWeight:'700',color:draft.postType===value?'#FFF9F1':'#656A62'}}>{label}</Text>
           </TouchableOpacity>)}
@@ -6369,7 +6414,7 @@ export default function App() {
     async function loadCommunityFeed() {
       setFeedLoading(true);
       setFeedError('');
-      setFeedLinkedError(false);
+      setFeedLinkedError(false);setFeedContextError(false);
       let query = supabase!
         .from('community_posts')
         .select('id, author_id, post_type, title, body, image_path, visibility, created_at, activity_id, personal_experience_id')
@@ -6409,6 +6454,11 @@ export default function App() {
         .in('id', authorIds);
       if (profilesResult.error) throw profilesResult.error;
       const profiles = new Map((profilesResult.data || []).map((profile: any) => [profile.id, profile]));
+      let earnedContexts=new Map<string,EarnedCityContext>(),contextLoadFailed=false;
+      try {
+        earnedContexts=await readEarnedCityContexts(supabase!,'post',rows.filter((row:any)=>row.post_type==='completed_experience'&&row.activity_id&&!row.personal_experience_id).map((row:any)=>row.id));
+      } catch {contextLoadFailed=true;}
+      if(!active)return;
       const linkedIds = [...new Set<string>(rows.map((row: any) => linkedCatalogueActivityId(row)).filter((id: string | null): id is string => id !== null))];
       const linkedActivities = new Map<string, Activity>();
       let linkLoadFailed = false;
@@ -6463,9 +6513,10 @@ export default function App() {
           commentsCount: commentsByPost.get(row.id) || 0,
           linkedActivity: linkedActivities.get(linkedCatalogueActivityId(row) || '') || null,
           isPersonalQuest: !!row.personal_experience_id,
+          earnedCityContext:earnedPostContext(earnedContexts,row),
         } as CommunityPost;
       }));
-      if (active) { setCommunityFeed(posts); setFeedLinkedError(linkLoadFailed); setFeedLoading(false); }
+      if (active) { setCommunityFeed(posts); setFeedLinkedError(linkLoadFailed);setFeedContextError(contextLoadFailed); setFeedLoading(false); }
     }
     loadCommunityFeed().catch((error) => {
       if (active) { setFeedError(error instanceof Error ? error.message : 'Could not load the community feed.'); setFeedLoading(false); }
@@ -6476,20 +6527,25 @@ export default function App() {
     if ((tab !== 'Profile' && screen !== 'activity') || !session?.user || !supabase) return;
     let active = true;
     async function loadCompletedActivities() {
+      setMemoryContextError(false);
       const result = await supabase!
         .from('completions')
-        .select('activity_id, revealed_at, reward_points, reward_revealed_at, story, photo_path, rating, visited_on, shared_with_followers, activities(id, city_id, title, description, category, estimated_minutes, address, website_url, publication_status, cities(name, country))')
+        .select('id, activity_id, revealed_at, reward_points, reward_revealed_at, story, photo_path, rating, visited_on, shared_with_followers, activities(id, city_id, title, description, category, estimated_minutes, address, website_url, publication_status, cities(name, country))')
         .eq('user_id', session!.user.id)
         .order('completed_at', { ascending: false });
       if (result.error) throw result.error;
       if (!active) return;
+      let contexts=new Map<string,EarnedCityContext>();
+      try{contexts=await readEarnedCityContexts(supabase!,'completion',(result.data||[]).map(row=>row.id));}
+      catch{if(active)setMemoryContextError(true);}
+      if(!active)return;
       const rows = await Promise.all((result.data || []).map(async (row: any) => {
         const activity = Array.isArray(row.activities) ? row.activities[0] : row.activities;
         if (!activity) return null;
         const city = Array.isArray(activity.cities) ? activity.cities[0] : activity.cities;
         let photoUrl: string | null = null;
         if (row.photo_path) { const signed = await supabase!.storage.from('memory-photos').createSignedUrl(row.photo_path, 3600); photoUrl = signed.data?.signedUrl || null; }
-        return { id: activity.id, cityId: activity.city_id, title: activity.title, description: activity.description, category: activity.category, estimated_minutes: activity.estimated_minutes,address:activity.address??null,websiteUrl:activity.website_url??null, cityName: city?.name || 'Unknown city', country: city?.country || '', publicationStatus: activity.publication_status as Activity['publicationStatus'], revealedAt: row.revealed_at, rewardPoints: row.reward_points, rewardRevealedAt: row.reward_revealed_at, story: row.story, photoPath: row.photo_path, photoUrl, rating: row.rating, visitedOn: row.visited_on, sharedWithFollowers: row.shared_with_followers === true };
+        return { id: activity.id, cityId: activity.city_id, title: activity.title, description: activity.description, category: activity.category, estimated_minutes: activity.estimated_minutes,address:activity.address??null,websiteUrl:activity.website_url??null, cityName: city?.name || 'Unknown city', country: city?.country || '', publicationStatus: activity.publication_status as Activity['publicationStatus'], revealedAt: row.revealed_at, rewardPoints: row.reward_points, rewardRevealedAt: row.reward_revealed_at, story: row.story, photoPath: row.photo_path, photoUrl, rating: row.rating, visitedOn: row.visited_on, sharedWithFollowers: row.shared_with_followers === true,earnedCityContext:earnedCityContextFor(contexts,row.id,activity.id) };
       }));
       if(active)setCompletedActivities(rows.filter(Boolean) as Activity[]);
     }
@@ -6588,6 +6644,8 @@ export default function App() {
     setCompletionMessage('');
     let communityShareMessage = '';
     let ratingShareMessage = '';
+    let contextMessage='';
+    let earnedContext:EarnedCityContext|null=null;
     try {
       let photoPath: string | null = null;
       if (memoryPhoto) {
@@ -6601,10 +6659,18 @@ export default function App() {
       const completed = await supabase.rpc('complete_experience', { p_activity_id: selectedActivity.id });
       if (completed.error) throw completed.error;
       if(!stillCurrent())return;
-      const result = completed.data as { already_completed?: boolean; points_earned?: number; reward_points?: number };
+      const result = completed.data as { already_completed?: boolean; points_earned?: number; reward_points?: number; completion_id?:string };
       if (result.already_completed) { setCompletionMessage('This experience is already in your Memories.'); refreshPublicRatings();setSavedListRefresh(value=>value+1);return; }
       const journalUpdate = await supabase.from('completions').update({ story: memoryStory.trim() || null, photo_path: photoPath, rating: memoryRating, visited_on: memoryVisitedOn, shared_with_followers: false }).eq('user_id', session.user.id).eq('activity_id', selectedActivity.id);
       if (journalUpdate.error) throw journalUpdate.error;
+      if(!stillCurrent())return;
+      // The insertion trigger captured this number, even if the live city order
+      // has already changed. Never calculate a number in the client.
+      try{
+        if(!result.completion_id)throw new Error('Completion identity unavailable.');
+        const contexts=await readEarnedCityContexts(supabase,'completion',[result.completion_id]);
+        earnedContext=earnedCityContextFor(contexts,result.completion_id,scope.activityId);
+      }catch{contextMessage=' Your memory was saved, but its earned city context could not be read. Reopen the memory to refresh it.';if(stillCurrent())setMemoryContextError(true);}
       if(!stillCurrent())return;
       if(optedIn){
         try{
@@ -6641,11 +6707,11 @@ export default function App() {
       setSavedCompletionIds((current) => current.includes(selectedActivity.id) ? current : [...current, selectedActivity.id]);
       savedListVersion.current += 1;
       setSavedListRefresh((value) => value + 1);
-      setCompletedActivities((current) => current.some((item) => item.id === selectedActivity.id) ? current : [{ ...selectedActivity, rewardPoints: result.reward_points || 10, story: memoryStory.trim(), photoPath, photoUrl, rating: memoryRating, visitedOn: memoryVisitedOn, sharedWithFollowers: false }, ...current]);
+      setCompletedActivities((current) => current.some((item) => item.id === selectedActivity.id) ? current : [{ ...selectedActivity, earnedCityContext:earnedContext, rewardPoints: result.reward_points || 10, story: memoryStory.trim(), photoPath, photoUrl, rating: memoryRating, visitedOn: memoryVisitedOn, sharedWithFollowers: false }, ...current]);
       setShowMemoryComposer(false);
       setShareCompletionToCommunity(false);
       setPublicRatingConsent(null);
-      setCompletionMessage((shareCompletionToCommunity && !communityShareMessage ? 'Memory saved and shared with the Community! +50 points earned. Your scratch reward is waiting in Memories.' : 'Memory saved! +50 points earned. Your scratch reward is waiting in Memories.' + communityShareMessage)+ratingShareMessage);
+      setCompletionMessage((shareCompletionToCommunity && !communityShareMessage ? 'Memory saved and shared with the Community! +50 points earned. Your scratch reward is waiting in Memories.' : 'Memory saved! +50 points earned. Your scratch reward is waiting in Memories.' + communityShareMessage)+ratingShareMessage+contextMessage);
     } catch (error) { if(stillCurrent())setCompletionMessage(error instanceof Error ? error.message : 'Could not save your memory. Please try again.'); }
     finally { if(completionWriteRef.current===scope){completionWriteRef.current=null;setCompletingActivity(false);} }
   }
@@ -7106,7 +7172,7 @@ export default function App() {
               <View style={s.profileSection}><Text style={s.sectionTitle}>Shared memories</Text><Text style={s.sub}>Experiences this explorer has chosen to share.</Text>
                 {viewedProfileMemories.length === 0 ? <View style={s.profileEmptyCard}><Text style={s.profileEmptyIcon}>✈</Text><Text style={s.profileEmptyTitle}>No shared memories yet</Text><Text style={s.profileCopy}>When this explorer shares an experience with followers, it will appear here.</Text></View> : viewedProfileMemories.map((memory) => <View key={memory.id} style={s.profileCard}>
                   {!!memory.photoUrl && <Image source={{uri:memory.photoUrl}} style={s.memoryPhoto} />}
-                  <Text style={s.tag}>COMPLETED EXPERIENCE</Text><Text style={s.activityTitle}>{memory.title}</Text><Text style={s.sub}>⌖ {memory.cityName} · {memory.country}</Text>
+                  <Text style={s.tag}>COMPLETED EXPERIENCE</Text><Text style={s.activityTitle}>{memoryTitle(memory)}</Text><Text style={s.sub}>⌖ {memoryLocation(memory)}</Text>
                   {!!memory.rating && <Text style={s.memoryMeta}>{'★'.repeat(memory.rating)}{'☆'.repeat(5-memory.rating)}</Text>}
                   {!!memory.story?.trim() && <Text style={s.memoryStory}>{memory.story.trim()}</Text>}
                 </View>)}
@@ -7136,8 +7202,9 @@ export default function App() {
                   {memory.photoUrl ? <Image source={{ uri: memory.photoUrl }} style={s.memoryCover} /> : <View style={[s.memoryCover, s.memoryCoverEmpty]}><Text style={{fontSize:58}}>{selectedActivity.category === 'Food & Drink' ? '🍜' : selectedActivity.category === 'Culture' ? '🏛️' : selectedActivity.category === 'Outdoors' ? '🌳' : '🌇'}</Text></View>}
                   <View style={s.memoryDetailBody}>
                     <Text style={s.tag}>YOUR TRAVEL JOURNAL</Text>
-                    <Text style={s.memoryDetailTitle}>{selectedActivity.title}</Text>
-                    <Text style={s.memoryDetailLocation}>⌖  {selectedActivity.cityName} · {selectedActivity.country}</Text>
+                    <Text style={s.memoryDetailTitle}>{memoryTitle(memory)}</Text>
+                    <Text style={s.memoryDetailLocation}>⌖  {memoryLocation(memory)}</Text>
+                    {renderMemoryContextError()}
                     <View style={s.memoryDetailMeta}>
                       {!!memory.visitedOn && <View style={s.memoryMetaPill}><Text style={s.memoryMetaPillText}>◷  {new Date(memory.visitedOn + 'T00:00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}</Text></View>}
                       {!!memory.rating && <View style={s.memoryMetaPill}><Text style={s.memoryMetaPillText}>{'★'.repeat(memory.rating)}{'☆'.repeat(5 - memory.rating)}</Text></View>}
@@ -7448,7 +7515,7 @@ export default function App() {
                 <View style={{flexDirection:'row',gap:12,alignItems:'flex-start'}}>
                   {post.imageUrl ? <Image source={{uri:post.imageUrl}} style={{width:88,height:88,borderRadius:12,backgroundColor:'#EEEAE3'}} /> : <View style={{width:88,height:88,borderRadius:12,backgroundColor:'#EAF0EB',alignItems:'center',justifyContent:'center'}}><Text style={{fontSize:31}}>{post.postType==='upcoming_adventure'?'🧭':post.postType==='completed_experience'?'✦':post.postType==='recommendation'?'📍':post.postType==='discovery'?'🔎':post.postType==='inspired_by'?'✨':'🌍'}</Text><Text style={{fontSize:7,fontWeight:'900',letterSpacing:0.7,color:'#587064',marginTop:4}}>SCRATCH THE CITY</Text></View>}
                   <View style={{flex:1}}>
-                    <Text style={s.tag}>{post.isPersonalQuest?'PERSONAL SIDE QUEST':post.postType==='completed_experience'?"I'VE DONE THIS":post.postType==='upcoming_adventure'?'ON MY LIST':post.postType==='discovery'?'MY DISCOVERY':post.postType==='recommendation'?'RECOMMENDATION':post.postType==='inspired_by'?'INSPIRED BY':'MY ADVENTURE'}</Text>
+                    {renderEarnedPostHeading(post)}
                     {editingCommunityPostId===post.id ? <>
                       <TextInput value={communityPostEditTitle} onChangeText={setCommunityPostEditTitle} placeholder="Post title (optional)" placeholderTextColor="#969991" maxLength={100} style={[s.input,{marginTop:7,fontSize:11}]} />
                       <TextInput value={communityPostEditBody} onChangeText={setCommunityPostEditBody} placeholder="Share your story…" placeholderTextColor="#969991" multiline maxLength={3000} style={[s.input,{minHeight:105,textAlignVertical:'top',marginTop:7,fontSize:11}]} />
@@ -7458,7 +7525,7 @@ export default function App() {
                         <TouchableOpacity onPress={() => {setEditingCommunityPostId(null);setCommunityEditError('');}} style={{paddingVertical:9,paddingHorizontal:10}}><Text style={{fontSize:9,fontWeight:'800',color:'#8A7568'}}>Cancel</Text></TouchableOpacity>
                       </View>
                     </> : <>
-                      {!!post.title && <Text style={s.activityTitle}>{post.title}</Text>}
+                      {!!post.title && post.title!==post.earnedCityContext?.activityTitle && <Text style={s.activityTitle}>{post.title}</Text>}
                       <Text style={{color:'#555A53',fontSize:11,lineHeight:17,marginTop:5}} numberOfLines={5}>{post.body}</Text>
                     </>}
                   </View>
@@ -7583,8 +7650,8 @@ export default function App() {
               {feedLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading your posts…</Text></View> : feedError ? <Text style={s.catalogueError}>{feedError}</Text> : communityFeed.length === 0 ? <View style={s.profileEmptyCard}><Text style={s.profileEmptyIcon}>✦</Text><Text style={s.profileEmptyTitle}>Your posts will live here</Text><Text style={s.profileCopy}>When you share something with the Community, you'll be able to manage it and follow the conversation here.</Text></View> : communityFeed.map((post) => <View key={post.id} style={[s.profileCard,{padding:13,borderWidth:communityTargetPostId===post.id?2:1,borderColor:communityTargetPostId===post.id?'#C96E4F':'#EAE6DE'}]}>
                 <View style={{flexDirection:'row',justifyContent:'flex-end',gap:14,marginBottom:4}}><TouchableOpacity onPress={() => startEditingCommunityPost(post)} style={{paddingVertical:3,paddingHorizontal:5}}><Text style={{fontSize:9,fontWeight:'800',color:'#39758A'}}>Edit post</Text></TouchableOpacity><TouchableOpacity onPress={() => setCommunityDeleteConfirmation({type:'post',post})} style={{paddingVertical:3,paddingHorizontal:5}}><Text style={{fontSize:9,fontWeight:'800',color:'#A45F48'}}>Delete post</Text></TouchableOpacity></View>
                 <View style={{flexDirection:'row',alignItems:'center',gap:9,marginBottom:10}}>{post.avatarUrl ? <Image source={{uri:post.avatarUrl}} style={s.activityIcon} /> : <View style={s.activityIcon}><Text style={{fontSize:22}}>✦</Text></View>}<View style={{flex:1}}><Text style={s.activityTitle}>{post.authorName}</Text><Text style={s.profileEmail}>{new Date(post.createdAt).toLocaleString()} · {post.visibility==='private'?'Only me':post.visibility==='followers'?'Followers':'Public'}</Text></View></View>
-                <View style={{flexDirection:'row',gap:12,alignItems:'flex-start'}}>{post.imageUrl ? <Image source={{uri:post.imageUrl}} style={{width:76,height:76,borderRadius:11,backgroundColor:'#EEEAE3'}} /> : <View style={{width:76,height:76,borderRadius:11,backgroundColor:'#EAF0EB',alignItems:'center',justifyContent:'center'}}><Text style={{fontSize:28}}>{post.postType==='upcoming_adventure'?'🧭':post.postType==='completed_experience'?'✦':post.postType==='recommendation'?'📍':post.postType==='discovery'?'🔎':post.postType==='inspired_by'?'✨':'🌍'}</Text></View>}<View style={{flex:1}}><Text style={s.tag}>{post.isPersonalQuest?'PERSONAL SIDE QUEST':post.postType==='completed_experience'?"I'VE DONE THIS":post.postType==='upcoming_adventure'?'ON MY LIST':post.postType==='discovery'?'MY DISCOVERY':post.postType==='recommendation'?'RECOMMENDATION':post.postType==='inspired_by'?'INSPIRED BY':'MY ADVENTURE'}</Text>
-                  {editingCommunityPostId===post.id ? <><TextInput value={communityPostEditTitle} onChangeText={setCommunityPostEditTitle} placeholder="Post title (optional)" maxLength={100} style={[s.input,{marginTop:7,fontSize:11}]} /><TextInput value={communityPostEditBody} onChangeText={setCommunityPostEditBody} placeholder="Share your story…" multiline maxLength={3000} style={[s.input,{minHeight:90,textAlignVertical:'top',marginTop:7,fontSize:11}]} />{!!communityEditError && <Text style={s.catalogueError}>{communityEditError}</Text>}<View style={{flexDirection:'row',gap:8,marginTop:8}}><TouchableOpacity onPress={() => void saveCommunityPost(post)} disabled={!communityPostEditBody.trim()||communityPostEditBusy} style={{backgroundColor:'#263B35',borderRadius:9,paddingVertical:8,paddingHorizontal:12}}><Text style={{fontSize:9,fontWeight:'900',color:'#FFF9F1'}}>{communityPostEditBusy?'Saving…':'Save'}</Text></TouchableOpacity><TouchableOpacity onPress={() => {setEditingCommunityPostId(null);setCommunityEditError('');}}><Text style={{fontSize:9,fontWeight:'800',color:'#8A7568',padding:8}}>Cancel</Text></TouchableOpacity></View></> : <>{!!post.title && <Text style={s.activityTitle}>{post.title}</Text>}<Text style={{color:'#555A53',fontSize:11,lineHeight:17,marginTop:5}}>{post.body}</Text></>}
+                <View style={{flexDirection:'row',gap:12,alignItems:'flex-start'}}>{post.imageUrl ? <Image source={{uri:post.imageUrl}} style={{width:76,height:76,borderRadius:11,backgroundColor:'#EEEAE3'}} /> : <View style={{width:76,height:76,borderRadius:11,backgroundColor:'#EAF0EB',alignItems:'center',justifyContent:'center'}}><Text style={{fontSize:28}}>{post.postType==='upcoming_adventure'?'🧭':post.postType==='completed_experience'?'✦':post.postType==='recommendation'?'📍':post.postType==='discovery'?'🔎':post.postType==='inspired_by'?'✨':'🌍'}</Text></View>}<View style={{flex:1}}>{renderEarnedPostHeading(post)}
+                  {editingCommunityPostId===post.id ? <><TextInput value={communityPostEditTitle} onChangeText={setCommunityPostEditTitle} placeholder="Post title (optional)" maxLength={100} style={[s.input,{marginTop:7,fontSize:11}]} /><TextInput value={communityPostEditBody} onChangeText={setCommunityPostEditBody} placeholder="Share your story…" multiline maxLength={3000} style={[s.input,{minHeight:90,textAlignVertical:'top',marginTop:7,fontSize:11}]} />{!!communityEditError && <Text style={s.catalogueError}>{communityEditError}</Text>}<View style={{flexDirection:'row',gap:8,marginTop:8}}><TouchableOpacity onPress={() => void saveCommunityPost(post)} disabled={!communityPostEditBody.trim()||communityPostEditBusy} style={{backgroundColor:'#263B35',borderRadius:9,paddingVertical:8,paddingHorizontal:12}}><Text style={{fontSize:9,fontWeight:'900',color:'#FFF9F1'}}>{communityPostEditBusy?'Saving…':'Save'}</Text></TouchableOpacity><TouchableOpacity onPress={() => {setEditingCommunityPostId(null);setCommunityEditError('');}}><Text style={{fontSize:9,fontWeight:'800',color:'#8A7568',padding:8}}>Cancel</Text></TouchableOpacity></View></> : <>{!!post.title && post.title!==post.earnedCityContext?.activityTitle && <Text style={s.activityTitle}>{post.title}</Text>}<Text style={{color:'#555A53',fontSize:11,lineHeight:17,marginTop:5}}>{post.body}</Text></>}
                 </View></View>
                 {renderLinkedCatalogueExperience(post)}
                 <View style={{flexDirection:'row',alignItems:'center',gap:18,borderTopWidth:1,borderTopColor:'#F0EDE7',marginTop:13,paddingTop:10}}>
@@ -7650,7 +7717,7 @@ export default function App() {
                   const full = highlightActivityIds.length >= 3 && !selected;
                   return <TouchableOpacity key={memory.id} style={[s.highlightChoice, selected && s.highlightChoiceSelected, full && s.disabled]} onPress={() => toggleHighlight(memory.id)} disabled={full}>
                     {memory.photoUrl ? <Image source={{ uri: memory.photoUrl }} style={s.highlightChoicePhoto} /> : <View style={[s.highlightChoicePhoto, s.profileMemoryPhotoEmpty]}><Text style={s.profileMemoryEmoji}>✦</Text></View>}
-                    <View style={{flex:1}}><Text style={s.profileMemoryTitle}>{memory.title}</Text><Text style={s.profileMemoryLocation}>{memory.cityName}, {memory.country}</Text></View>
+                    <View style={{flex:1}}><Text style={s.profileMemoryTitle}>{memoryTitle(memory)}</Text><Text style={s.profileMemoryLocation}>{memoryLocation(memory)}</Text></View>
                     <Text style={s.highlightChoiceMark}>{selected ? '✓' : '+'}</Text>
                   </TouchableOpacity>;
                 })}
@@ -7661,8 +7728,8 @@ export default function App() {
               </> : highlightActivityIds.length === 0 ? <View style={s.profileEmptyCard}><Text style={s.profileEmptyIcon}>✦</Text><Text style={s.profileEmptyTitle}>Make it yours</Text><Text style={s.profileCopy}>Pin up to three favourite experiences here so people can see the adventures that mean the most to you.</Text></View> : <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.profileMemoryRow}>
                 {highlightActivityIds.map((id) => completedActivities.find((memory) => memory.id === id)).filter(Boolean).map((memory) => <TouchableOpacity key={memory!.id} style={s.profileMemoryCard} onPress={() => { setActivityCityReturnId(null); setActivityCollectionReturnId(null); setSelectedActivity(memory!); setSaveMessage(''); setCompletionMessage('Experience completed! It is now in Memories.'); setTab('Explore'); setScreen('activity'); }}>
                   {memory!.photoUrl ? <Image source={{ uri: memory!.photoUrl }} style={s.profileMemoryPhoto} /> : <View style={[s.profileMemoryPhoto, s.profileMemoryPhotoEmpty]}><Text style={s.profileMemoryEmoji}>✦</Text></View>}
-                  <Text style={s.profileMemoryTitle} numberOfLines={2}>{memory!.title}</Text>
-                  <Text style={s.profileMemoryLocation} numberOfLines={1}>{memory!.cityName}, {memory!.country}</Text>
+                  <Text style={s.profileMemoryTitle} numberOfLines={2}>{memoryTitle(memory!)}</Text>
+                  <Text style={s.profileMemoryLocation} numberOfLines={1}>{memoryLocation(memory!)}</Text>
                   <Text style={s.highlightPinnedLabel}>✦ PINNED HIGHLIGHT</Text>
                 </TouchableOpacity>)}
               </ScrollView>}
@@ -7677,11 +7744,12 @@ export default function App() {
 
             <View style={s.profileSection}>
               <View style={s.profileSectionHeading}><View><Text style={s.sectionTitle}>Recent memories</Text><Text style={s.sub}>Your experiences and personal achievements.</Text></View></View>
+              {renderMemoryContextError()}
               {progressLoading ? <Text style={s.profileCopy}>Loading your experience memories…</Text> : completedActivities.length === 0 ? <View style={s.profileEmptyCard}><Text style={s.profileEmptyIcon}>📸</Text><Text style={s.profileEmptyTitle}>No completed catalogue experiences yet</Text><Text style={s.profileCopy}>Your completed catalogue experiences will appear here with photos and stories.</Text></View> : <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.profileMemoryRow}>
                 {completedActivities.slice(0, 5).map((memory) => <TouchableOpacity key={memory.id} style={s.profileMemoryCard} onPress={() => { setActivityCityReturnId(null); setActivityCollectionReturnId(null); setSelectedActivity(memory); setSaveMessage(''); setCompletionMessage('Experience completed! It is now in Memories.'); setTab('Explore'); setScreen('activity'); }}>
                   {memory.photoUrl ? <Image source={{ uri: memory.photoUrl }} style={s.profileMemoryPhoto} /> : <View style={[s.profileMemoryPhoto, s.profileMemoryPhotoEmpty]}><Text style={s.profileMemoryEmoji}>✦</Text></View>}
-                  <Text style={s.profileMemoryTitle} numberOfLines={2}>{memory.title}</Text>
-                  <Text style={s.profileMemoryLocation} numberOfLines={1}>{memory.cityName}, {memory.country}</Text>
+                  <Text style={s.profileMemoryTitle} numberOfLines={2}>{memoryTitle(memory)}</Text>
+                  <Text style={s.profileMemoryLocation} numberOfLines={1}>{memoryLocation(memory)}</Text>
                 </TouchableOpacity>)}
               </ScrollView>}
               {renderPersonalQuests('memories')}
@@ -8091,7 +8159,7 @@ export default function App() {
               <TouchableOpacity style={s.cta} onPress={() => { setTab('Explore'); setScreen('home'); }}><Text style={s.ctaText}>Discover experiences  →</Text></TouchableOpacity>
             </View> : completedActivities.map((activity) => <TouchableOpacity key={activity.id} style={s.activity} onPress={() => { setActivityCityReturnId(null); setActivityCollectionReturnId(null); setSelectedActivity(activity); setSaveMessage(''); setCompletionMessage('Experience completed! It is now in Memories.'); setTab('Explore'); setScreen('activity'); }}>
               {activity.photoUrl ? <Image source={{uri:activity.photoUrl}} style={s.activityIcon} /> : <View style={[s.activityIcon, {backgroundColor:'#E7EFE7'}]}><Text style={{fontSize:27}}>✓</Text></View>}
-              <View style={{flex:1,paddingHorizontal:12}}><Text style={s.tag}>COMPLETED</Text><Text style={s.activityTitle}>{activity.revealedAt ? activity.title : '✦ Tap to reveal your memory'}</Text><Text style={s.sub}>{activity.cityName} · {activity.country}</Text>{!!activity.story?.trim() && <Text style={s.memoryListStory} numberOfLines={2}>{activity.story.trim()}</Text>}</View>
+              <View style={{flex:1,paddingHorizontal:12}}><Text style={s.tag}>COMPLETED</Text><Text style={s.activityTitle}>{activity.revealedAt ? memoryTitle(activity) : '✦ Tap to reveal your memory'}</Text><Text style={s.sub}>{memoryLocation(activity)}</Text>{!!activity.story?.trim() && <Text style={s.memoryListStory} numberOfLines={2}>{activity.story.trim()}</Text>}</View>
               <Text style={s.plus}>›</Text>
             </TouchableOpacity>)}
           </View>}
@@ -8409,6 +8477,7 @@ const s = StyleSheet.create({
   profileMemoryPhoto:{width:'100%',height:112,borderRadius:11,resizeMode:'cover'},
   profileMemoryPhotoEmpty:{backgroundColor:'#F1E8DE',alignItems:'center',justifyContent:'center'},
   profileMemoryEmoji:{fontSize:32,color:'#B56549'},
+  earnedCityHeading:{color:'#397454',fontSize:13,fontWeight:'800',lineHeight:18},
   profileMemoryTitle:{color:'#282B27',fontSize:11,fontWeight:'800',lineHeight:15,marginTop:9},
   profileMemoryLocation:{color:'#898C85',fontSize:9,marginTop:4},
   highlightChoice:{backgroundColor:'#FFF',borderRadius:15,padding:10,marginBottom:9,flexDirection:'row',alignItems:'center',gap:12,borderWidth:1,borderColor:'#F0EDE7'},
