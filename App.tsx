@@ -8256,7 +8256,7 @@ const s = StyleSheet.create({
   heroWide:{flexDirection:'row-reverse',minHeight:316},
   heroMedia:{height:196,position:'relative',backgroundColor:'#D5BDA0',overflow:'hidden'},
   heroMediaWide:{height:undefined,minHeight:316,flex:1.2,alignSelf:'stretch'},
-  heroImage:{...StyleSheet.absoluteFillObject,width:'100%',height:'100%'},
+  heroImage:{position:'absolute',left:0,right:0,top:0,bottom:0,width:'100%',height:'100%'},
   heroCopy:{padding:24,justifyContent:'center'},
   heroCopyWide:{flex:1,padding:32},
   eyebrow:{color:'#F2C477',fontSize:10,fontWeight:'800',letterSpacing:2},
