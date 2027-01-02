@@ -4,6 +4,7 @@ import * as ImagePicker from 'expo-image-picker';
 import type { Session } from '@supabase/supabase-js';
 import { supabase } from './lib/supabase';
 import { AdministratorManagement } from './components/AdministratorManagement';
+import { GeographyManagement } from './components/GeographyManagement';
 import { ExperienceReviews, ReviewModerationQueue } from './components/ExperienceReviews';
 import { OfficialNominations } from './components/OfficialNominations';
 import { canNominateActivity } from './lib/officialNominations';
@@ -1505,6 +1506,7 @@ export default function App() {
   const [administrationError,setAdministrationError]=useState('');
   const [administrationRefresh,setAdministrationRefresh]=useState(0);
   const [manageAdministrators,setManageAdministrators]=useState(false);
+  const [manageGeography,setManageGeography]=useState(false);
   const [scopedSubmissionsOpen,setScopedSubmissionsOpen]=useState(false);
   const [scopedExperiencesOpen,setScopedExperiencesOpen]=useState(false);
   const [scopedNominationsOpen,setScopedNominationsOpen]=useState(false);
@@ -1718,7 +1720,7 @@ export default function App() {
   },[scopedWorkspaceActive,scopedExperiencesActive,currentUserId,scopedSubmissionRefresh,adminRoleRefresh]);
   const adminScreenActive=!!currentUserId&&adminScreenOwner===currentUserId;
   useEffect(()=>{
-    setAdministrationOwner(null);setGeographicAccess(null);setAdministrationError('');setManageAdministrators(false);setScopedExperiencesOpen(false);setScopedNominationsOpen(false);setScopedNominationFocus(null);scopedSubmissionVisit.current++;setScopedSubmissionsOpen(false);setScopedSubmissionData(null);setScopedSubmissionFocus(null);
+    setAdministrationOwner(null);setGeographicAccess(null);setAdministrationError('');setManageAdministrators(false);setManageGeography(false);setScopedExperiencesOpen(false);setScopedNominationsOpen(false);setScopedNominationFocus(null);scopedSubmissionVisit.current++;setScopedSubmissionsOpen(false);setScopedSubmissionData(null);setScopedSubmissionFocus(null);
   },[currentUserId]);
   useEffect(()=>{
     setGeographicAccess(null);setAdministrationError('');
@@ -2908,7 +2910,7 @@ export default function App() {
   }
 
   function closeSubmissionScreen() {
-    setAdministrationOwner(null);setScopedExperiencesOpen(false);setScopedNominationsOpen(false);setScopedNominationFocus(null);scopedSubmissionVisit.current++;setScopedSubmissionsOpen(false);setScopedSubmissionData(null);setScopedSubmissionFocus(null);
+    setManageGeography(false);setAdministrationOwner(null);setScopedExperiencesOpen(false);setScopedNominationsOpen(false);setScopedNominationFocus(null);scopedSubmissionVisit.current++;setScopedSubmissionsOpen(false);setScopedSubmissionData(null);setScopedSubmissionFocus(null);
     setNominationFocus(null);
     suggestionVisitRef.current++;
     setSubmissionScreenOwner(null);setMemberSubmissionData(null);setMemberSubmissionLoading(false);setMemberSubmissionLoadError('');
@@ -3151,12 +3153,12 @@ export default function App() {
     if(!currentUserId||currentUserIdRef.current!==currentUserId||!administrationAllowed||adminDraftPendingRef.current)return;
     closeSubmissionScreen();setAdminScreenOwner(null);setShowAccountMenu(false);
     setMessagesScreen(false);setNotificationScreen(false);setSettingsScreen(false);
-    setManageAdministrators(false);setScopedSubmissionsOpen(false);setAdministrationOwner(currentUserId);setGeographicAccess(null);setAdministrationLoading(true);setAdministrationRefresh(value=>value+1);
+    setManageAdministrators(false);setManageGeography(false);setScopedSubmissionsOpen(false);setAdministrationOwner(currentUserId);setGeographicAccess(null);setAdministrationLoading(true);setAdministrationRefresh(value=>value+1);
   }
   function openScopedExperiences(userId:string){
     if(currentUserIdRef.current!==userId||!administrationAllowed||adminDraftPendingRef.current)return;
     closeSubmissionScreen();setAdminScreenOwner(null);setShowAccountMenu(false);setMessagesScreen(false);setNotificationScreen(false);setSettingsScreen(false);
-    setManageAdministrators(false);setAdminDraftEditor(null);setAdminDraftError('');closeCorrectionViews();setAdminEditorialReview(null);setAdminEditorialError('');setAdminDraftFeedback('');
+    setManageAdministrators(false);setManageGeography(false);setAdminDraftEditor(null);setAdminDraftError('');closeCorrectionViews();setAdminEditorialReview(null);setAdminEditorialError('');setAdminDraftFeedback('');
     setAdminCityFilter('');setAdminFilter('all');setAdminSearch('');setScopedSubmissionData(null);setScopedSubmissionLoadError('');setScopedSubmissionLoading(true);
     setAdministrationOwner(userId);setScopedExperiencesOpen(true);setScopedSubmissionRefresh(v=>v+1);
   }
@@ -3214,12 +3216,12 @@ export default function App() {
   function openScopedNominations(userId:string,focusId?:string){
     if(currentUserIdRef.current!==userId||adminDraftPendingRef.current)return;
     closeSubmissionScreen();setAdminScreenOwner(null);setShowAccountMenu(false);setMessagesScreen(false);setNotificationScreen(false);setSettingsScreen(false);
-    setManageAdministrators(false);setAdministrationOwner(userId);setScopedNominationFocus(focusId??null);setScopedNominationsOpen(true);
+    setManageAdministrators(false);setManageGeography(false);setAdministrationOwner(userId);setScopedNominationFocus(focusId??null);setScopedNominationsOpen(true);
   }
   function openScopedSubmissions(userId:string,focusId?:string){
     if(currentUserIdRef.current!==userId||adminDraftPendingRef.current)return;
     closeSubmissionScreen();setAdminScreenOwner(null);setShowAccountMenu(false);setMessagesScreen(false);setNotificationScreen(false);setSettingsScreen(false);
-    setManageAdministrators(false);setAdminSubmissionReview(null);setAdminSubmissionError('');setAdminSubmissionLinkSearch('');
+    setManageAdministrators(false);setManageGeography(false);setAdminSubmissionReview(null);setAdminSubmissionError('');setAdminSubmissionLinkSearch('');
     setAdminDraftFeedback('');setAdminSubmissionFilter('awaiting');setAdminCityFilter('');setAdminSearch('');
     setScopedSubmissionFocus(focusId??null);if(focusId)setAdminSubmissionFilter('all');
     setScopedSubmissionData(null);setScopedSubmissionLoadError('');setScopedSubmissionLoading(true);setAdministrationOwner(userId);setScopedSubmissionsOpen(true);setScopedSubmissionRefresh(v=>v+1);
@@ -3277,6 +3279,13 @@ export default function App() {
       <TouchableOpacity accessibilityRole="button" style={s.backLink} onPress={()=>{setGeographicAccess(null);setAdministrationLoading(true);setAdminRoleRefresh(v=>v+1);}}><Text style={s.backText}>Refresh assignments</Text></TouchableOpacity>
     </View>;
     if(scopedSubmissionsOpen)return renderScopedSubmissions();
+    if(manageGeography&&access?.is_global&&currentUserId&&supabase&&!administrationLoading){
+      const userId=currentUserId;
+      return <GeographyManagement key={'geography:'+userId} client={supabase} userId={userId}
+        isCurrentUser={()=>currentUserIdRef.current===userId}
+        onChanged={()=>{if(currentUserIdRef.current===userId){setCatalogueLoading(true);setCatalogueRefresh(v=>v+1);}}}
+        onBack={()=>{if(currentUserIdRef.current===userId){setManageGeography(false);setGeographicAccess(null);setAdministrationLoading(true);setAdministrationRefresh(v=>v+1);}}}/>;
+    }
     if(manageAdministrators&&access?.is_global&&currentUserId&&supabase&&!administrationLoading)return <AdministratorManagement key={currentUserId} client={supabase} userId={currentUserId} onBack={()=>setManageAdministrators(false)}/>;
     return <View style={s.listPage}>
       <TouchableOpacity accessibilityRole="button" style={s.backLink} onPress={()=>setAdministrationOwner(null)}><Text style={s.backText}>← Back</Text></TouchableOpacity>
@@ -3300,6 +3309,7 @@ export default function App() {
         <TouchableOpacity accessibilityRole="button" style={s.cta} onPress={()=>{if(currentUserId)openScopedSubmissions(currentUserId);}}><Text style={s.ctaText}>Review assigned submissions →</Text></TouchableOpacity>
         <TouchableOpacity accessibilityRole="button" style={s.cta} onPress={()=>{if(currentUserId)openScopedNominations(currentUserId);}}><Text style={s.ctaText}>Review assigned nominations →</Text></TouchableOpacity>
         <TouchableOpacity accessibilityRole="button" style={s.cta} onPress={()=>{if(currentUserId)openScopedExperiences(currentUserId);}}><Text style={s.ctaText}>Manage assigned experiences →</Text></TouchableOpacity>
+        {access.is_global&&<TouchableOpacity accessibilityRole="button" style={s.cta} onPress={()=>{setManageAdministrators(false);setManageGeography(true);}}><Text style={s.ctaText}>Manage geography →</Text></TouchableOpacity>}
         {access.is_global&&<TouchableOpacity accessibilityRole="button" style={s.cta} onPress={()=>setManageAdministrators(true)}><Text style={s.ctaText}>Manage administrators →</Text></TouchableOpacity>}
         {access.is_global&&catalogueAdminAllowed&&<TouchableOpacity accessibilityRole="button" style={s.cta} onPress={()=>openCatalogueAdmin()}><Text style={s.ctaText}>Open catalogue workspace →</Text></TouchableOpacity>}
       </>}
