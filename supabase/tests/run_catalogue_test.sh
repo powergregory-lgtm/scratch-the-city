@@ -923,5 +923,22 @@ if [[ "$(printf '%s\n' "$BEFORE_ADMIN_READ" | grep -v '^04 Administrator managem
   exit 1
 fi
 run_sql "$ROOT/supabase/tests/catalogue_admin_management_reads_regression.sql"
+echo "Preparing the disposable city slug column to match the live schema..."
+run_inline <<'SQL'
+alter table public.cities add column slug text;
+update public.cities set slug='fixture-'||id::text;
+alter table public.cities alter column slug set not null;
+alter table public.cities add unique(slug);
+SQL
+echo "Applying global-only canonical geography management..."
+GEOGRAPHY_CHECK="$ROOT/supabase/checks/catalogue_geography_management_read_only.sql"
+BEFORE_GEOGRAPHY="$(docker exec -i "$CID" psql -X -Atq -v ON_ERROR_STOP=1 -U postgres -d "$DB" < "$GEOGRAPHY_CHECK")"
+run_sql "$ROOT/supabase/migrations/202701010036_catalogue_geography_management.sql"
+AFTER_GEOGRAPHY="$(docker exec -i "$CID" psql -X -Atq -v ON_ERROR_STOP=1 -U postgres -d "$DB" < "$GEOGRAPHY_CHECK")"
+if [[ "$(printf '%s\n' "$BEFORE_GEOGRAPHY" | grep -v '^04 Geography management metadata|')" != "$(printf '%s\n' "$AFTER_GEOGRAPHY" | grep -v '^04 Geography management metadata|')" ]]; then
+  echo "FAIL: geography management migration altered protected application data or existing permissions." >&2
+  exit 1
+fi
+run_sql "$ROOT/supabase/tests/catalogue_geography_management_regression.sql"
 echo "PASS: disposable catalogue migration test completed."
 echo "No main database connection was made."
