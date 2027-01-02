@@ -1,5 +1,10 @@
 -- Disposable test only; rolls back all geographic records and grants.
 begin;
+-- An earlier notification regression intentionally retains a second global
+-- administrator (fixture suffix 003). Use a new, unassigned member instead.
+insert into auth.users(id) values('84500000-0000-4000-8000-000000000001');
+insert into public.profiles(id,is_public,username)
+values('84500000-0000-4000-8000-000000000001',false,'fixture-geography-member');
 set role anon;
 do $test$
 begin
@@ -15,13 +20,16 @@ do $test$
 declare
   global_id uuid:='00000000-0000-4000-8000-000000000001';
   country_admin uuid:='00000000-0000-4000-8000-000000000002';
-  member_id uuid:='00000000-0000-4000-8000-000000000003';
+  member_id uuid:='84500000-0000-4000-8000-000000000001';
   region_admin uuid:='00000000-0000-4000-8000-000000000004';
   country_id uuid; north_id uuid; south_id uuid; france_id uuid; foreign_region uuid;
   city_id uuid; existing_city uuid:='84000000-0000-4000-8000-000000000001'; fixture_country uuid; fixture_region uuid;
   city_snapshot jsonb; activity_snapshot jsonb; updated jsonb; audit_count integer;
 begin
   perform set_config('request.jwt.claim.sub',member_id::text,true);
+  if public.is_catalogue_admin() is distinct from false then
+    raise exception 'FAIL: geography member fixture is not an ordinary member';
+  end if;
   begin
     perform public.manage_catalogue_geography('create_country','Forbidden',null,null,null,null,null,'Member attempt');
     raise exception using errcode='XX000',message='FAIL: member creates country';
