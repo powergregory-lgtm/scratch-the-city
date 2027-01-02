@@ -23,6 +23,7 @@ import type { SubmissionStatus, ApprovalAction, SubmissionManagementAction } fro
 import { EXPLORE_INTEREST_PAGE_SIZE, EXPLORE_REGION_PAGE_SIZE, exploreSearchKey, exploreCountryOptions, exploreCityMatches, exploreRegionOptions, linkExploreRegions, exploreInterestOptions, exploreInterestMatches } from './lib/exploreDiscovery';
 import type { ExploreRegion } from './lib/exploreDiscovery';
 import { TravelLogisticsEditor } from './components/TravelLogisticsEditor';
+import { LittleTravellerCard } from './components/LittleTravellerCard';
 import { PLAN_EXPERIENCE_FIELDS, PLAN_LOGISTICS_FIELDS, daySnapshot, dayReferences, orderedDayRows, itineraryRows, itineraryKey, itineraryDates, movedDayRows, nextItineraryPosition, emptyLogisticsDraft, draftFromLogistics, formatItineraryTime, logisticsLabel } from './lib/travelPlanItinerary';
 import type { PlanExperience, PlanLogistics, LogisticsDraft, LogisticsPayload, ItineraryRow } from './lib/travelPlanItinerary';
 import { CatalogueShareDialog } from './components/CatalogueShareDialog';
@@ -2265,6 +2266,8 @@ export default function App() {
   const [earnedBadges, setEarnedBadges] = useState<Badge[]>([]);
   const [progressLoading, setProgressLoading] = useState(false);
   const [progressError, setProgressError] = useState('');
+  const [progressOwnerId,setProgressOwnerId]=useState<string|null>(null);
+  const profileProgressReady=!!currentUserId&&progressOwnerId===currentUserId&&!progressLoading&&!progressError;
   const [scratchProgress, setScratchProgress] = useState(0);
   const rewardRevealAnim = useRef(new Animated.Value(0)).current;
   const scratchProgressRef = useRef(0);
@@ -7347,18 +7350,20 @@ export default function App() {
     async function loadProgress() {
       setProgressLoading(true);
       setProgressError('');
-      const [pointsResult, completionResult, badgeResult, historyResult] = await Promise.all([
-        supabase!.from('point_transactions').select('points').eq('user_id', session!.user.id),
+      setProgressOwnerId(null);
+      const userId=session!.user.id;
+      const [pointRows, completionResult, badgeResult, historyResult] = await Promise.all([
+        readCataloguePages<{points:number}>((from,to)=>supabase!.from('point_transactions').select('points').eq('user_id',userId).order('id').range(from,to)),
         supabase!.from('completions').select('id', { count: 'exact', head: true }).eq('user_id', session!.user.id),
         supabase!.from('user_badges').select('badge_key, earned_at, badge_catalog(name, description, icon)').eq('user_id', session!.user.id).order('earned_at', { ascending: true }),
         supabase!.from('point_transactions').select('id, points, reason, created_at').eq('user_id', session!.user.id).order('created_at', { ascending: false }).limit(10),
       ]);
-      if (pointsResult.error) throw pointsResult.error;
       if (completionResult.error) throw completionResult.error;
       if (badgeResult.error) throw badgeResult.error;
       if (historyResult.error) throw historyResult.error;
-      if (!active) return;
-      setTotalPoints((pointsResult.data || []).reduce((sum, row) => sum + row.points, 0));
+      if (!active||currentUserIdRef.current!==userId) return;
+      setTotalPoints(pointRows.reduce((sum,row)=>sum+row.points,0));
+      setProgressOwnerId(userId);
       setPointHistory((historyResult.data || []) as PointTransaction[]);
       setCompletedCount(completionResult.count || 0);
       setEarnedBadges((badgeResult.data || []).map((row: any) => {
@@ -8272,13 +8277,14 @@ export default function App() {
                 <View style={[s.profileStatTile, {flex:1}]}><Text style={s.profileStatNumber}>{followingCount}</Text><Text style={s.profileStatLabel}>FOLLOWING</Text></View>
               </View>
               <View style={s.profileStatsGrid}>
-                <View style={s.profileStatTile}><Text style={s.profileStatNumber}>{completedCount}</Text><Text style={s.profileStatLabel}>EXPERIENCES</Text></View>
+                <View style={s.profileStatTile}><Text style={s.profileStatNumber}>{profileProgressReady?completedCount:'—'}</Text><Text style={s.profileStatLabel}>EXPERIENCES</Text></View>
                 <View style={s.profileStatTile}><Text style={s.profileStatNumber}>{new Set(completedActivities.map((item) => item.cityName)).size}</Text><Text style={s.profileStatLabel}>CITIES</Text></View>
                 <View style={s.profileStatTile}><Text style={s.profileStatNumber}>{new Set(completedActivities.map((item) => item.country)).size}</Text><Text style={s.profileStatLabel}>COUNTRIES</Text></View>
-                <View style={s.profileStatTile}><Text style={s.profileStatNumber}>{earnedBadges.length}</Text><Text style={s.profileStatLabel}>BADGES</Text></View>
+                <View style={s.profileStatTile}><Text style={s.profileStatNumber}>{profileProgressReady?earnedBadges.length:'—'}</Text><Text style={s.profileStatLabel}>BADGES</Text></View>
               </View>
             </View>
             {!!profileMessage && <Text style={s.profileMessage}>{profileMessage}</Text>}
+            <LittleTravellerCard points={profileProgressReady?totalPoints:null} loading={progressLoading||(!progressOwnerId&&!progressError)} onExplore={()=>{setTab('Explore');setScreen('home');}}/>
 
             <View style={s.profileCard}>
               <Text style={s.tag}>COMMUNITY VISIBILITY</Text>
@@ -8305,18 +8311,6 @@ export default function App() {
                 </View>}
               </View>)}
             </View>
-            <View style={s.progressCard}>
-              <View style={s.profileLevelHeader}>
-                <View><Text style={s.tag}>YOUR EXPLORER LEVEL</Text><Text style={s.profileLevelName}>The world is your playground.</Text></View>
-                <Text style={s.profileLevelIcon}>✦</Text>
-              </View>
-              <Text style={s.pointsValue}>{totalPoints.toLocaleString()} <Text style={s.pointsUnit}>POINTS</Text></Text>
-              <View style={s.levelTrack}><View style={[s.levelFill, { width: ((totalPoints % 250) / 250 * 100) + '%' }]} /></View>
-              <Text style={s.progressCaption}>Level {Math.floor(totalPoints / 250) + 1}  ·  {250 - (totalPoints % 250)} points to your next level</Text>
-            </View>
-
-
-
             <View style={s.profileSection}>
               <View style={s.profileSectionHeading}>
                 <View><Text style={s.sectionTitle}>Top 3 Wishlist</Text><Text style={s.sub}>The adventures you're dreaming about.</Text></View>
@@ -8378,8 +8372,8 @@ export default function App() {
             </View>
 
             <View style={s.profileSection}>
-              <View style={s.profileSectionHeading}><View><Text style={s.sectionTitle}>Your achievements</Text><Text style={s.sub}>Little milestones. Big adventures.</Text></View><Text style={s.profileSectionCount}>{earnedBadges.length} EARNED</Text></View>
-              {progressLoading ? <Text style={s.profileCopy}>Loading your achievements…</Text> : progressError ? <Text style={s.catalogueError}>{progressError}</Text> : earnedBadges.length === 0 ? <View style={s.profileEmptyCard}><Text style={s.profileEmptyIcon}>🏅</Text><Text style={s.profileEmptyTitle}>Your first badge awaits</Text><Text style={s.profileCopy}>Complete an experience to earn First Steps and start your collection.</Text></View> : <View style={s.badgeGrid}>
+              <View style={s.profileSectionHeading}><View><Text style={s.sectionTitle}>Your achievements</Text><Text style={s.sub}>Little milestones. Big adventures.</Text></View><Text style={s.profileSectionCount}>{profileProgressReady?earnedBadges.length:'—'} EARNED</Text></View>
+              {progressError ? <Text style={s.catalogueError}>{progressError}</Text> : !profileProgressReady ? <Text style={s.profileCopy}>Loading your achievements…</Text> : earnedBadges.length === 0 ? <View style={s.profileEmptyCard}><Text style={s.profileEmptyIcon}>🏅</Text><Text style={s.profileEmptyTitle}>Your first badge awaits</Text><Text style={s.profileCopy}>Complete an experience to earn First Steps and start your collection.</Text></View> : <View style={s.badgeGrid}>
                 {earnedBadges.map((badge) => <View key={badge.badge_key} style={s.badgeTile}><Text style={s.badgeGridIcon}>{badge.icon}</Text><Text style={s.badgeGridName}>{badge.name}</Text><Text style={s.badgeGridDescription}>{badge.description}</Text></View>)}
               </View>}
             </View>
@@ -8399,7 +8393,7 @@ export default function App() {
 
             <View style={s.profileCard}>
               <Text style={s.tag}>RECENT POINTS</Text>
-              {progressLoading ? <Text style={s.profileCopy}>Loading your points history…</Text> : pointHistory.length === 0 ? <Text style={s.profileCopy}>Your points activity will appear here as you complete experiences and reveal rewards.</Text> : pointHistory.map((entry) => <View key={entry.id} style={s.pointRow}>
+              {progressError ? <Text style={s.catalogueError}>{progressError}</Text> : !profileProgressReady ? <Text style={s.profileCopy}>Loading your points history…</Text> : pointHistory.length === 0 ? <Text style={s.profileCopy}>Your points activity will appear here as you complete experiences and reveal rewards.</Text> : pointHistory.map((entry) => <View key={entry.id} style={s.pointRow}>
                 <View style={{flex:1}}>
                   <Text style={s.pointReason}>{entry.reason === 'activity_completed' ? 'Experience completed' : entry.reason === 'memory_scratch_reward' ? 'Scratch reward revealed' : 'Points earned'}</Text>
                   <Text style={s.pointDate}>{new Date(entry.created_at).toLocaleDateString()}</Text>
