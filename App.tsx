@@ -5,6 +5,8 @@ import type { Session } from '@supabase/supabase-js';
 import { supabase } from './lib/supabase';
 import { AdministratorManagement } from './components/AdministratorManagement';
 import { GeographyManagement } from './components/GeographyManagement';
+import { CityListOrderManagement } from './components/CityListOrderManagement';
+import { orderedCityItems, parseCityOrder } from './lib/cityListOrder';
 import { ExperienceReviews, ReviewModerationQueue } from './components/ExperienceReviews';
 import { OfficialNominations } from './components/OfficialNominations';
 import { canNominateActivity } from './lib/officialNominations';
@@ -1594,6 +1596,7 @@ export default function App() {
   const [administrationRefresh,setAdministrationRefresh]=useState(0);
   const [manageAdministrators,setManageAdministrators]=useState(false);
   const [manageGeography,setManageGeography]=useState(false);
+  const [manageCityOrder,setManageCityOrder]=useState(false);
   const [scopedSubmissionsOpen,setScopedSubmissionsOpen]=useState(false);
   const [scopedExperiencesOpen,setScopedExperiencesOpen]=useState(false);
   const [scopedNominationsOpen,setScopedNominationsOpen]=useState(false);
@@ -1733,6 +1736,7 @@ export default function App() {
   const [catalogueRefresh,setCatalogueRefresh] = useState(0);
   const [screen, setScreen] = useState<'home' | 'city' | 'activity' | 'collection'>('home');
   const [selectedCity, setSelectedCity] = useState<City | null>(null);
+  const [cityOrderRead,setCityOrderRead]=useState<{userId:string;cityId:string;refresh:number;ids:string[]|null;error:string}|null>(null);
   const [cityDiscovery, setCityDiscovery] = useState<CityDiscoveryState|null>(null);
   const [cityReturnTab, setCityReturnTab] = useState<'Explore' | 'My Lists'>('Explore');
   const [cityMembership, setCityMembership] = useState<CityMembership | null>(null);
@@ -1807,7 +1811,7 @@ export default function App() {
   },[scopedWorkspaceActive,scopedExperiencesActive,currentUserId,scopedSubmissionRefresh,adminRoleRefresh]);
   const adminScreenActive=!!currentUserId&&adminScreenOwner===currentUserId;
   useEffect(()=>{
-    setAdministrationOwner(null);setGeographicAccess(null);setAdministrationError('');setManageAdministrators(false);setManageGeography(false);setScopedExperiencesOpen(false);setScopedNominationsOpen(false);setScopedNominationFocus(null);scopedSubmissionVisit.current++;setScopedSubmissionsOpen(false);setScopedSubmissionData(null);setScopedSubmissionFocus(null);
+    setAdministrationOwner(null);setGeographicAccess(null);setAdministrationError('');setManageAdministrators(false);setManageGeography(false);setManageCityOrder(false);setScopedExperiencesOpen(false);setScopedNominationsOpen(false);setScopedNominationFocus(null);scopedSubmissionVisit.current++;setScopedSubmissionsOpen(false);setScopedSubmissionData(null);setScopedSubmissionFocus(null);
   },[currentUserId]);
   useEffect(()=>{
     setGeographicAccess(null);setAdministrationError('');
@@ -2187,6 +2191,25 @@ export default function App() {
     });
     return () => { active = false; };
   }, [session,catalogueRefresh]);
+
+  const cityOrderReadId=tab==='Explore'&&screen==='city'&&!administrationActive&&!adminScreenActive&&!submissionScreenActive?selectedCity?.id??null:null;
+  useEffect(()=>{
+    setCityOrderRead(null);
+    if(!currentUserId||!cityOrderReadId||!supabase)return;
+    const userId=currentUserId,cityId=cityOrderReadId,client=supabase,refresh=catalogueRefresh;
+    let active=true;
+    void (async()=>{
+      try{
+        const {data,error}=await client.rpc('read_official_city_list_order',{p_city_id:cityId});
+        if(error)throw error;
+        const ids=parseCityOrder(data);
+        if(active&&currentUserIdRef.current===userId)setCityOrderRead({userId,cityId,refresh,ids,error:''});
+      }catch{
+        if(active&&currentUserIdRef.current===userId)setCityOrderRead({userId,cityId,refresh,ids:null,error:'Could not verify the official list order.'});
+      }
+    })();
+    return()=>{active=false;};
+  },[currentUserId,cityOrderReadId,catalogueRefresh]);
 
   async function submitAuth() {
     if (!supabase) {
@@ -2997,7 +3020,7 @@ export default function App() {
   }
 
   function closeSubmissionScreen() {
-    closeLifecycleReview();setManageGeography(false);setAdministrationOwner(null);setScopedExperiencesOpen(false);setScopedNominationsOpen(false);setScopedNominationFocus(null);scopedSubmissionVisit.current++;setScopedSubmissionsOpen(false);setScopedSubmissionData(null);setScopedSubmissionFocus(null);
+    closeLifecycleReview();setManageGeography(false);setManageCityOrder(false);setAdministrationOwner(null);setScopedExperiencesOpen(false);setScopedNominationsOpen(false);setScopedNominationFocus(null);scopedSubmissionVisit.current++;setScopedSubmissionsOpen(false);setScopedSubmissionData(null);setScopedSubmissionFocus(null);
     setNominationFocus(null);
     suggestionVisitRef.current++;
     setSubmissionScreenOwner(null);setMemberSubmissionData(null);setMemberSubmissionLoading(false);setMemberSubmissionLoadError('');
@@ -3240,7 +3263,7 @@ export default function App() {
     if(!currentUserId||currentUserIdRef.current!==currentUserId||!administrationAllowed||adminDraftPendingRef.current)return;
     closeSubmissionScreen();setAdminScreenOwner(null);setShowAccountMenu(false);
     setMessagesScreen(false);setNotificationScreen(false);setSettingsScreen(false);
-    setManageAdministrators(false);setManageGeography(false);setScopedSubmissionsOpen(false);setAdministrationOwner(currentUserId);setGeographicAccess(null);setAdministrationLoading(true);setAdministrationRefresh(value=>value+1);
+    setManageAdministrators(false);setManageGeography(false);setManageCityOrder(false);setScopedSubmissionsOpen(false);setAdministrationOwner(currentUserId);setGeographicAccess(null);setAdministrationLoading(true);setAdministrationRefresh(value=>value+1);
   }
   function openScopedExperiences(userId:string){
     if(currentUserIdRef.current!==userId||!administrationAllowed||adminDraftPendingRef.current)return;
@@ -3375,6 +3398,13 @@ export default function App() {
       <TouchableOpacity accessibilityRole="button" style={s.backLink} onPress={()=>{setGeographicAccess(null);setAdministrationLoading(true);setAdminRoleRefresh(v=>v+1);}}><Text style={s.backText}>Refresh assignments</Text></TouchableOpacity>
     </View>;
     if(scopedSubmissionsOpen)return renderScopedSubmissions();
+    if(manageCityOrder&&administrationAllowed&&access&&currentUserId&&supabase&&!administrationLoading){
+      const userId=currentUserId;
+      return <CityListOrderManagement key={'city-order:'+userId} client={supabase} userId={userId} cities={authorizedCities}
+        isCurrentUser={()=>currentUserIdRef.current===userId}
+        onChanged={()=>{if(currentUserIdRef.current===userId){setCatalogueLoading(true);setCatalogueRefresh(v=>v+1);}}}
+        onBack={()=>{if(currentUserIdRef.current===userId)setManageCityOrder(false);}}/>;
+    }
     if(manageGeography&&access?.is_global&&currentUserId&&supabase&&!administrationLoading){
       const userId=currentUserId;
       return <GeographyManagement key={'geography:'+userId} client={supabase} userId={userId}
@@ -3405,6 +3435,7 @@ export default function App() {
         <TouchableOpacity accessibilityRole="button" style={s.cta} onPress={()=>{if(currentUserId)openScopedSubmissions(currentUserId);}}><Text style={s.ctaText}>Review assigned submissions →</Text></TouchableOpacity>
         <TouchableOpacity accessibilityRole="button" style={s.cta} onPress={()=>{if(currentUserId)openScopedNominations(currentUserId);}}><Text style={s.ctaText}>Review assigned nominations →</Text></TouchableOpacity>
         <TouchableOpacity accessibilityRole="button" style={s.cta} onPress={()=>{if(currentUserId)openScopedExperiences(currentUserId);}}><Text style={s.ctaText}>Manage assigned experiences →</Text></TouchableOpacity>
+        <TouchableOpacity accessibilityRole="button" style={s.cta} onPress={()=>setManageCityOrder(true)}><Text style={s.ctaText}>Order official city lists →</Text></TouchableOpacity>
         {access.is_global&&<TouchableOpacity accessibilityRole="button" style={s.cta} onPress={()=>{setManageAdministrators(false);setManageGeography(true);}}><Text style={s.ctaText}>Manage geography →</Text></TouchableOpacity>}
         {access.is_global&&<TouchableOpacity accessibilityRole="button" style={s.cta} onPress={()=>setManageAdministrators(true)}><Text style={s.ctaText}>Manage administrators →</Text></TouchableOpacity>}
         {access.is_global&&catalogueAdminAllowed&&<TouchableOpacity accessibilityRole="button" style={s.cta} onPress={()=>openCatalogueAdmin()}><Text style={s.ctaText}>Open catalogue workspace →</Text></TouchableOpacity>}
@@ -4672,7 +4703,7 @@ export default function App() {
     </View>;
   }
 
-  function renderCityExperience(activity:Activity,city:CityIdentity) {
+  function renderCityExperience(activity:Activity,city:CityIdentity,position?:number) {
     return <View key={activity.id}>
       <View style={s.activity}>
         <TouchableOpacity style={s.activityDetailLink} accessibilityRole="button" onPress={()=>{
@@ -4682,7 +4713,7 @@ export default function App() {
           <View style={s.activityIcon}><Text style={{fontSize:27}}>{activity.category==='Food & Drink'?'🍜':activity.category==='Culture'?'🏛️':activity.category==='Outdoors'?'🌳':'🌇'}</Text></View>
           <View style={{flex:1,paddingHorizontal:12}}>
             <Text style={s.tag}>{(activity.category||'EXPERIENCE').toUpperCase()}</Text>
-            <Text style={s.activityTitle}>{activity.title}</Text>
+            <Text style={s.activityTitle}>{position!==undefined?'#'+position+' · ':''}{activity.title}</Text>
             <Text style={s.sub}>{activity.estimated_minutes?`${activity.estimated_minutes} min`:'Flexible timing'}</Text>
             {renderPublicRatingSummary(activity)}
             {savedListReady && !listsLoading && !listsError && collectionCompletedIds.has(activity.id) && <Text style={s.cityStatusText}>✓ Completed</Text>}
@@ -4697,6 +4728,9 @@ export default function App() {
 
   function renderCityExperienceLists(city:CityIdentity) {
     const official=officialCityItems(allActivities,city.id);
+    const orderRead=cityOrderRead?.userId===currentUserId&&cityOrderRead.cityId===city.id&&cityOrderRead.refresh===catalogueRefresh?cityOrderRead:null;
+    const numbered=orderRead?.ids?orderedCityItems(official,orderRead.ids):null;
+    const orderError=orderRead&&!numbered?(orderRead.error||'The official list changed while loading.'):null;
     const other=offGridCityItems(allActivities,city.id);
     const browse=cityDiscoveryFor(cityDiscovery,currentUserId,city.id);
     const isOffGrid=browse.section==='offGrid';
@@ -4737,7 +4771,16 @@ export default function App() {
           </View>
           {!isOffGrid?<>
             <Text style={s.cityDiscoveryDescription}>Complete these experiences to finish the official {city.name} list.</Text>
-            {official.length===0 ? <Text style={s.profileCopy}>No official experiences in this city yet.</Text> : official.map((activity)=>renderCityExperience(activity,city))}
+            {!orderRead?<View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F"/><Text style={s.sub}>Loading official list order…</Text></View>:
+              orderError?<View style={s.adminRecord}>
+                <Text style={s.catalogueError}>{orderError} Experiences are shown without verified numbering.</Text>
+                <TouchableOpacity accessibilityRole="button" style={[s.secondaryButton,{marginTop:8}]} onPress={()=>{setCatalogueLoading(true);setCatalogueRefresh(v=>v+1);}}>
+                  <Text style={s.secondaryButtonText}>Refresh official list</Text>
+                </TouchableOpacity>
+                {official.map(activity=>renderCityExperience(activity,city))}
+              </View>:
+              numbered?.length?numbered.map((activity,index)=>renderCityExperience(activity,city,index+1)):
+              <Text style={s.profileCopy}>No official experiences in this city yet.</Text>}
           </>:<>
             <Text style={s.cityDiscoveryDescription}>Explore more of {city.name}. These experiences are separate from the official city checklist.</Text>
             {other.length===0?<View style={s.profileEmptyCard}>

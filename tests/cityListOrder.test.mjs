@@ -1,0 +1,30 @@
+// Run with Node 22.18+ or 24. Pure local checks: no database or network.
+import assert from 'node:assert/strict';
+import {parseCityOrder,sameCityOrder,orderedCityItems,moveCityOrderItem} from '../lib/cityListOrder.ts';
+
+const a={id:'a',title:'Park'},b={id:'b',title:'Bakery'},c={id:'c',title:'Museum'};
+const initial=[a,b,c];
+const original=['a','b','c'];
+const revised=moveCityOrderItem(original,2,0);
+assert.deepEqual(revised,['c','a','b']);
+assert.deepEqual(original,['a','b','c']);
+assert.deepEqual(moveCityOrderItem(revised,0,2),original);
+assert.deepEqual(moveCityOrderItem(original,0,-1),original);
+assert.deepEqual(moveCityOrderItem(original,2,3),original);
+assert.deepEqual(moveCityOrderItem(original,0,1.5),original);
+assert.equal(sameCityOrder(original,revised),false);
+assert.equal(sameCityOrder(original,[...original]),true);
+assert.deepEqual(parseCityOrder([]),[]);
+assert.deepEqual(parseCityOrder(revised),revised);
+assert.notEqual(parseCityOrder(revised),revised);
+for(const value of [null,{},['a','a'],[''],[' '],[null],[1]])assert.throws(()=>parseCityOrder(value));
+assert.deepEqual(orderedCityItems(initial,revised),[c,a,b]);
+assert.equal(orderedCityItems(initial,revised)[0],c);
+assert.deepEqual(initial,[a,b,c]);
+assert.deepEqual(orderedCityItems([],[]),[]);
+assert.equal(orderedCityItems(initial,['a','b']),null);
+assert.equal(orderedCityItems(initial,['a','b','d']),null);
+assert.equal(orderedCityItems(initial,['a','b','b']),null);
+assert.equal(orderedCityItems([a,b,b],original),null);
+assert.equal(orderedCityItems([a,b,c,{id:'d',title:'New official item'}],revised),null);
+console.log('PASS: official city ordering, immutable moves, exact membership and invalid/stale response handling');
