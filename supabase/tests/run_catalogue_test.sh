@@ -978,5 +978,23 @@ if [[ "$(printf '%s\n' "$BEFORE_COLLECTION_CONTEXT" | grep -v '^04 Earned collec
   exit 1
 fi
 run_sql "$ROOT/supabase/tests/official_collection_completion_context_regression.sql"
+echo "Preparing the real direct messaging schema and legacy message in the disposable database..."
+run_sql "$ROOT/supabase/migrations/202612280017_private_messaging.sql"
+run_inline <<'SQL'
+insert into public.conversations(id,participant_one,participant_two)
+values('84920000-0000-4000-8000-000000000001','00000000-0000-4000-8000-000000000001','00000000-0000-4000-8000-000000000002');
+insert into public.messages(id,conversation_id,sender_id,body)
+values('84920000-0000-4000-8000-000000000002','84920000-0000-4000-8000-000000000001','00000000-0000-4000-8000-000000000001','Existing private fixture message');
+SQL
+echo "Applying private catalogue shares..."
+SHARES_CHECK="$ROOT/supabase/checks/private_catalogue_shares_read_only.sql"
+BEFORE_SHARES="$(docker exec -i "$CID" psql -X -Atq -v ON_ERROR_STOP=1 -U postgres -d "$DB" < "$SHARES_CHECK")"
+run_sql "$ROOT/supabase/migrations/202701020040_private_catalogue_shares.sql"
+AFTER_SHARES="$(docker exec -i "$CID" psql -X -Atq -v ON_ERROR_STOP=1 -U postgres -d "$DB" < "$SHARES_CHECK")"
+if [[ "$(printf '%s\n' "$BEFORE_SHARES" | grep -v '^04 Private catalogue share metadata|')" != "$(printf '%s\n' "$AFTER_SHARES" | grep -v '^04 Private catalogue share metadata|')" ]]; then
+  echo "FAIL: private catalogue share migration altered existing data or security metadata." >&2
+  exit 1
+fi
+run_sql "$ROOT/supabase/tests/private_catalogue_shares_regression.sql"
 echo "PASS: disposable catalogue migration test completed."
 echo "No main database connection was made."
