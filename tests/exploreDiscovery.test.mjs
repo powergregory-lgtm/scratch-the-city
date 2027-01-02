@@ -1,0 +1,37 @@
+// Run with Node 22.18+ or 24. No database or network needed.
+import assert from 'node:assert/strict';
+import {exploreCityMatches,exploreCountryOptions,exploreInterestOptions,exploreInterestMatches,EXPLORE_INTEREST_PAGE_SIZE} from '../lib/exploreDiscovery.ts';
+
+const montreal={id:'montreal',name:'Montréal',country:'Canada',slug:'montreal'};
+const vancouver={id:'vancouver',name:'Vancouver',country:'Canada',slug:'vancouver'};
+const paris={id:'paris',name:'Paris',country:'France',slug:'paris'};
+const mexico={id:'mexico',name:'Mexico City',country:'Mexico',slug:'mexico-city'};
+const cities=[montreal,vancouver,paris,mexico];
+assert.deepEqual(exploreCountryOptions(cities),[{key:'canada',label:'Canada'},{key:'france',label:'France'},{key:'mexico',label:'Mexico'}]);
+assert.deepEqual(exploreCityMatches(cities,'  MONTREAL  ',null),[montreal]);
+assert.deepEqual(exploreCityMatches(cities,'canada',null),[montreal,vancouver]);
+assert.deepEqual(exploreCityMatches(cities,'montreal canada',null),[montreal]);
+assert.deepEqual(exploreCityMatches(cities,'', 'canada'),[montreal,vancouver]);
+assert.deepEqual(exploreCityMatches(cities,'Van','canada'),[vancouver]);
+assert.deepEqual(exploreCityMatches(cities,'Paris','canada'),[]);
+assert.deepEqual(exploreCityMatches(cities,'',null),cities);
+assert.deepEqual(exploreCityMatches(cities,'no match',null),[]);
+assert.deepEqual(cities,[montreal,vancouver,paris,mexico]);
+const a=(id,category,publicationStatus='published')=>({id,category,publicationStatus});
+const items=[a('food','Food & Drink'),a('park','Outdoors'),a('view','Iconic View'),a('legacy-view',' Views '),a('neighbourhood','Neighbourhood'),a('legacy-neighbourhood','Neighborhoods'),a('extra','Sports'),a('blank',null),a('draft','Outdoors','draft'),a('archive','Culture','archived')];
+const choices=exploreInterestOptions(items);
+assert.equal(choices[0].count,8);
+assert.equal(choices.find(o=>o.key==='iconic view').count,2);
+assert.equal(choices.find(o=>o.key==='neighbourhood').count,2);
+assert.equal(choices.find(o=>o.key==='culture').count,0);
+assert.equal(choices.find(o=>o.key==='sports').label,'Sports');
+assert.equal(choices.find(o=>o.key==='').label,'Uncategorized');
+assert.deepEqual(exploreInterestMatches(items,'outdoors').map(i=>i.id),['park']);
+assert.deepEqual(exploreInterestMatches(items,'iconic view').map(i=>i.id),['view','legacy-view']);
+assert.deepEqual(exploreInterestMatches(items,'neighbourhood').map(i=>i.id),['neighbourhood','legacy-neighbourhood']);
+assert.deepEqual(exploreInterestMatches(items,'').map(i=>i.id),['blank']);
+assert.deepEqual(exploreInterestMatches(items,'culture'),[]);
+assert.deepEqual(exploreInterestMatches(items,null).map(i=>i.id),items.slice(0,8).map(i=>i.id));
+const many=Array.from({length:EXPLORE_INTEREST_PAGE_SIZE+3},(_,i)=>a(String(i),'Outdoors'));
+assert.equal(exploreInterestMatches(many,'outdoors').length,EXPLORE_INTEREST_PAGE_SIZE+3);
+console.log('PASS: destination search, accent/case handling, country intersections, published interest results, aliases, counts and complete matching results');

@@ -18,6 +18,7 @@ import { PROPOSAL_CATEGORIES, emptyProposal, proposalPayload, findProposalMatche
 import type { ProposalValues } from './lib/experienceProposals';
 import { memberSubmissionActions, visibleMemberSubmissions, approvalLabel, approvalMessage, managementLabels, managementDescriptions, managementFeedback, manageOwnSubmission } from './lib/submissionLifecycle';
 import type { SubmissionStatus, ApprovalAction, SubmissionManagementAction } from './lib/submissionLifecycle';
+import { EXPLORE_INTEREST_PAGE_SIZE, exploreSearchKey, exploreCountryOptions, exploreCityMatches, exploreInterestOptions, exploreInterestMatches } from './lib/exploreDiscovery';
 
 type Tab = 'Explore' | 'My Lists' | 'Community' | 'Profile';
 type GeographicAdminScope = {scope_type:'country'|'region'|'city';country_id:string|null;region_id:string|null;city_id:string|null};
@@ -1432,7 +1433,6 @@ const cityVisuals: Record<string, { icon: string; color: string }> = {
   vancouver: { icon: '🏔️', color: '#E4EEE9' }, 'cape-town': { icon: '🌅', color: '#F3E5DC' }, sydney: { icon: '🌊', color: '#E2EEF1' },
   marrakech: { icon: '🕌', color: '#F4E4D7' }, 'rio-de-janeiro': { icon: '🌴', color: '#E6EFE1' },
 };
-const exploreCategories = ['All', 'Food & Drink', 'Culture', 'Outdoors', 'Adventure', 'Views', 'Neighbourhoods'];
 const COMMUNITY_PHOTO_LIMIT = 10 * 1024 * 1024;
 
 // Match the existing private bucket's allowed formats and limit against the actual bytes.
@@ -1517,7 +1517,13 @@ export default function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [tab, setTab] = useState<Tab>('Explore');
-  const [exploreCategory, setExploreCategory] = useState('All');
+  const [exploreCategory, setExploreCategory] = useState<string|null>(null);
+  const [exploreInterestLimit,setExploreInterestLimit] = useState(EXPLORE_INTEREST_PAGE_SIZE);
+  const [exploreCityQuery,setExploreCityQuery] = useState('');
+  const [exploreCountry,setExploreCountry] = useState<string|null>(null);
+  const [exploreCountryPickerOpen,setExploreCountryPickerOpen] = useState(false);
+  const [exploreCountryQuery,setExploreCountryQuery] = useState('');
+  const [exploreCountryLimit,setExploreCountryLimit] = useState(12);
   const [alleyIndex, setAlleyIndex] = useState(0);
   const [areaIndex, setAreaIndex] = useState(0);
   const areaScrollRef = useRef<React.ElementRef<typeof ScrollView>>(null);
@@ -1532,6 +1538,9 @@ export default function App() {
   const [allActivities, setAllActivities] = useState<Activity[]>([]);
   // Keep accessible historical activities for existing plan/list references, but never discover archived or draft items.
   const publishedActivities = useMemo(() => allActivities.filter((activity) => activity.publicationStatus === 'published'), [allActivities]);
+  const exploreInterestChoices=useMemo(()=>exploreInterestOptions(publishedActivities),[publishedActivities]);
+  const activeExploreInterest=exploreInterestChoices.find(choice=>choice.key===exploreCategory)??exploreInterestChoices[0];
+  const matchingExploreInterests=useMemo(()=>exploreInterestMatches(publishedActivities,activeExploreInterest.key),[publishedActivities,activeExploreInterest.key]);
   const offGridCounts=useMemo(()=>offGridCountsByCity(allActivities),[allActivities]);
   const alleyPanResponder = useMemo(() => PanResponder.create({
     onStartShouldSetPanResponder: () => false,
@@ -1755,6 +1764,17 @@ export default function App() {
   const [editingWishlist, setEditingWishlist] = useState(false);
   const [savingWishlist, setSavingWishlist] = useState(false);
   const [cities, setCities] = useState<City[]>([]);
+  const exploreCountries=useMemo(()=>exploreCountryOptions(cities),[cities]);
+  const selectedExploreCountry=exploreCountries.find(country=>country.key===exploreCountry);
+  const effectiveExploreCountry=selectedExploreCountry?.key??null;
+  const matchingExploreCities=useMemo(()=>exploreCityMatches(cities,exploreCityQuery,effectiveExploreCountry),[cities,exploreCityQuery,effectiveExploreCountry]);
+  const matchingExploreCountries=useMemo(()=>exploreCountries.filter(country=>country.key.includes(exploreSearchKey(exploreCountryQuery))),[exploreCountries,exploreCountryQuery]);
+  const resetExploreDestinations=()=>{setExploreCityQuery('');setExploreCountry(null);setExploreCountryPickerOpen(false);setExploreCountryQuery('');setExploreCountryLimit(12);};
+  const selectExploreCountry=(country:string|null)=>{setExploreCountry(country);setExploreCountryPickerOpen(false);setExploreCountryQuery('');setExploreCountryLimit(12);};
+  useEffect(()=>{
+    setExploreCityQuery('');setExploreCountry(null);setExploreCountryPickerOpen(false);setExploreCountryQuery('');setExploreCountryLimit(12);
+    setExploreCategory(null);setExploreInterestLimit(EXPLORE_INTEREST_PAGE_SIZE);
+  },[session?.user?.id]);
   const [featuredActivities, setFeaturedActivities] = useState<Activity[]>([]);
   const [catalogueLoading, setCatalogueLoading] = useState(true);
   const [catalogueError, setCatalogueError] = useState('');
@@ -7310,10 +7330,47 @@ export default function App() {
               </View>
             </View>
             {renderSavedListError()}
-            <View style={s.heading}><View><Text style={s.sectionTitle}>Where to next?</Text><Text style={s.sub}>Choose a city and discover its official checklist</Text></View><Text style={s.seeAll}>{cities.length} destinations</Text></View>
+            <View style={s.heading}><View style={{flex:1}}><Text style={s.sectionTitle}>Where to next?</Text><Text style={s.sub}>Choose a city and discover its official checklist</Text></View>
+              {!catalogueLoading&&!catalogueError&&<Text style={s.seeAll}>{matchingExploreCities.length===cities.length?cities.length:matchingExploreCities.length+' of '+cities.length} destinations</Text>}
+            </View>
             {renderCityLoadError()}
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.cityRow}>
-              {catalogueLoading && cities.length === 0 ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading cities…</Text></View> : cities.length === 0 ? <Text style={s.catalogueError}>{catalogueError || 'No cities have been added yet.'}</Text> : cities.map((city) => {
+            <View style={s.exploreDestinationFilters}>
+              <View style={s.exploreDestinationFilterRow}>
+                <TextInput style={[s.input,s.exploreDestinationInput]} value={exploreCityQuery} onChangeText={setExploreCityQuery}
+                  placeholder="Search city or country" placeholderTextColor="#969991" autoCorrect={false} maxLength={160} accessibilityLabel="Search Explore destinations"/>
+                <TouchableOpacity accessibilityRole="button" accessibilityLabel="Filter destinations by country" accessibilityState={{expanded:exploreCountryPickerOpen}}
+                  onPress={()=>{setExploreCountryPickerOpen(value=>!value);setExploreCountryQuery('');setExploreCountryLimit(12);}}
+                  style={[s.exploreCountryButton,!!effectiveExploreCountry&&s.categoryChipActive]}>
+                  <Text numberOfLines={1} style={[s.categoryChipText,!!effectiveExploreCountry&&s.categoryChipTextActive]}>{selectedExploreCountry?.label??'All countries'} {exploreCountryPickerOpen?'▴':'▾'}</Text>
+                </TouchableOpacity>
+              </View>
+              {(!!exploreCityQuery||!!effectiveExploreCountry)&&<TouchableOpacity accessibilityRole="button" onPress={resetExploreDestinations} style={{alignSelf:'flex-end',paddingVertical:6}}><Text style={s.seeAll}>Clear destination filters</Text></TouchableOpacity>}
+              {exploreCountryPickerOpen&&<View style={s.exploreCountryPanel}>
+                <TextInput style={[s.input,{marginTop:0}]} value={exploreCountryQuery} onChangeText={value=>{setExploreCountryQuery(value);setExploreCountryLimit(12);}}
+                  placeholder="Find a country" placeholderTextColor="#969991" accessibilityLabel="Search countries" autoCorrect={false} maxLength={100}/>
+                <View style={s.myListChipRow}>
+                  <TouchableOpacity accessibilityRole="button" accessibilityState={{selected:effectiveExploreCountry===null}}
+                    style={[s.myListChip,effectiveExploreCountry===null&&s.myListChipActive]} onPress={()=>selectExploreCountry(null)}>
+                    <Text style={[s.myListChipText,effectiveExploreCountry===null&&s.myListChipTextActive]}>All countries</Text>
+                  </TouchableOpacity>
+                  {matchingExploreCountries.slice(0,exploreCountryLimit).map(country=><TouchableOpacity key={country.key} accessibilityRole="button"
+                    accessibilityState={{selected:effectiveExploreCountry===country.key}} onPress={()=>selectExploreCountry(country.key)}
+                    style={[s.myListChip,effectiveExploreCountry===country.key&&s.myListChipActive]}>
+                    <Text style={[s.myListChipText,effectiveExploreCountry===country.key&&s.myListChipTextActive]}>{country.label}</Text>
+                  </TouchableOpacity>)}
+                </View>
+                {matchingExploreCountries.length===0&&<Text style={s.sub}>{catalogueLoading?'Loading countries…':'No matching countries.'}</Text>}
+                {matchingExploreCountries.length>exploreCountryLimit&&<TouchableOpacity accessibilityRole="button" onPress={()=>setExploreCountryLimit(limit=>limit+12)} style={{alignSelf:'flex-start',paddingVertical:8}}>
+                  <Text style={s.seeAll}>Show more countries ({matchingExploreCountries.length-exploreCountryLimit} remaining)</Text>
+                </TouchableOpacity>}
+              </View>}
+            </View>
+            {catalogueError?<Text style={s.catalogueError}>Could not load destinations: {catalogueError}</Text>:
+            !catalogueLoading&&matchingExploreCities.length===0?<View style={s.profileEmptyCard}>
+              <Text style={s.profileCopy}>{cities.length===0?'No cities have been added yet.':'No cities match these filters.'}</Text>
+              {cities.length>0&&<TouchableOpacity accessibilityRole="button" onPress={resetExploreDestinations} style={{paddingVertical:10}}><Text style={s.seeAll}>Show all destinations</Text></TouchableOpacity>}
+            </View>:<ScrollView key={'destinations:'+exploreCityQuery+':'+(effectiveExploreCountry??'')} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.cityRow}>
+              {catalogueLoading && cities.length === 0 ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading cities…</Text></View> : matchingExploreCities.map((city) => {
                 const visual = cityVisuals[city.slug] || { icon: '📍', color: '#EEEAE3' };
                 const visited = visitedCityIds.has(city.id);
                 const earned=cityAchievementMap.has(city.id);
@@ -7348,7 +7405,7 @@ export default function App() {
                   {renderCityError(city)}
                 </View>;
               })}
-            </ScrollView>
+            </ScrollView>}
             {(() => {
               const alleyPicks: Activity[] = [];
               const remainingPicks = [...publishedActivities];
@@ -7365,7 +7422,7 @@ export default function App() {
                 if (nextPick < 0) nextPick = 0;
                 alleyPicks.push(remainingPicks.splice(nextPick, 1)[0]);
               }
-              const visibleActivities = (exploreCategory === 'All' ? publishedActivities : publishedActivities.filter((activity) => activity.category === exploreCategory || (exploreCategory==='Views'&&activity.category==='Iconic View') || (exploreCategory==='Neighbourhoods'&&activity.category==='Neighbourhood'))).slice(0, 8);
+              const visibleActivities=matchingExploreInterests.slice(0,exploreInterestLimit);
               const activityEmoji = (category: string | null) => category === 'Food & Drink' ? '🍜' : category === 'Culture' ? '🏛️' : category === 'Outdoors' ? '🌿' : category === 'Adventure' ? '🧗' : '🌇';
               const alleyCardWidth = exploreCardWidth;
               return <>
@@ -7444,14 +7501,19 @@ export default function App() {
                   </View>
                 </View>
                 </View>
-                <View style={s.heading}><View><Text style={s.sectionTitle}>Explore by interest</Text><Text style={s.sub}>Find the kind of adventure you love</Text></View></View>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.categoryRow}>
-                  {exploreCategories.map((category) => <TouchableOpacity key={category} onPress={() => setExploreCategory(category)} style={[s.categoryChip, exploreCategory === category && s.categoryChipActive]}>
-                    <Text style={[s.categoryChipText, exploreCategory === category && s.categoryChipTextActive]}>{category === 'All' ? '✦ All' : category === 'Food & Drink' ? '🍜 Food' : category === 'Culture' ? '🏛️ Culture' : category === 'Outdoors' ? '🌿 Outdoors' : category === 'Adventure' ? '🧗 Adventure' : category === 'Views' ? '🌇 Views' : '📍 Neighbourhoods'}</Text>
-                  </TouchableOpacity>)}
-                </ScrollView>
                 {renderCollectionSection('Explore')}
-                <View style={s.heading}><View><Text style={s.sectionTitle}>{exploreCategory === 'All' ? 'Worth the detour' : exploreCategory}</Text><Text style={s.sub}>{exploreCategory === 'All' ? 'Handpicked ideas for your next adventure' : 'Experiences in this category'}</Text></View></View>
+                <View style={s.heading}><View><Text style={s.sectionTitle}>Explore by interest</Text><Text style={s.sub}>Discover published experiences across all destinations</Text></View></View>
+                <View style={s.exploreInterestRow}>
+                  {exploreInterestChoices.map(choice=><TouchableOpacity key={choice.key===null?'all':'interest:'+choice.key} accessibilityRole="button"
+                    accessibilityState={{selected:activeExploreInterest.key===choice.key}} onPress={()=>{setExploreCategory(choice.key);setExploreInterestLimit(EXPLORE_INTEREST_PAGE_SIZE);}}
+                    style={[s.categoryChip,activeExploreInterest.key===choice.key&&s.categoryChipActive]}>
+                    <Text style={[s.categoryChipText,activeExploreInterest.key===choice.key&&s.categoryChipTextActive]}>{choice.icon} {choice.label}</Text>
+                  </TouchableOpacity>)}
+                </View>
+                <View style={[s.heading,{marginTop:16}]}><View style={{flex:1}}>
+                  <Text style={s.sectionTitle}>{activeExploreInterest.key===null?'Worth the detour':activeExploreInterest.label}</Text>
+                  {!catalogueLoading&&!catalogueError&&<Text style={s.sub} accessibilityLiveRegion="polite">{visibleActivities.length===matchingExploreInterests.length?matchingExploreInterests.length:'Showing '+visibleActivities.length+' of '+matchingExploreInterests.length} {matchingExploreInterests.length===1?'experience':'experiences'}</Text>}
+                </View></View>
                 {catalogueLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading experiences…</Text></View> : catalogueError ? <Text style={s.catalogueError}>We couldn’t load the catalogue: {catalogueError}</Text> : visibleActivities.length === 0 ? <View style={s.profileEmptyCard}><Text style={s.profileCopy}>No experiences in this category just yet. Try another interest.</Text></View> : visibleActivities.map((activity) =>
                   <View key={activity.id}>
                     <View style={s.activity}>
@@ -7465,6 +7527,10 @@ export default function App() {
                     {renderBucketError(activity)}
                   </View>
                 )}
+                {!catalogueLoading&&!catalogueError&&matchingExploreInterests.length>visibleActivities.length&&
+                  <TouchableOpacity accessibilityRole="button" style={[s.secondaryButton,{alignSelf:'center',marginTop:12}]} onPress={()=>setExploreInterestLimit(limit=>limit+EXPLORE_INTEREST_PAGE_SIZE)}>
+                    <Text style={s.secondaryButtonText}>Show more experiences ({matchingExploreInterests.length-visibleActivities.length} remaining)</Text>
+                  </TouchableOpacity>}
               </>;
             })()}
             <Text style={s.footer}>Your journey. Your list. Your stories.</Text>
@@ -8318,6 +8384,12 @@ const s = StyleSheet.create({
   featuredButtonText:{color:'#241F1B',fontSize:11,fontWeight:'900'},categoryRow:{gap:8,paddingRight:22},
   categoryChip:{borderWidth:1,borderColor:'#E7E0D7',backgroundColor:'#FFF',borderRadius:20,paddingVertical:10,paddingHorizontal:13},
   categoryChipActive:{backgroundColor:'#263B35',borderColor:'#263B35'},categoryChipText:{color:'#686C66',fontSize:10,fontWeight:'700'},categoryChipTextActive:{color:'#FFF9F1'},
+  exploreDestinationFilters:{gap:8,marginBottom:14},
+  exploreDestinationFilterRow:{flexDirection:'row',flexWrap:'wrap',alignItems:'center',gap:8},
+  exploreDestinationInput:{flex:1,minWidth:155,marginTop:0,paddingVertical:11},
+  exploreCountryButton:{maxWidth:'100%',borderRadius:13,borderWidth:1,borderColor:'#E7E0D7',backgroundColor:'#FFF',paddingHorizontal:14,paddingVertical:14},
+  exploreCountryPanel:{padding:12,borderRadius:14,borderWidth:1,borderColor:'#E7E0D7',backgroundColor:'#FFFDF8',gap:10},
+  exploreInterestRow:{flexDirection:'row',flexWrap:'wrap',gap:8},
   city:{width:234,borderRadius:20,overflow:'hidden',backgroundColor:'#FFFDF8',borderWidth:1,borderColor:'#E4E8E3',shadowColor:'#174B65',shadowOffset:{width:0,height:5},shadowOpacity:0.08,shadowRadius:12,elevation:3},
   cityArtwork:{height:104,justifyContent:'center',alignItems:'center',overflow:'hidden'},
   cityArtworkOrb:{position:'absolute',width:116,height:116,borderRadius:58,backgroundColor:'rgba(255,255,255,0.42)',right:-12,top:-26},
