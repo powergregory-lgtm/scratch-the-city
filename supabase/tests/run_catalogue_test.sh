@@ -964,5 +964,19 @@ if [[ "$(printf '%s\n' "$BEFORE_CITY_CONTEXT" | grep -v '^04 Earned city list co
   exit 1
 fi
 run_sql "$ROOT/supabase/tests/official_city_completion_context_regression.sql"
+echo "Preparing the disposable Community photo column to match live schema..."
+run_inline <<'SQL'
+alter table public.community_posts add column if not exists image_path text;
+SQL
+echo "Applying earned collection list contexts and explicit sharing choices..."
+COLLECTION_CONTEXT_CHECK="$ROOT/supabase/checks/official_collection_completion_context_read_only.sql"
+BEFORE_COLLECTION_CONTEXT="$(docker exec -i "$CID" psql -X -Atq -v ON_ERROR_STOP=1 -U postgres -d "$DB" < "$COLLECTION_CONTEXT_CHECK")"
+run_sql "$ROOT/supabase/migrations/202701020039_official_collection_completion_context.sql"
+AFTER_COLLECTION_CONTEXT="$(docker exec -i "$CID" psql -X -Atq -v ON_ERROR_STOP=1 -U postgres -d "$DB" < "$COLLECTION_CONTEXT_CHECK")"
+if [[ "$(printf '%s\n' "$BEFORE_COLLECTION_CONTEXT" | grep -v '^04 Earned collection list context metadata|')" != "$(printf '%s\n' "$AFTER_COLLECTION_CONTEXT" | grep -v '^04 Earned collection list context metadata|')" ]]; then
+  echo "FAIL: earned collection list migration altered protected application data or existing permissions." >&2
+  exit 1
+fi
+run_sql "$ROOT/supabase/tests/official_collection_completion_context_regression.sql"
 echo "PASS: disposable catalogue migration test completed."
 echo "No main database connection was made."
