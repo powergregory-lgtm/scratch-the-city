@@ -30,3 +30,9 @@ A social travel and bucket-list app that helps people discover city experiences,
 The Figma file is the design reference, not a live backend. Saving, publishing, photo selection, and scratch reveal need real implementation and persistence before launch.
 
 [Figma prototype](https://www.figma.com/design/lccseDivlSkBz9RvgQ49T0/STC---TWFBL)
+
+## Current development sequence (January 2027)
+
+1. **Practical Travel Plans:** add private, shared accommodation, transport, reservations, booking references, notes and other itinerary entries alongside catalogue experiences. Practical entries are not scratches, points, memories or public catalogue submissions. Preserve accepted-member access and owner-only entry removal. Complete the migration, isolated regression and two-account UI checks before moving on.
+2. **Little Traveller:** introduce the character on the profile page immediately next, even if the first version is just a simple, motivating visual introduction. Build out progress celebrations and character development later; do not make the introductory character wait for those systems.
+3. **Community visual refresh:** resume the Community design improvements after the Little Traveller introduction.

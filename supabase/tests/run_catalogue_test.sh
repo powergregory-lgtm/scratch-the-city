@@ -996,5 +996,17 @@ if [[ "$(printf '%s\n' "$BEFORE_SHARES" | grep -v '^04 Private catalogue share m
   exit 1
 fi
 run_sql "$ROOT/supabase/tests/private_catalogue_shares_regression.sql"
+echo "Preparing the disposable travel plan logistics fixture..."
+run_sql "$ROOT/supabase/tests/travel_plan_logistics_fixture.sql"
+echo "Applying travel plan logistics and atomic mixed itinerary ordering..."
+LOGISTICS_CHECK="$ROOT/supabase/checks/travel_plan_logistics_read_only.sql"
+BEFORE_LOGISTICS="$(docker exec -i "$CID" psql -X -Atq -v ON_ERROR_STOP=1 -U postgres -d "$DB" < "$LOGISTICS_CHECK")"
+run_sql "$ROOT/supabase/migrations/202701020041_travel_plan_logistics.sql"
+AFTER_LOGISTICS="$(docker exec -i "$CID" psql -X -Atq -v ON_ERROR_STOP=1 -U postgres -d "$DB" < "$LOGISTICS_CHECK")"
+if [[ "$(printf '%s\n' "$BEFORE_LOGISTICS" | grep -v '^04 Travel plan logistics metadata|')" != "$(printf '%s\n' "$AFTER_LOGISTICS" | grep -v '^04 Travel plan logistics metadata|')" ]]; then
+  echo "FAIL: travel plan logistics migration altered existing data or security metadata." >&2
+  exit 1
+fi
+run_sql "$ROOT/supabase/tests/travel_plan_logistics_regression.sql"
 echo "PASS: disposable catalogue migration test completed."
 echo "No main database connection was made."
