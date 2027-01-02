@@ -7295,16 +7295,59 @@ export default function App() {
                 return canonical&&canNominateActivity(canonical)?<OfficialNominations key={'detail-nomination:'+currentUserId+':'+canonical.id}
                   userId={currentUserId} mode="detail" activity={canonical} cities={cities} isAdmin={catalogueAdminAllowed}/>:null;})()}
           </> : <>
-            <View style={s.hero}>
-              <Text style={s.eyebrow}>A WORLD OF EXPERIENCES</Text>
-              <Text style={s.heroTitle}>The World’s First{ '\n' }Bucket List.</Text>
-              <Text style={s.heroBody}>Discover places to go, things to do, and experiences worth ticking off.</Text>
-              <TouchableOpacity style={s.cta} onPress={() => setTab('My Lists')}>
-                <Text style={s.ctaText}>Explore your list  →</Text>
-              </TouchableOpacity>
-              <Text style={s.flight}>✈️</Text>
+            <View style={[s.hero,isWideExplore&&s.heroWide]}>
+              <View style={[s.heroMedia,isWideExplore&&s.heroMediaWide]}>
+                <Image source={require('./assets/explore-hero.jpg')} resizeMode="cover" style={s.heroImage} accessible={false}/>
+              </View>
+              <View style={[s.heroCopy,isWideExplore&&s.heroCopyWide]}>
+                <Text style={s.eyebrow}>YOUR WORLD. YOUR BUCKET LIST.</Text>
+                <Text style={s.heroTitle}>Do more.{'\n'}See more.{'\n'}Live more.</Text>
+                <Text style={s.heroBody}>Discover experiences, explore new cities and make memories worth sharing.</Text>
+                <TouchableOpacity accessibilityRole="button" style={s.cta} onPress={() => setTab('My Lists')}>
+                  <Text style={s.ctaText}>Explore your list  →</Text>
+                </TouchableOpacity>
+              </View>
             </View>
             {renderSavedListError()}
+            <View style={s.heading}><View><Text style={s.sectionTitle}>Where to next?</Text><Text style={s.sub}>Choose a city and discover its official checklist</Text></View><Text style={s.seeAll}>{cities.length} destinations</Text></View>
+            {renderCityLoadError()}
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.cityRow}>
+              {catalogueLoading && cities.length === 0 ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading cities…</Text></View> : cities.length === 0 ? <Text style={s.catalogueError}>{catalogueError || 'No cities have been added yet.'}</Text> : cities.map((city) => {
+                const visual = cityVisuals[city.slug] || { icon: '📍', color: '#EEEAE3' };
+                const visited = visitedCityIds.has(city.id);
+                const earned=cityAchievementMap.has(city.id);
+                const catalogueReady=!catalogueLoading&&!catalogueError;
+                const extraCount=catalogueReady?offGridCounts.get(city.id)??0:0;
+                const official=officialCityItems(allActivities,city.id);
+                const preview=catalogueReady?official[0]:undefined;
+                const progress=catalogueReady&&savedListReady&&!listsLoading&&!listsError?officialCityProgress(allActivities,city.id,collectionCompletedIds):null;
+                return <View key={city.id} style={[s.city,{backgroundColor:visual.color}]}>
+                  <TouchableOpacity activeOpacity={0.88} onPress={() => openCity(city,'Explore')} accessibilityRole="button" accessibilityLabel={`Explore ${city.name}`}>
+                    <View style={s.cityArtwork}>
+                      <View style={s.cityArtworkOrb} />
+                      <Text style={s.cityIcon}>{visual.icon}</Text>
+                      {(earned||visited)&&<View style={[s.cityExplorePill,s.cityVisitedPill]}><Text style={[s.cityExplorePillText,s.cityVisitedPillText]}>{earned?'✓ ACHIEVEMENT EARNED':'✓ VISITED'}</Text></View>}
+                    </View>
+                    <View style={s.cityInfo}>
+                      <Text style={s.cityName} numberOfLines={1}>{city.name}</Text>
+                      <Text style={s.cityCountry} numberOfLines={1}>{city.country}</Text>
+                      <Text style={s.exploreCityCount}>{catalogueReady?city.activityCount+' official '+(city.activityCount===1?'experience':'experiences'):'Loading checklist…'}{extraCount>0?' · '+extraCount+' off-grid':''}</Text>
+                      <View style={s.exploreCityPreview}>
+                        {preview?<><Text style={s.exploreCityPreviewLabel}>ON THE LIST</Text><Text numberOfLines={2} style={s.exploreCityPreviewTitle}>{preview.title}</Text></>:
+                          <Text style={s.exploreCityPreviewTitle}>{catalogueReady?'New experiences are on the way.':'Loading experiences…'}</Text>}
+                      </View>
+                      {progress&&progress.total>0&&<View style={s.exploreCityProgress}>
+                        <Text style={s.exploreCityProgressText}>{progress.done} of {progress.total} completed</Text>
+                        <View style={s.exploreCityTrack}><View style={[s.exploreCityFill,{width:`${progress.percent}%`}]}/></View>
+                      </View>}
+                      <View style={s.cityMeta}><Text style={s.cityCount}>Explore the city</Text><Text style={s.cityArrow}>↗</Text></View>
+                    </View>
+                  </TouchableOpacity>
+                  <View style={s.cityBucketOverlay}>{renderCityBucket(city)}</View>
+                  {renderCityError(city)}
+                </View>;
+              })}
+            </ScrollView>
             {(() => {
               const alleyPicks: Activity[] = [];
               const remainingPicks = [...publishedActivities];
@@ -7333,15 +7376,15 @@ export default function App() {
                   {catalogueLoading ? <View style={s.catalogueStatus}><ActivityIndicator color="#F5D8C7" /><Text style={[s.sub,{color:'#D8DED8'}]}>Finding ideas…</Text></View> : alleyPicks.length === 0 ? <Text style={[s.alleySubtitle,{marginTop:18}]}>Fresh ideas are on their way. Check back soon.</Text> : <>
                     <View {...alleyPanResponder.panHandlers}>
                     <ScrollView ref={alleyScrollRef} horizontal scrollEnabled={false} showsHorizontalScrollIndicator={false} contentContainerStyle={s.alleyPager} pointerEvents="auto">
-                      {alleyPicks.map((activity, index) => <View key={activity.id} style={[s.alleyPage,{width:alleyCardWidth}]}>
+                      {alleyPicks.map((activity) => <View key={activity.id} style={[s.alleyPage,{width:alleyCardWidth}]}>
                         <View style={s.alleyCard}>
-                          <View style={s.alleyCardTop}><Text style={s.alleyCardNumber}>DISCOVERY 0{index + 1}</Text><Text style={s.alleyCardEmoji}>{activityEmoji(activity.category)}</Text></View>
+                          <View style={s.alleyCardTop}><Text style={s.alleyCardNumber}>{activity.cityName.toUpperCase()}</Text><Text style={s.alleyCardEmoji}>{activityEmoji(activity.category)}</Text></View>
                           <Text style={s.alleyCardCategory}>{(activity.category || 'EXPERIENCE').toUpperCase()}</Text>
                           <Text style={s.alleyCardTitle} numberOfLines={3}>{activity.title}</Text>
                           <Text style={s.alleyCardLocation}>{activity.cityName} · {activity.country}</Text>
                           {renderPublicRatingSummary(activity)}
                           <View style={s.alleyCardBottom}>
-                            <Text style={s.alleyCardHint}>A fresh idea for your next adventure</Text>
+                            <Text style={s.alleyCardHint}>{activity.estimated_minutes?activity.estimated_minutes+' min':'Flexible timing'}</Text>
                             <TouchableOpacity activeOpacity={0.75} onPress={() => { setActivityCityReturnId(null); setActivityCollectionReturnId(null); setSelectedActivity(activity); setSaveMessage(''); setScreen('activity'); }}>
                               <Text style={s.alleyCardLink}>See more  →</Text>
                             </TouchableOpacity>
@@ -7405,32 +7448,6 @@ export default function App() {
                   {exploreCategories.map((category) => <TouchableOpacity key={category} onPress={() => setExploreCategory(category)} style={[s.categoryChip, exploreCategory === category && s.categoryChipActive]}>
                     <Text style={[s.categoryChipText, exploreCategory === category && s.categoryChipTextActive]}>{category === 'All' ? '✦ All' : category === 'Food & Drink' ? '🍜 Food' : category === 'Culture' ? '🏛️ Culture' : category === 'Outdoors' ? '🌿 Outdoors' : category === 'Adventure' ? '🧗 Adventure' : category === 'Views' ? '🌇 Views' : '📍 Neighbourhoods'}</Text>
                   </TouchableOpacity>)}
-                </ScrollView>
-                <View style={s.heading}><View><Text style={s.sectionTitle}>Where to next?</Text><Text style={s.sub}>Cities worth adding to your story</Text></View><Text style={s.seeAll}>{cities.length} destinations</Text></View>
-                {renderCityLoadError()}
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.cityRow}>
-                  {catalogueLoading && cities.length === 0 ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Loading cities…</Text></View> : cities.length === 0 ? <Text style={s.catalogueError}>{catalogueError || 'No cities have been added yet.'}</Text> : cities.map((city) => {
-                    const visual = cityVisuals[city.slug] || { icon: '📍', color: '#EEEAE3' };
-                    const visited = visitedCityIds.has(city.id);
-                    const earned=cityAchievementMap.has(city.id);
-                    const extraCount=!catalogueLoading&&!catalogueError?offGridCounts.get(city.id)??0:0;
-                    return <View key={city.id} style={[s.city,{backgroundColor:visual.color}]}>
-                      <TouchableOpacity activeOpacity={0.88} onPress={() => openCity(city,'Explore')} accessibilityRole="button" accessibilityLabel={`Explore ${city.name}`}>
-                        <View style={s.cityArtwork}>
-                          <View style={s.cityArtworkOrb} />
-                          <Text style={s.cityIcon}>{visual.icon}</Text>
-                          <View style={[s.cityExplorePill,(earned || visited) && s.cityVisitedPill]}><Text style={[s.cityExplorePillText,(earned || visited) && s.cityVisitedPillText]}>{earned?'✓ COMPLETED':visited?'✓ VISITED':'EXPLORE'}</Text></View>
-                        </View>
-                        <View style={s.cityInfo}>
-                          <Text style={s.cityName} numberOfLines={1}>{city.name}</Text>
-                          <Text style={s.cityCountry} numberOfLines={1}>{city.country}</Text>
-                          <View style={s.cityMeta}><Text style={[s.cityCount,{flexShrink:1}]}>{city.activityCount} official{extraCount>0?' · '+extraCount+' off-grid':''}</Text><Text style={s.cityArrow}>↗</Text></View>
-                        </View>
-                      </TouchableOpacity>
-                      <View style={s.cityBucketOverlay}>{renderCityBucket(city)}</View>
-                      {renderCityError(city)}
-                    </View>;
-                  })}
                 </ScrollView>
                 {renderCollectionSection('Explore')}
                 <View style={s.heading}><View><Text style={s.sectionTitle}>{exploreCategory === 'All' ? 'Worth the detour' : exploreCategory}</Text><Text style={s.sub}>{exploreCategory === 'All' ? 'Handpicked ideas for your next adventure' : 'Experiences in this category'}</Text></View></View>
@@ -8235,10 +8252,16 @@ const s = StyleSheet.create({
   avatar:{width:42,height:42,borderRadius:21,backgroundColor:'#F0E7DC',alignItems:'center',justifyContent:'center',overflow:'hidden'},headerProfileButton:{width:68,alignItems:'center',justifyContent:'center',gap:3},headerAvatarImage:{width:42,height:42,borderRadius:21},headerAccountLabel:{maxWidth:68,color:'#777B74',fontSize:9,fontWeight:'700',textAlign:'center'},
   avatarText:{color:'#C56D4D',fontSize:22},content:{width:'100%',maxWidth:1240,alignSelf:'center',paddingHorizontal:22,paddingBottom:28},
   exploreSectionsRow:{flexDirection:'row',alignItems:'stretch',gap:16},
-  hero:{minHeight:270,borderRadius:24,padding:24,backgroundColor:'#174B65',overflow:'hidden',justifyContent:'center'},
+  hero:{borderRadius:24,backgroundColor:'#244E4C',overflow:'hidden'},
+  heroWide:{flexDirection:'row-reverse',minHeight:316},
+  heroMedia:{height:196,position:'relative',backgroundColor:'#D5BDA0',overflow:'hidden'},
+  heroMediaWide:{height:undefined,minHeight:316,flex:1.2,alignSelf:'stretch'},
+  heroImage:{...StyleSheet.absoluteFillObject,width:'100%',height:'100%'},
+  heroCopy:{padding:24,justifyContent:'center'},
+  heroCopyWide:{flex:1,padding:32},
   eyebrow:{color:'#F2C477',fontSize:10,fontWeight:'800',letterSpacing:2},
-  heroTitle:{color:'#F7F5ED',fontSize:39,lineHeight:43,fontWeight:'800',letterSpacing:-1.5,marginTop:12},
-  heroBody:{color:'#E1EBED',fontSize:13,lineHeight:19,maxWidth:245,marginTop:10},
+  heroTitle:{color:'#FFF9F0',fontSize:39,lineHeight:42,fontWeight:'800',letterSpacing:-1.5,marginTop:14},
+  heroBody:{color:'#DCE8E0',fontSize:14,lineHeight:21,maxWidth:310,marginTop:13},
   cta:{alignSelf:'flex-start',backgroundColor:'#F2C477',borderRadius:22,paddingVertical:12,paddingHorizontal:17,marginTop:18},
   ctaText:{color:'#174B65',fontSize:12,fontWeight:'800'},flight:{position:'absolute',right:18,top:20,fontSize:82,opacity:0.22},
   heading:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',marginTop:28,marginBottom:14},
@@ -8292,15 +8315,23 @@ const s = StyleSheet.create({
   featuredButtonText:{color:'#241F1B',fontSize:11,fontWeight:'900'},categoryRow:{gap:8,paddingRight:22},
   categoryChip:{borderWidth:1,borderColor:'#E7E0D7',backgroundColor:'#FFF',borderRadius:20,paddingVertical:10,paddingHorizontal:13},
   categoryChipActive:{backgroundColor:'#263B35',borderColor:'#263B35'},categoryChipText:{color:'#686C66',fontSize:10,fontWeight:'700'},categoryChipTextActive:{color:'#FFF9F1'},
-  city:{width:174,borderRadius:20,overflow:'hidden',backgroundColor:'#FFFDF8',borderWidth:1,borderColor:'#E4E8E3',shadowColor:'#174B65',shadowOffset:{width:0,height:5},shadowOpacity:0.08,shadowRadius:12,elevation:3},
-  cityArtwork:{height:116,justifyContent:'center',alignItems:'center',overflow:'hidden'},
+  city:{width:234,borderRadius:20,overflow:'hidden',backgroundColor:'#FFFDF8',borderWidth:1,borderColor:'#E4E8E3',shadowColor:'#174B65',shadowOffset:{width:0,height:5},shadowOpacity:0.08,shadowRadius:12,elevation:3},
+  cityArtwork:{height:104,justifyContent:'center',alignItems:'center',overflow:'hidden'},
   cityArtworkOrb:{position:'absolute',width:116,height:116,borderRadius:58,backgroundColor:'rgba(255,255,255,0.42)',right:-12,top:-26},
   cityIcon:{fontSize:48, zIndex:1},
   cityExplorePill:{position:'absolute',left:11,top:11,backgroundColor:'rgba(255,255,255,0.78)',paddingHorizontal:9,paddingVertical:5,borderRadius:12},
   cityExplorePillText:{fontSize:8,fontWeight:'900',letterSpacing:1,color:'#174B65'},
   cityInfo:{paddingHorizontal:13,paddingTop:11,paddingBottom:12,backgroundColor:'#FFFEFC'},
-  cityName:{fontSize:16,color:'#263238',fontWeight:'800',letterSpacing:-0.3},
-  cityCountry:{fontSize:10,color:'#718087',marginTop:3},
+  cityName:{fontSize:20,color:'#263B35',fontWeight:'800',letterSpacing:-0.5},
+  cityCountry:{fontSize:12,color:'#596D65',marginTop:3},
+  exploreCityCount:{color:'#59776D',fontSize:11,fontWeight:'700',marginTop:9},
+  exploreCityPreview:{backgroundColor:'#F4F2E9',borderRadius:10,padding:10,marginTop:12,minHeight:69},
+  exploreCityPreviewLabel:{color:'#92614A',fontSize:9,fontWeight:'800',letterSpacing:0.8,marginBottom:4},
+  exploreCityPreviewTitle:{color:'#263B35',fontSize:12,fontWeight:'700',lineHeight:17},
+  exploreCityProgress:{marginTop:11,gap:5},
+  exploreCityProgressText:{color:'#486B58',fontSize:10,fontWeight:'700'},
+  exploreCityTrack:{height:5,borderRadius:5,backgroundColor:'#E2E8DE',overflow:'hidden'},
+  exploreCityFill:{height:5,borderRadius:5,backgroundColor:'#4D8B77'},
   cityMeta:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',marginTop:10,paddingTop:8,borderTopWidth:1,borderTopColor:'#EEF0EC'},
   cityCount:{fontSize:9,color:'#4D91A5',fontWeight:'800'},cityArrow:{fontSize:16,color:'#D88968',fontWeight:'800'},
   activityDetailLink:{flex:1,flexDirection:'row',alignItems:'center',minWidth:0},
