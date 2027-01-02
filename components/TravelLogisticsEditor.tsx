@@ -1,5 +1,6 @@
 import React, {useState} from 'react';
 import {ScrollView,StyleSheet,Text,TextInput,TouchableOpacity,View} from 'react-native';
+import {TravelScheduleFields} from './TravelScheduleFields';
 import {LOGISTICS_KINDS,logisticsPayload} from '../lib/travelPlanItinerary';
 import type {LogisticsDraft,LogisticsPayload} from '../lib/travelPlanItinerary';
 
@@ -26,14 +27,7 @@ export function TravelLogisticsEditor({initial,editing,areas,days,busy,onCancel,
       {chip('No neighbourhood',draft.area_id===null,()=>patch({area_id:null}),'none')}
       {areas.map(area=>chip(area.name,draft.area_id===area.id,()=>patch({area_id:area.id}),area.id))}
     </ScrollView>
-    <View style={styles.fields}>
-      <View style={styles.field}><Text style={styles.label}>Date (optional)</Text>
-        <TextInput accessibilityLabel="Date in YYYY-MM-DD format" editable={!busy} maxLength={10} style={styles.input} value={draft.planned_date} onChangeText={planned_date=>patch({planned_date})} placeholder="YYYY-MM-DD" autoCorrect={false} autoCapitalize="none"/>
-      </View>
-      <View style={styles.field}><Text style={styles.label}>Local time (optional)</Text>
-        <TextInput accessibilityLabel="Local time" editable={!busy} maxLength={15} style={styles.input} value={draft.planned_time} onChangeText={planned_time=>patch({planned_time})} placeholder="9:30 AM or 14:30" autoCorrect={false} autoCapitalize="characters"/>
-      </View>
-    </View>
+    <TravelScheduleFields date={draft.planned_date} time={draft.planned_time} disabled={busy} onDate={planned_date=>patch({planned_date})} onTime={planned_time=>patch({planned_time})}/>
     {days.length>0&&<ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.chips}>{days.map(day=>chip(new Date(day+'T12:00:00').toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'}),draft.planned_date===day,()=>patch({planned_date:day}),day))}</ScrollView>}
     <Text style={styles.label}>Booking reference (optional)</Text>
     <TextInput accessibilityLabel="Booking reference" editable={!busy} maxLength={160} style={styles.input} value={draft.booking_reference} onChangeText={booking_reference=>patch({booking_reference})} autoCorrect={false} placeholder="Shared reservation reference"/>
@@ -55,7 +49,7 @@ const styles=StyleSheet.create({
   chip:{borderWidth:1,borderColor:'#D9E0D9',borderRadius:10,paddingVertical:9,paddingHorizontal:11,backgroundColor:'#FFF'},
   selected:{backgroundColor:'#174B65',borderColor:'#174B65'},chipText:{fontSize:12,fontWeight:'700',color:'#45696E'},selectedText:{color:'#FFF'},
   input:{borderRadius:9,borderWidth:1,borderColor:'#D9E0D9',backgroundColor:'#FFF',paddingHorizontal:11,paddingVertical:11,fontSize:14,color:'#263238'},
-  fields:{flexDirection:'row',flexWrap:'wrap',gap:10},field:{flexGrow:1,flexBasis:145,gap:6},notes:{minHeight:80,textAlignVertical:'top'},
+  notes:{minHeight:80,textAlignVertical:'top'},
   help:{fontSize:11,lineHeight:16,color:'#536C66'},error:{fontSize:12,fontWeight:'700',color:'#A45F48'},
   actions:{flexDirection:'row',justifyContent:'flex-end',alignItems:'center',flexWrap:'wrap',gap:9},
   cancel:{padding:11},cancelText:{fontSize:12,fontWeight:'800',color:'#53636A'},

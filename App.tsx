@@ -2139,6 +2139,7 @@ export default function App() {
   const [editingAreaId, setEditingAreaId] = useState<string | null>(null);
   const [editingAreaName, setEditingAreaName] = useState('');
   const [savingAreaName, setSavingAreaName] = useState(false);
+  const [collapsedTravelSections,setCollapsedTravelSections]=useState<('essentials'|'neighbourhoods'|'days'|'add-neighbourhood')[]>([]);
   const [collapsedTravelPlanAreas, setCollapsedTravelPlanAreas] = useState<string[]>([]);
   const [collapsedTravelPlanDays, setCollapsedTravelPlanDays] = useState<string[]>([]);
   const [draggingTravelPlanAreaId, setDraggingTravelPlanAreaId] = useState<string | null>(null);
@@ -5505,7 +5506,7 @@ export default function App() {
   const travelError=(error:unknown,fallback:string)=>error&&typeof error==='object'&&'message' in error&&typeof error.message==='string'?error.message:fallback;
   useEffect(()=>{
     setLogisticsEditor(null);setOpenDatePickerItemId(null);setTimePicker(null);setDayTimePickerItemId(null);
-    setCollapsedTravelPlanAreas([]);setCollapsedTravelPlanDays([]);setEditingAreaId(null);setShowPlanIdeas(false);setAddingPlanActivity(null);
+    setCollapsedTravelSections([]);setCollapsedTravelPlanAreas([]);setCollapsedTravelPlanDays([]);setEditingAreaId(null);setShowPlanIdeas(false);setAddingPlanActivity(null);
     draggedTravelPlanItemId.current=null;draggedTravelPlanAreaId.current=null;setDraggingTravelPlanItemId(null);setDraggingTravelPlanAreaId(null);
   },[travelPlanScopeKey]);
   useEffect(()=>{
@@ -5622,6 +5623,17 @@ export default function App() {
     const message='Remove “'+entry.title+'” from this shared itinerary?';
     if(Platform.OS==='web'){if(typeof window!=='undefined'&&window.confirm(message))remove();}
     else Alert.alert('Remove itinerary entry?',message,[{text:'Cancel',style:'cancel'},{text:'Remove',style:'destructive',onPress:remove}]);
+  }
+
+  function renderTravelSectionHeader(id:'essentials'|'neighbourhoods'|'days'|'add-neighbourhood',title:string,summary?:string){
+    const collapsed=collapsedTravelSections.includes(id);
+    return <TouchableOpacity accessibilityRole="button" accessibilityState={{expanded:!collapsed}} accessibilityLabel={title+(summary?', '+summary:'')} onPress={()=>setCollapsedTravelSections(current=>current.includes(id)?current.filter(section=>section!==id):[...current,id])} style={s.travelSectionHeader}>
+      <View style={{flex:1,minWidth:0}}>
+        <Text style={s.travelSectionHeading}>{title}</Text>
+        {!!summary&&<Text style={s.travelSectionSummary}>{summary}</Text>}
+      </View>
+      <View style={s.travelSectionChevron}><Text style={s.travelSectionChevronText}>{collapsed?'＋':'−'}</Text></View>
+    </TouchableOpacity>;
   }
 
   function renderLogisticsEditor(anchor:string,id:string|null){
@@ -8441,12 +8453,16 @@ export default function App() {
                 {!!travelPlansError&&<View style={s.catalogueStatus}><Text accessibilityRole="alert" style={s.catalogueError}>{travelPlansError}</Text></View>}
                 {travelPlanDetailError?<View style={s.catalogueStatus}><Text accessibilityRole="alert" style={s.catalogueError}>{travelPlanDetailError}</Text><TouchableOpacity onPress={()=>setTravelPlanDetailRevision(value=>value+1)}><Text style={s.seeAll}>Try again</Text></TouchableOpacity></View>:travelPlanDetailLoading||!travelPlanDetailReady ? <View style={s.catalogueStatus}><ActivityIndicator color="#C96E4F" /><Text style={s.sub}>Opening your plan…</Text></View> : <>
                   <View style={s.travelPlanForm}>
-                    <Text style={s.travelPlanSectionTitle}>Trip essentials</Text>
-                    <Text style={s.sub}>Keep stays, transport, reservations and notes together. Only accepted travel group members can see these practical entries.</Text>
-                    {renderAddLogistics('essentials')}
-                    {travelPlanLogistics.length===0?<Text style={s.sub}>No practical entries yet.</Text>:[...travelPlanLogistics].sort((a,b)=>(a.planned_date||'9999-12-31').localeCompare(b.planned_date||'9999-12-31')||(a.planned_time||'24:00:00').localeCompare(b.planned_time||'24:00:00')||a.position-b.position).map(entry=>renderLogisticsEntry(entry,'essentials'))}
+                    {renderTravelSectionHeader('essentials','Trip essentials',travelPlanLogistics.length+' '+(travelPlanLogistics.length===1?'practical entry':'practical entries'))}
+                    <View style={[s.travelSectionContent,collapsedTravelSections.includes('essentials')&&s.travelSectionHidden]} accessibilityElementsHidden={collapsedTravelSections.includes('essentials')} importantForAccessibility={collapsedTravelSections.includes('essentials')?'no-hide-descendants':'auto'}>
+                      <Text style={s.sub}>Keep stays, transport, reservations and notes together. Only accepted travel group members can see these practical entries.</Text>
+                      {renderAddLogistics('essentials')}
+                      {travelPlanLogistics.length===0?<Text style={s.sub}>No practical entries yet.</Text>:[...travelPlanLogistics].sort((a,b)=>(a.planned_date||'9999-12-31').localeCompare(b.planned_date||'9999-12-31')||(a.planned_time||'24:00:00').localeCompare(b.planned_time||'24:00:00')||a.position-b.position).map(entry=>renderLogisticsEntry(entry,'essentials'))}
+                    </View>
                   </View>
-                  <Text style={s.travelPlanSectionTitle}>Your neighbourhoods</Text>
+                  <View style={s.travelPlanForm}>
+                    {renderTravelSectionHeader('neighbourhoods','Your neighbourhoods',travelPlanAreas.length+' '+(travelPlanAreas.length===1?'neighbourhood':'neighbourhoods'))}
+                    <View style={[s.travelSectionContent,collapsedTravelSections.includes('neighbourhoods')&&s.travelSectionHidden]} accessibilityElementsHidden={collapsedTravelSections.includes('neighbourhoods')} importantForAccessibility={collapsedTravelSections.includes('neighbourhoods')?'no-hide-descendants':'auto'}>
                   <Text style={s.sub}>Group experiences and practical details by the areas you want to explore. Add experiences from My Ideas or create a practical entry.</Text>
                   {travelPlanAreas.map((area) => {
                     const areaCardContent = <>
@@ -8622,8 +8638,11 @@ export default function App() {
                     }
                     return <View key={area.id} style={s.travelPlanAreaCard}>{areaCardContent}</View>;
                   })}
+                    </View>
+                  </View>
                   <View style={s.travelPlanForm}>
-                     <Text style={s.travelPlanSectionTitle}>Plan by day</Text>
+                     {renderTravelSectionHeader('days','Plan by day',itineraryDays.length+' '+(itineraryDays.length===1?'planned day':'planned days'))}
+                     <View style={[s.travelSectionContent,collapsedTravelSections.includes('days')&&s.travelSectionHidden]} accessibilityElementsHidden={collapsedTravelSections.includes('days')} importantForAccessibility={collapsedTravelSections.includes('days')?'no-hide-descendants':'auto'}>
                      <Text style={s.sub}>Drag or use the arrows to arrange entries. Timed entries stay in chronological order; untimed items can sit between them.</Text>
                      {itineraryDays.map((date) => <View key={date} style={{marginTop:12}}>
                        <TouchableOpacity onPress={() => setCollapsedTravelPlanDays((current) => current.includes(date) ? current.filter((day) => day !== date) : [...current, date])} style={{alignSelf:'flex-start',paddingVertical:5}}>
@@ -8741,11 +8760,14 @@ export default function App() {
                        {!collapsedTravelPlanDays.includes(date)&&renderAddLogistics('day:'+date,null,date)}
                      </View>)}
                      {itineraryDays.length===0&&<Text style={s.sub}>No days planned yet. Assign a date to an experience or itinerary entry to build your itinerary.</Text>}
+                     </View>
                    </View>
                   <View style={s.travelPlanForm}>
-<Text style={s.travelPlanSectionTitle}>Add a neighbourhood</Text>
-                    <TextInput style={s.input} placeholder="e.g. Soho, Covent Garden, Notting Hill" value={newAreaName} onChangeText={setNewAreaName} />
-                    <TouchableOpacity style={[s.profileSaveButton, (!newAreaName.trim() || addingArea) && s.disabled]} disabled={!newAreaName.trim() || addingArea} onPress={addTravelPlanArea}><Text style={s.profileSaveText}>{addingArea ? 'Adding…' : 'Add neighbourhood'}</Text></TouchableOpacity>
+                    {renderTravelSectionHeader('add-neighbourhood','Add a neighbourhood')}
+                    <View style={[s.travelSectionContent,collapsedTravelSections.includes('add-neighbourhood')&&s.travelSectionHidden]} accessibilityElementsHidden={collapsedTravelSections.includes('add-neighbourhood')} importantForAccessibility={collapsedTravelSections.includes('add-neighbourhood')?'no-hide-descendants':'auto'}>
+                      <TextInput style={s.input} placeholder="e.g. Soho, Covent Garden, Notting Hill" value={newAreaName} onChangeText={setNewAreaName} />
+                      <TouchableOpacity style={[s.profileSaveButton, (!newAreaName.trim() || addingArea) && s.disabled]} disabled={!newAreaName.trim() || addingArea} onPress={addTravelPlanArea}><Text style={s.profileSaveText}>{addingArea ? 'Adding…' : 'Add neighbourhood'}</Text></TouchableOpacity>
+                    </View>
                   </View>
                   {savedActivities.length === 0 && <Text style={s.sub}>Save some experiences to My Ideas first, then you can add them to this plan.</Text>}
                 </>}
@@ -9054,6 +9076,12 @@ const s = StyleSheet.create({
   travelPlanDetailHero:{backgroundColor:'#174B65',borderRadius:20,padding:19,marginBottom:18},
   travelPlanDetailTitle:{color:'#FFF',fontSize:26,fontWeight:'900',marginTop:10},travelPlanDetailSub:{color:'#D9E5E6',fontSize:11,marginTop:14,fontWeight:'700'},
   travelPlanSectionTitle:{color:'#263238',fontSize:17,fontWeight:'900',marginBottom:6},
+  travelSectionHeader:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:10,minHeight:43},
+  travelSectionHeading:{color:'#263238',fontSize:18,fontWeight:'900'},
+  travelSectionSummary:{color:'#68736F',fontSize:11,fontWeight:'700',marginTop:4},
+  travelSectionChevron:{width:35,height:35,borderRadius:10,alignItems:'center',justifyContent:'center',backgroundColor:'#E8F0EF'},
+  travelSectionChevronText:{fontSize:22,fontWeight:'800',color:'#39758A'},
+  travelSectionContent:{gap:9},travelSectionHidden:{display:'none'},
   travelPlanAreaCard:{backgroundColor:'#FFF',borderRadius:17,padding:15,marginTop:13,borderWidth:1,borderColor:'#E8E1D6'},
   travelPlanAreaHeader:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',paddingBottom:10,borderBottomWidth:1,borderBottomColor:'#EEEAE2'},
   travelPlanAreaName:{color:'#263238',fontSize:17,fontWeight:'900'},travelPlanAreaCount:{color:'#8A7568',fontSize:10,marginTop:3},travelPlanAreaPin:{fontSize:22,color:'#4D91A5'},
