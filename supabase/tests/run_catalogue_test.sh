@@ -950,5 +950,19 @@ if [[ "$(printf '%s\n' "$BEFORE_CITY_ORDER" | grep -v '^04 City list order metad
   exit 1
 fi
 run_sql "$ROOT/supabase/tests/official_city_list_order_regression.sql"
+echo "Preparing the disposable Community post type column to match live schema..."
+run_inline <<'SQL'
+alter table public.community_posts add column if not exists post_type text not null default 'travel_story';
+SQL
+echo "Applying earned official city list completion and post context..."
+CITY_CONTEXT_CHECK="$ROOT/supabase/checks/official_city_completion_context_read_only.sql"
+BEFORE_CITY_CONTEXT="$(docker exec -i "$CID" psql -X -Atq -v ON_ERROR_STOP=1 -U postgres -d "$DB" < "$CITY_CONTEXT_CHECK")"
+run_sql "$ROOT/supabase/migrations/202701010038_official_city_completion_context.sql"
+AFTER_CITY_CONTEXT="$(docker exec -i "$CID" psql -X -Atq -v ON_ERROR_STOP=1 -U postgres -d "$DB" < "$CITY_CONTEXT_CHECK")"
+if [[ "$(printf '%s\n' "$BEFORE_CITY_CONTEXT" | grep -v '^04 Earned city list context metadata|')" != "$(printf '%s\n' "$AFTER_CITY_CONTEXT" | grep -v '^04 Earned city list context metadata|')" ]]; then
+  echo "FAIL: earned city list context migration altered protected data or existing permissions." >&2
+  exit 1
+fi
+run_sql "$ROOT/supabase/tests/official_city_completion_context_regression.sql"
 echo "PASS: disposable catalogue migration test completed."
 echo "No main database connection was made."
